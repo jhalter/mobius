@@ -31,7 +31,7 @@ var (
 	FieldChatSubject         = FieldType{0x00, 0x73} // 115
 	FieldWaitingCount        = FieldType{0x00, 0x74} // 116
 	FieldBannerType          = FieldType{0x00, 0x98} // 152
-	FieldNoServerAgreement   = FieldType{0x00, 0x98} // 152
+	FieldNoServerAgreement   = FieldType{0x00, 0x9A} // 154
 	FieldVersion             = FieldType{0x00, 0xA0} // 160
 	FieldCommunityBannerID   = FieldType{0x00, 0xA1} // 161
 	FieldServerName          = FieldType{0x00, 0xA2} // 162
