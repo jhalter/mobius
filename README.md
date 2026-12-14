@@ -283,6 +283,15 @@ By default the file library is stored on the server's local disk. The `-file-sto
 
 See [docs/r2-file-store.md](docs/r2-file-store.md) for R2 setup instructions.
 
+### Drop Boxes
+
+A folder whose name contains `Drop Box` (case-insensitive) accepts uploads from
+accounts with the corresponding upload permission. Accounts without
+`ViewDropBoxes` can see the folder in its parent listing with an item count of
+zero. They cannot list, inspect, preview, or download its contents. Downloading
+a parent folder skips protected subfolders. Accounts with `ViewDropBoxes`
+still need the usual file or folder download permission to download items.
+
 ## HTTP API
 
 The Mobius server includes an optional HTTP API for server administration and user management.

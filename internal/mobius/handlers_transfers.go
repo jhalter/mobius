@@ -2,6 +2,7 @@ package mobius
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/jhalter/mobius/hotline"
@@ -50,7 +51,10 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	hlFile, err := hotline.NewFile(cc.Server.FS, fullFilePath, dataOffset)
+	hlFile, err := hotline.NewFile(cc.ReadFileStore(), fullFilePath, dataOffset)
+	if errors.Is(err, hotline.ErrDropBoxAccess) {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+	}
 	if err != nil {
 		cc.Logger.Error("download file: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -95,7 +99,7 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 
 // HandleDownloadFolder downloads all files from the specified folder and its subfolders.
 //
-// Access: Download File (2)
+// Access: Download Folder (39)
 //
 // Fields used in the request:
 //   - 201 File name  Required
@@ -117,25 +121,22 @@ func HandleDownloadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	transferSize, err := hotline.CalcTotalSize(cc.Server.FS, fullFilePath)
+	store := cc.ReadFileStore()
+	transferSize, err := hotline.CalcTotalSize(store, fullFilePath)
+	if errors.Is(err, hotline.ErrDropBoxAccess) {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+	}
 	if err != nil {
 		cc.Logger.Error("download folder: calc total size", "err", err)
 		return cc.NewErrReply(t, ErrMsgDownloadFolder)
 	}
-	itemCount, err := hotline.CalcItemCount(cc.Server.FS, fullFilePath)
+	itemCount, err := hotline.CalcItemCount(store, fullFilePath)
 	if err != nil {
 		cc.Logger.Error("download folder: calc item count", "err", err)
 		return cc.NewErrReply(t, ErrMsgDownloadFolder)
 	}
 
 	fileTransfer := cc.NewFileTransfer(hotline.FolderDownload, cc.FileRoot(), t.GetField(hotline.FieldFileName).Data, t.GetField(hotline.FieldFilePath).Data, transferSize)
-
-	var fp hotline.FilePath
-	_, err = fp.Write(t.GetField(hotline.FieldFilePath).Data)
-	if err != nil {
-		cc.Logger.Error("download folder: parse file path", "err", err)
-		return cc.NewErrReply(t, ErrMsgDownloadFolder)
-	}
 
 	res = append(res, cc.NewReply(t,
 		hotline.NewField(hotline.FieldRefNum, fileTransfer.RefNum[:]),

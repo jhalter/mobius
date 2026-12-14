@@ -282,9 +282,10 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 		dataOffset = int64(binary.BigEndian.Uint32(fileTransfer.FileResumeData.ForkInfoList[0].DataSize[:]))
 	}
 
+	fs = fileTransfer.ClientConn.storeForReads(fs)
 	hlFile, err := NewFile(fs, fullPath, 0)
 	if err != nil {
-		return fmt.Errorf("reading file header: %v", err)
+		return fmt.Errorf("reading file header: %w", err)
 	}
 
 	rLogger.Info("Download file", "filePath", fullPath)
@@ -434,16 +435,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 	//
 	// This notifies the server to send the next item header
 
-	basePathLen := len(fullPath)
-	walkRoot := fullPath + "/"
-	if target, err := fileStore.ReadLink(fullPath); err == nil {
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(fullPath), target)
-		}
-		if targetInfo, err := fileStore.Stat(target); err == nil && targetInfo.IsDir() {
-			walkRoot = target
-		}
-	}
+	fileStore = fileTransfer.ClientConn.storeForReads(fileStore)
+	walkRoot := folderDownloadRoot(fileStore, fullPath)
 
 	rLogger.Info("Start folder download", "path", fullPath)
 
@@ -452,40 +445,24 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		return err
 	}
 
-	i := 0
 	err := fileStore.Walk(walkRoot, func(walkPath string, info os.FileInfo, err error) error {
-		//s.Stats.DownloadCounter += 1
-		i += 1
-
 		if err != nil {
 			return err
 		}
-		displayPath := walkPath
-		if filepath.Clean(walkRoot) != filepath.Clean(fullPath+"/") {
-			relativePath, err := filepath.Rel(walkRoot, walkPath)
-			if err != nil {
-				return fmt.Errorf("map symlink download path: %w", err)
-			}
-			displayPath = fullPath + string(filepath.Separator)
-			if relativePath != "." {
-				displayPath = filepath.Join(fullPath, relativePath)
-			}
-		}
-
-		// skip dot files
 		if strings.HasPrefix(info.Name(), ".") {
+			return nil
+		}
+		subPath, err := filepath.Rel(walkRoot, walkPath)
+		if err != nil {
+			return fmt.Errorf("map folder download path: %w", err)
+		}
+		if subPath == "." {
 			return nil
 		}
 
 		hlFile, err := NewFile(fileStore, walkPath, 0)
 		if err != nil {
 			return err
-		}
-
-		subPath := displayPath[basePathLen+1:]
-
-		if i == 1 {
-			return nil
 		}
 
 		fileHeader := NewFileHeader(subPath, info.IsDir())

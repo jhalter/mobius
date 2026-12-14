@@ -219,6 +219,9 @@ func (f *File) flattenedFileObject() (*flattenedFileObject, error) {
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		fileInfo, err = f.fs.Stat(f.incompletePath)
+		if errors.Is(err, ErrDropBoxAccess) {
+			return nil, err
+		}
 		if err == nil {
 			mTime = NewTime(fileInfo.ModTime())
 			binary.BigEndian.PutUint32(dataSize, uint32(fileInfo.Size()-f.dataOffset))

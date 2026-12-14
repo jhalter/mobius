@@ -61,6 +61,10 @@ func (*OSFileStore) ReadDir(name string) ([]fs.DirEntry, error) {
 	return os.ReadDir(name)
 }
 
+func (*OSFileStore) resolvePath(name string) (string, error) {
+	return filepath.EvalSymlinks(name)
+}
+
 func (*OSFileStore) ReadLink(name string) (string, error) {
 	return os.Readlink(name)
 }

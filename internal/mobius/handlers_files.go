@@ -38,7 +38,10 @@ func HandleGetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	fw, err := hotline.NewFile(cc.Server.FS, fullFilePath, 0)
+	fw, err := hotline.NewFile(cc.ReadFileStore(), fullFilePath, 0)
+	if errors.Is(err, hotline.ErrDropBoxAccess) {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+	}
 	if err != nil {
 		cc.Logger.Error("get file info: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -434,20 +437,10 @@ func HandleGetFileNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 		return cc.NewErrReply(t, "Cannot get file list.")
 	}
 
-	var fp hotline.FilePath
-	if t.GetField(hotline.FieldFilePath).Data != nil {
-		if _, err = fp.Write(t.GetField(hotline.FieldFilePath).Data); err != nil {
-			cc.Logger.Error("error parsing file path", "err", err)
-			return cc.NewErrReply(t, "Cannot get file list.")
-		}
-	}
-
-	// Handle special case for drop box folders
-	if fp.IsDropbox() && !cc.Authorize(hotline.AccessViewDropBoxes) {
+	fileNames, err := hotline.GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.Config.IgnoreFiles, cc.TextEncoder(), cc.Logger)
+	if errors.Is(err, hotline.ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
-
-	fileNames, err := hotline.GetFileNameList(cc.Server.FS, fullPath, cc.Server.Config.IgnoreFiles, cc.TextEncoder(), cc.Logger)
 	if err != nil {
 		cc.Logger.Error("error getting file name list", "err", err)
 		return cc.NewErrReply(t, "Cannot get file list.")

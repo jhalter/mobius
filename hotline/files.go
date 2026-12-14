@@ -59,43 +59,20 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 
 		// Check if path is a symlink.  If so, follow it.
 		if fileInfo.Mode()&os.ModeSymlink != 0 {
-			resolvedPath, err := fileStore.ReadLink(filepath.Join(path, file.Name()))
-			if err != nil {
-				return fields, fmt.Errorf("error following symlink: %s: %w", resolvedPath, err)
-			}
-
-			rFile, err := fileStore.Stat(resolvedPath)
-			if errors.Is(err, os.ErrNotExist) {
+			rFile, err := fileStore.Stat(filepath.Join(path, file.Name()))
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDropBoxAccess) {
 				continue
 			}
 			if err != nil {
 				return fields, err
 			}
 
-			if rFile.IsDir() {
-				dir, err := fileStore.ReadDir(filepath.Join(path, file.Name()))
-				if err != nil {
-					return fields, err
-				}
-
-				var c uint32
-				for _, f := range dir {
-					if !ignoreFile(f.Name(), ignoreList) {
-						c += 1
-					}
-				}
-
-				binary.BigEndian.PutUint32(fnwi.FileSize[:], c)
-				copy(fnwi.Type[:], "fldr")
-				copy(fnwi.Creator[:], fileCreator)
-			} else {
-				binary.BigEndian.PutUint32(fnwi.FileSize[:], uint32(rFile.Size()))
-				copy(fnwi.Type[:], FileTypeFromFilename(rFile.Name()).TypeCode)
-				copy(fnwi.Creator[:], FileTypeFromFilename(rFile.Name()).CreatorCode)
-			}
-		} else if file.IsDir() {
+			fileInfo = rFile
+		}
+		if fileInfo.IsDir() {
 			dir, err := fileStore.ReadDir(filepath.Join(path, file.Name()))
-			if err != nil {
+			// Keep upload destinations visible without disclosing their contents.
+			if err != nil && !errors.Is(err, ErrDropBoxAccess) {
 				return fields, fmt.Errorf("readDir: %w", err)
 			}
 
@@ -109,6 +86,10 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			binary.BigEndian.PutUint32(fnwi.FileSize[:], c)
 			copy(fnwi.Type[:], "fldr")
 			copy(fnwi.Creator[:], fileCreator)
+		} else if file.Type()&os.ModeSymlink != 0 {
+			binary.BigEndian.PutUint32(fnwi.FileSize[:], uint32(fileInfo.Size()))
+			copy(fnwi.Type[:], FileTypeFromFilename(fileInfo.Name()).TypeCode)
+			copy(fnwi.Creator[:], FileTypeFromFilename(fileInfo.Name()).CreatorCode)
 		} else {
 			// the Hotline protocol does not support file sizes > 4GiB due to the 4 byte field size, so skip them
 			if fileInfo.Size() > maxFileSize {
@@ -148,9 +129,25 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 	return fields, nil
 }
 
+// Use the same root for folder size, count and streaming, including aliases.
+func folderDownloadRoot(store FileStore, name string) string {
+	target, err := store.ReadLink(name)
+	if err != nil {
+		return name
+	}
+	// Stat the alias itself first so read restrictions on its name also apply.
+	if info, err := store.Stat(name); err != nil || !info.IsDir() {
+		return name
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(name), target)
+	}
+	return target
+}
+
 func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 	var totalSize uint32
-	err := fileStore.Walk(filePath, func(path string, info os.FileInfo, err error) error {
+	err := fileStore.Walk(folderDownloadRoot(fileStore, filePath), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -178,7 +175,7 @@ func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
 	var itemCount uint16
 
 	// Walk the directory and count items
-	err := fileStore.Walk(filePath, func(path string, info os.FileInfo, err error) error {
+	err := fileStore.Walk(folderDownloadRoot(fileStore, filePath), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

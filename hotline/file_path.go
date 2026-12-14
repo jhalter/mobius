@@ -107,7 +107,7 @@ func (fp *FilePath) IsDropbox() bool {
 		return false
 	}
 
-	return strings.Contains(strings.ToLower(string(fp.Items[fp.Len()-1].Name)), "drop box")
+	return isDropBox(string(fp.Items[fp.Len()-1].Name))
 }
 
 func (fp *FilePath) IsUploadDir() bool {
