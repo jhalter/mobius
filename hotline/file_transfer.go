@@ -282,7 +282,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 		dataOffset = int64(binary.BigEndian.Uint32(fileTransfer.FileResumeData.ForkInfoList[0].DataSize[:]))
 	}
 
-	fs = fileTransfer.ClientConn.storeForReads(fs)
+	fs = fileTransfer.ClientConn.storeForReads(fs, fileTransfer.FileRoot)
 	hlFile, err := NewFile(fs, fullPath, 0)
 	if err != nil {
 		return fmt.Errorf("reading file header: %w", err)
@@ -435,7 +435,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 	//
 	// This notifies the server to send the next item header
 
-	fileStore = fileTransfer.ClientConn.storeForReads(fileStore)
+	fileStore = fileTransfer.ClientConn.storeForReads(fileStore, fileTransfer.FileRoot)
 	walkRoot := folderDownloadRoot(fileStore, fullPath)
 
 	rLogger.Info("Start folder download", "path", fullPath)

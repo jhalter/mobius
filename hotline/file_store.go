@@ -62,7 +62,12 @@ func (*OSFileStore) ReadDir(name string) ([]fs.DirEntry, error) {
 }
 
 func (*OSFileStore) resolvePath(name string) (string, error) {
-	return filepath.EvalSymlinks(name)
+	// Compare relative library roots and absolute alias targets in the same namespace.
+	abs, err := filepath.Abs(name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 func (*OSFileStore) ReadLink(name string) (string, error) {

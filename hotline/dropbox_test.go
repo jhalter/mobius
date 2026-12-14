@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding"
 )
 
 func TestDropBoxFolderStream(t *testing.T) {
@@ -89,4 +90,84 @@ func TestDropBoxAliases(t *testing.T) {
 	data, err := cc.ReadFileStore().ReadFile(file)
 	require.NoError(t, err)
 	require.Equal(t, "secret", string(data))
+}
+
+func TestDropBoxChecksStartAtLibraryRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Drop Box Hosting", "Files")
+	box := filepath.Join(root, "Team Drop Box")
+	require.NoError(t, os.MkdirAll(box, 0755))
+	public := filepath.Join(root, "public.txt")
+	require.NoError(t, os.WriteFile(public, []byte("public"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(box, "private"), []byte("private"), 0644))
+
+	for _, tc := range []struct {
+		name, serverRoot, accountRoot string
+	}{
+		{"server", root, ""},
+		{"account", "other", root},
+		{"symlinked account root", "other", filepath.Join(t.TempDir(), "library")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := &ClientConn{
+				Account: &Account{FileRoot: tc.accountRoot},
+				Server:  &Server{FS: &OSFileStore{}, Config: Config{FileRoot: tc.serverRoot}},
+			}
+			cc.Account.Access.Set(AccessDownloadFile)
+			if cc.FileRoot() != root {
+				if err := os.Symlink(root, cc.FileRoot()); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			store := cc.ReadFileStore()
+			entries, err := store.ReadDir(cc.FileRoot())
+			require.NoError(t, err)
+			require.Len(t, entries, 2)
+			_, err = store.Stat(filepath.Join(cc.FileRoot(), "Team Drop Box", "private"))
+			require.ErrorIs(t, err, ErrDropBoxAccess)
+			count, err := CalcItemCount(store, cc.FileRoot())
+			require.NoError(t, err)
+			require.Equal(t, []byte{0, 1}, count)
+			ft := &FileTransfer{ClientConn: cc, FileRoot: cc.FileRoot(), Options: []byte{0, 2}, bytesSentCounter: &WriteCounter{}}
+			var out bytes.Buffer
+			require.NoError(t, DownloadHandler(&out, filepath.Join(cc.FileRoot(), "public.txt"), ft, cc.Server.FS, slog.Default(), true))
+			require.True(t, bytes.HasPrefix(out.Bytes(), []byte("public")))
+		})
+	}
+}
+
+func TestDropBoxAliasListing(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "Files")
+	box := filepath.Join(base, "Team Drop Box")
+	inbox := filepath.Join(base, "inbox")
+	for _, dir := range []string{root, box, inbox} {
+		require.NoError(t, os.Mkdir(dir, 0755))
+	}
+	for _, dir := range []string{box, inbox} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "private"), []byte("private"), 0644))
+	}
+	if err := os.Symlink(inbox, filepath.Join(root, "Drop Box")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(t, os.Symlink(box, filepath.Join(root, "incoming")))
+	require.NoError(t, os.Symlink(filepath.Join(box, "private"), filepath.Join(root, "file-link")))
+
+	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}, Config: Config{FileRoot: root}}}
+	cc.Account.Access.Set(AccessUploadFile)
+	store := cc.ReadFileStore()
+	fields, err := GetFileNameList(store, root, nil, encoding.Nop.NewEncoder(), slog.Default())
+	require.NoError(t, err)
+	require.Len(t, fields, 2, "only the two directory aliases should be visible")
+	for i, name := range []string{"Drop Box", "incoming"} {
+		var item FileNameWithInfo
+		_, err := item.Write(fields[i].Data)
+		require.NoError(t, err)
+		require.Equal(t, name, string(item.Name))
+		require.Equal(t, "fldr", string(item.Type[:]))
+		require.Zero(t, item.FileSize)
+		_, err = store.ReadDir(filepath.Join(root, name))
+		require.ErrorIs(t, err, ErrDropBoxAccess)
+		_, err = CalcItemCount(store, filepath.Join(root, name))
+		require.ErrorIs(t, err, ErrDropBoxAccess)
+	}
 }

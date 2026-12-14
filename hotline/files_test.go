@@ -219,3 +219,27 @@ func TestGetFileNameList_Encoding(t *testing.T) {
 		assert.Equal(t, "café.txt", name)
 	})
 }
+
+func TestCalcItemCountHiddenAliasTarget(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, ".backing")
+	alias := filepath.Join(root, "Public")
+	if err := os.Mkdir(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, want := range []uint16{0, 1} {
+		if want == 1 {
+			if err := os.WriteFile(filepath.Join(target, "visible"), []byte("ok"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		count, err := CalcItemCount(&OSFileStore{}, alias)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assert.Equal(t, want, binary.BigEndian.Uint16(count))
+	}
+}

@@ -57,17 +57,24 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			return fields, fmt.Errorf("error getting file info: %s: %w", file.Name(), err)
 		}
 
-		// Check if path is a symlink.  If so, follow it.
+		// A restricted directory alias is still an upload destination. Only
+		// expose its name and folder type, without reading the target directory.
 		if fileInfo.Mode()&os.ModeSymlink != 0 {
-			rFile, err := fileStore.Stat(filepath.Join(path, file.Name()))
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDropBoxAccess) {
+			target, err := fileStore.Stat(filepath.Join(path, file.Name()))
+			switch {
+			case errors.Is(err, errDropBoxDirectory):
+				copy(fnwi.Type[:], "fldr")
+			case errors.Is(err, os.ErrNotExist), errors.Is(err, ErrDropBoxAccess):
 				continue
-			}
-			if err != nil {
+			case err != nil:
 				return fields, err
+			case target.IsDir():
+				fileInfo = target
+			default:
+				binary.BigEndian.PutUint32(fnwi.FileSize[:], uint32(target.Size()))
+				copy(fnwi.Type[:], FileTypeFromFilename(target.Name()).TypeCode)
+				copy(fnwi.Creator[:], FileTypeFromFilename(target.Name()).CreatorCode)
 			}
-
-			fileInfo = rFile
 		}
 		if fileInfo.IsDir() {
 			dir, err := fileStore.ReadDir(filepath.Join(path, file.Name()))
@@ -86,11 +93,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			binary.BigEndian.PutUint32(fnwi.FileSize[:], c)
 			copy(fnwi.Type[:], "fldr")
 			copy(fnwi.Creator[:], fileCreator)
-		} else if file.Type()&os.ModeSymlink != 0 {
-			binary.BigEndian.PutUint32(fnwi.FileSize[:], uint32(fileInfo.Size()))
-			copy(fnwi.Type[:], FileTypeFromFilename(fileInfo.Name()).TypeCode)
-			copy(fnwi.Creator[:], FileTypeFromFilename(fileInfo.Name()).CreatorCode)
-		} else {
+		} else if fileInfo.Mode()&os.ModeSymlink == 0 {
 			// the Hotline protocol does not support file sizes > 4GiB due to the 4 byte field size, so skip them
 			if fileInfo.Size() > maxFileSize {
 				continue
@@ -174,14 +177,14 @@ func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
 	var itemCount uint16
 
-	// Walk the directory and count items
-	err := fileStore.Walk(folderDownloadRoot(fileStore, filePath), func(path string, info os.FileInfo, err error) error {
+	root := filepath.Clean(folderDownloadRoot(fileStore, filePath))
+	err := fileStore.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 
-		// Skip hidden files
-		if !strings.HasPrefix(info.Name(), ".") {
+		// The transfer never emits a header for the root, even when it is hidden.
+		if path != root && !strings.HasPrefix(info.Name(), ".") {
 			itemCount++
 		}
 
@@ -192,7 +195,7 @@ func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
 	}
 
 	bs := make([]byte, 2)
-	binary.BigEndian.PutUint16(bs, itemCount-1)
+	binary.BigEndian.PutUint16(bs, itemCount)
 
 	return bs, nil
 }
