@@ -149,11 +149,14 @@ func TestDropBoxAliasListing(t *testing.T) {
 	if err := os.Symlink(inbox, filepath.Join(root, "Drop Box")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	require.NoError(t, os.Symlink(box, filepath.Join(root, "incoming")))
+	relay := filepath.Join(base, "relay")
+	require.NoError(t, os.Symlink(box, relay))
+	require.NoError(t, os.Symlink(relay, filepath.Join(root, "incoming")))
 	require.NoError(t, os.Symlink(filepath.Join(box, "private"), filepath.Join(root, "file-link")))
 
 	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}, Config: Config{FileRoot: root}}}
 	cc.Account.Access.Set(AccessUploadFile)
+	cc.Account.Access.Set(AccessDownloadFolder)
 	store := cc.ReadFileStore()
 	fields, err := GetFileNameList(store, root, nil, encoding.Nop.NewEncoder(), slog.Default())
 	require.NoError(t, err)
@@ -165,9 +168,19 @@ func TestDropBoxAliasListing(t *testing.T) {
 		require.Equal(t, name, string(item.Name))
 		require.Equal(t, "fldr", string(item.Type[:]))
 		require.Zero(t, item.FileSize)
-		_, err = store.ReadDir(filepath.Join(root, name))
+		alias := filepath.Join(root, name)
+		_, err = store.ReadDir(alias)
 		require.ErrorIs(t, err, ErrDropBoxAccess)
-		_, err = CalcItemCount(store, filepath.Join(root, name))
+		_, err = CalcItemCount(store, alias)
 		require.ErrorIs(t, err, ErrDropBoxAccess)
+		_, err = CalcTotalSize(store, alias)
+		require.ErrorIs(t, err, ErrDropBoxAccess)
+
+		var out bytes.Buffer
+		rw := readWriter{r: bytes.NewReader([]byte{0, 1}), w: &out}
+		ft := &FileTransfer{ClientConn: cc, FileRoot: root, bytesSentCounter: &WriteCounter{}}
+		err = DownloadFolderHandler(rw, alias, ft, cc.Server.FS, slog.Default(), true)
+		require.ErrorIs(t, err, ErrDropBoxAccess)
+		require.Empty(t, out.Bytes())
 	}
 }

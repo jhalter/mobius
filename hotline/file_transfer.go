@@ -436,7 +436,10 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 	// This notifies the server to send the next item header
 
 	fileStore = fileTransfer.ClientConn.storeForReads(fileStore, fileTransfer.FileRoot)
-	walkRoot := folderDownloadRoot(fileStore, fullPath)
+	walkRoot, err := folderDownloadRoot(fileStore, fullPath)
+	if err != nil {
+		return err
+	}
 
 	rLogger.Info("Start folder download", "path", fullPath)
 
@@ -445,7 +448,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		return err
 	}
 
-	err := fileStore.Walk(walkRoot, func(walkPath string, info os.FileInfo, err error) error {
+	err = fileStore.Walk(walkRoot, func(walkPath string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

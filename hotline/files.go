@@ -132,25 +132,27 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 	return fields, nil
 }
 
-// Use the same root for folder size, count and streaming, including aliases.
-func folderDownloadRoot(store FileStore, name string) string {
-	target, err := store.ReadLink(name)
-	if err != nil {
-		return name
+// Resolve the whole alias chain before walking. Restricted reads must check
+// the requested name as well as the final target, just like directory listings.
+func folderDownloadRoot(store FileStore, name string) (string, error) {
+	name = filepath.Clean(name)
+	switch s := store.(type) {
+	case restrictedStore:
+		return s.readPath(name, true)
+	case pathResolver:
+		return s.resolvePath(name)
+	default:
+		return name, nil
 	}
-	// Stat the alias itself first so read restrictions on its name also apply.
-	if info, err := store.Stat(name); err != nil || !info.IsDir() {
-		return name
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(name), target)
-	}
-	return target
 }
 
 func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 	var totalSize uint32
-	err := fileStore.Walk(folderDownloadRoot(fileStore, filePath), func(path string, info os.FileInfo, err error) error {
+	root, err := folderDownloadRoot(fileStore, filePath)
+	if err != nil {
+		return nil, err
+	}
+	err = fileStore.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -177,8 +179,11 @@ func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
 	var itemCount uint16
 
-	root := filepath.Clean(folderDownloadRoot(fileStore, filePath))
-	err := fileStore.Walk(root, func(path string, info os.FileInfo, err error) error {
+	root, err := folderDownloadRoot(fileStore, filePath)
+	if err != nil {
+		return nil, err
+	}
+	err = fileStore.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

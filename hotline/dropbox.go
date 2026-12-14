@@ -129,16 +129,6 @@ func (s restrictedStore) ReadDir(name string) ([]fs.DirEntry, error) {
 	return s.FileStore.ReadDir(target)
 }
 
-// A symlinked library root may itself point through other aliases. Walk its
-// canonical target so the paths match the resolved root used by readPath.
-func (s restrictedStore) ReadLink(name string) (string, error) {
-	target, err := s.FileStore.ReadLink(name)
-	if err == nil && s.resolvedRoot != "" && filepath.Clean(name) == filepath.Clean(s.root) {
-		return s.resolvedRoot, nil
-	}
-	return target, err
-}
-
 // Filter the same tree for transfer size, item count and the actual stream.
 func (s restrictedStore) Walk(root string, fn filepath.WalkFunc) error {
 	if _, err := s.readPath(root, true); err != nil {

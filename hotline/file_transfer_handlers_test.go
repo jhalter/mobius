@@ -286,17 +286,65 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 	return got
 }
 
-type symlinkRootFileStore struct {
-	*OSFileStore
-	linkName string
-	target   string
-}
-
-func (s *symlinkRootFileStore) ReadLink(name string) (string, error) {
-	if filepath.Clean(name) == filepath.Clean(s.linkName) {
-		return s.target, nil
+func TestFolderDownloadAliases(t *testing.T) {
+	base := t.TempDir()
+	// The path used by the aliases and the canonical root have different
+	// spellings even on hosts where the temporary directory is not a symlink.
+	require.NoError(t, os.Mkdir(filepath.Join(base, "real"), 0755))
+	if err := os.Symlink("real", filepath.Join(base, "storage")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
 	}
-	return s.OSFileStore.ReadLink(name)
+	backing := filepath.Join(base, "storage", "Drop Box Hosting", "Files")
+	target := filepath.Join(backing, "Shared")
+	require.NoError(t, os.MkdirAll(target, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "doc.txt"), []byte("abc"), 0644))
+	library := filepath.Join(base, "Library")
+	require.NoError(t, os.Symlink(backing, library))
+	require.NoError(t, os.Symlink("Shared", filepath.Join(backing, "direct")))
+	require.NoError(t, os.Symlink("direct", filepath.Join(backing, "chain")))
+	require.NoError(t, os.Symlink(target, filepath.Join(backing, "absolute")))
+
+	for _, tc := range []struct {
+		name, root, alias string
+		canView           bool
+	}{
+		{"relative link", backing, "direct", false},
+		{"chained links", backing, "chain", false},
+		{"chained links with permission", backing, "chain", true},
+		{"linked library and absolute folder link", library, "absolute", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}, Config: Config{FileRoot: tc.root}}}
+			cc.Account.Access.Set(AccessDownloadFolder)
+			if tc.canView {
+				cc.Account.Access.Set(AccessViewDropBoxes)
+			}
+			store := cc.ReadFileStore()
+			root := filepath.Join(tc.root, tc.alias)
+			entries, err := store.ReadDir(root)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			count, err := CalcItemCount(store, root)
+			require.NoError(t, err)
+			assert.Equal(t, []byte{0, 1}, count)
+			size, err := CalcTotalSize(store, root)
+			require.NoError(t, err)
+			assert.Equal(t, []byte{0, 0, 0, 3}, size)
+
+			server, client := net.Pipe()
+			t.Cleanup(func() { _ = client.Close() })
+			require.NoError(t, client.SetDeadline(time.Now().Add(10*time.Second)))
+			ft := &FileTransfer{ClientConn: cc, FileRoot: tc.root, bytesSentCounter: &WriteCounter{}}
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- DownloadFolderHandler(server, root, ft, cc.Server.FS, slog.Default(), true)
+				_ = server.Close()
+			}()
+			got := runFolderDownloadClient(t, client, 1)
+			require.NoError(t, <-errCh)
+			require.Equal(t, []downloadedFile{{name: "doc.txt", data: []byte("abc")}}, got)
+		})
+	}
 }
 
 func TestDownloadFolderHandler(t *testing.T) {
@@ -344,35 +392,6 @@ func TestDownloadFolderHandler(t *testing.T) {
 
 		require.Contains(t, byName, filepath.Join("sub", "b.txt"))
 		assert.Equal(t, []byte("bbbbb"), byName[filepath.Join("sub", "b.txt")].data)
-	})
-
-	t.Run("streams files from a symlinked root", func(t *testing.T) {
-		dir := t.TempDir()
-		fileStore := &symlinkRootFileStore{OSFileStore: &OSFileStore{}}
-
-		root := filepath.Join(dir, "share")
-		fileStore.linkName = root
-		target := filepath.Join(dir, "actual-share")
-		fileStore.target = filepath.Base(target) // Symlink targets are often relative to their parent.
-		require.NoError(t, os.Mkdir(root, 0755))
-		require.NoError(t, os.Mkdir(target, 0755))
-		require.NoError(t, os.WriteFile(filepath.Join(target, "a.txt"), []byte("from target"), 0644))
-
-		serverConn, clientConn := net.Pipe()
-		require.NoError(t, clientConn.SetDeadline(time.Now().Add(10*time.Second)))
-
-		ft := &FileTransfer{bytesSentCounter: &WriteCounter{}}
-		errCh := make(chan error, 1)
-		go func() {
-			errCh <- DownloadFolderHandler(serverConn, root, ft, fileStore, logger, true)
-			_ = serverConn.Close()
-		}()
-
-		got := runFolderDownloadClient(t, clientConn, 1)
-		require.NoError(t, <-errCh)
-		require.Len(t, got, 1)
-		assert.Equal(t, "a.txt", got[0].name)
-		assert.Equal(t, []byte("from target"), got[0].data)
 	})
 
 	t.Run("honors a resume request for a file", func(t *testing.T) {
