@@ -64,7 +64,8 @@ func main() {
 		os.Exit(0)
 	}
 
-	slogger := mobius.NewLogger(logLevel, logFile)
+	logs := mobius.NewServerLog(*logLevel, *logFile)
+	slogger := logs.Logger
 
 	// It's important for Windows compatibility to use path.Join and not filepath.Join for the config dir initialization.
 	// https://github.com/golang/go/issues/44305
@@ -274,14 +275,7 @@ func main() {
 		}
 	}()
 
-	boundInterface := *netInterface
-	if boundInterface == "" {
-		boundInterface = "0.0.0.0"
-	}
-	slogger.Info("Hotline server started", "version", version, "config", *configDir, "interface", boundInterface, "port", *basePort, "fileTransferPort", *basePort+1)
-	if tlsConfig != nil {
-		slogger.Info("TLS enabled", "port", *tlsPort, "fileTransferPort", *tlsPort+1)
-	}
+	logs.Startup(srv, version, *configDir)
 
 	// Assign functions to handle specific Hotline transaction types
 	mobius.RegisterHandlers(srv)

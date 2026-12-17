@@ -32,7 +32,7 @@ See [Releases](https://github.com/jhalter/mobius/releases) page.
 
 To run a Hotline server with a default, sample configuration with ports forwarded from the host OS to the container:
 
-	docker run --rm -p 5500:5500 -p 5501:5501 ghcr.io/jhalter/mobius-hotline-server:latest
+	docker run --rm -t -p 5500:5500 -p 5501:5501 ghcr.io/jhalter/mobius-hotline-server:latest
 
 You can now connect to localhost:5500 with your favorite Hotline client and play around, but all changes will be lost on container restart.
 
@@ -211,7 +211,11 @@ Restart the server after changing this field manually.
 
 ## Run the server
 
-By default running `mobius-hotline-server` will listen on ports 5500/5501 of all interfaces with info level logging to STDOUT.
+By default, `mobius-hotline-server` listens on ports 5500 and 5501 on all interfaces and logs at info level to stdout.
+
+In a terminal, Mobius shows a startup banner with the server name, ports, and configuration directory.
+Use `-t` with `docker run` or `container run` to see it in a container. Set `NO_COLOR=1` for a monochrome banner.
+Piped or redirected stdout, `TERM=dumb`, and `-log-file` keep the single-line log format.
 
 Use the -h or -help flag for a list of options:
 

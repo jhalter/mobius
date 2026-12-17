@@ -21,32 +21,44 @@ var logLevels = map[string]slog.Level{
 	"error": slog.LevelError,
 }
 
-func NewLogger(logLevel, logFile *string) *slog.Logger {
-	// Always log to stdout. Only add the rotating file writer when a log file path
-	// is configured; an empty Filename makes lumberjack write to a temp file.
-	var out io.Writer = os.Stdout
-	if *logFile != "" {
-		out = io.MultiWriter(os.Stdout, &lumberjack.Logger{
-			Filename:   *logFile,
+type ServerLog struct {
+	Logger *slog.Logger
+	file   *slog.Logger
+}
+
+func NewServerLog(logLevel, logFile string) *ServerLog {
+	var file io.Writer
+	// An empty Filename makes lumberjack write to a temp file.
+	if logFile != "" {
+		file = &lumberjack.Logger{
+			Filename:   logFile,
 			MaxSize:    logMaxSize,
 			MaxBackups: logMaxBackups,
 			MaxAge:     logMaxAge,
-		})
+		}
 	}
+	return newServerLog(logLevel, os.Stdout, file)
+}
 
-	return slog.New(
-		slog.NewTextHandler(
-			out,
-			&slog.HandlerOptions{
-				Level: logLevels[*logLevel],
-				ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-					if a.Key == slog.TimeKey {
-						// Remove the milliseconds from the time field to save a few columns.
-						a.Value = slog.StringValue(a.Value.Time().Format(time.RFC3339))
-					}
-					return a
-				},
-			},
-		),
-	)
+func newServerLog(logLevel string, stdout, file io.Writer) *ServerLog {
+	out := stdout
+	if file != nil {
+		out = io.MultiWriter(stdout, file)
+	} else {
+		file = io.Discard
+	}
+	opts := &slog.HandlerOptions{
+		Level: logLevels[logLevel],
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				// Remove milliseconds to save a few columns.
+				a.Value = slog.StringValue(a.Value.Time().Format(time.RFC3339))
+			}
+			return a
+		},
+	}
+	return &ServerLog{
+		Logger: slog.New(slog.NewTextHandler(out, opts)),
+		file:   slog.New(slog.NewTextHandler(file, opts)),
+	}
 }
