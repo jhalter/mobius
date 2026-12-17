@@ -6,6 +6,9 @@ import (
 	"os"
 	"time"
 
+	charmlog "charm.land/log/v2"
+	"github.com/charmbracelet/colorprofile"
+	"golang.org/x/term"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
@@ -22,8 +25,10 @@ var logLevels = map[string]slog.Level{
 }
 
 type ServerLog struct {
-	Logger *slog.Logger
-	file   *slog.Logger
+	Logger   *slog.Logger
+	file     *slog.Logger
+	terminal io.Writer
+	width    int
 }
 
 func NewServerLog(logLevel, logFile string) *ServerLog {
@@ -37,18 +42,18 @@ func NewServerLog(logLevel, logFile string) *ServerLog {
 			MaxAge:     logMaxAge,
 		}
 	}
-	return newServerLog(logLevel, os.Stdout, file)
+	fd := int(os.Stdout.Fd())
+	logs := newServerLog(logLevel, os.Stdout, file, term.IsTerminal(fd))
+	if logs.terminal != nil {
+		logs.width, _, _ = term.GetSize(fd)
+	}
+	return logs
 }
 
-func newServerLog(logLevel string, stdout, file io.Writer) *ServerLog {
-	out := stdout
-	if file != nil {
-		out = io.MultiWriter(stdout, file)
-	} else {
-		file = io.Discard
-	}
+func newServerLog(logLevel string, stdout, file io.Writer, isTTY bool) *ServerLog {
+	level := logLevels[logLevel]
 	opts := &slog.HandlerOptions{
-		Level: logLevels[logLevel],
+		Level: level,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.TimeKey {
 				// Remove milliseconds to save a few columns.
@@ -57,8 +62,29 @@ func newServerLog(logLevel string, stdout, file io.Writer) *ServerLog {
 			return a
 		},
 	}
-	return &ServerLog{
-		Logger: slog.New(slog.NewTextHandler(out, opts)),
-		file:   slog.New(slog.NewTextHandler(file, opts)),
+	if !isTTY || os.Getenv("TERM") == "dumb" {
+		if file != nil {
+			stdout = io.MultiWriter(stdout, file)
+		}
+		return &ServerLog{Logger: slog.New(slog.NewTextHandler(stdout, opts))}
 	}
+
+	console := charmlog.NewWithOptions(stdout, charmlog.Options{
+		Level:           charmlog.Level(level),
+		ReportTimestamp: true,
+		TimeFormat:      time.TimeOnly,
+	})
+	if os.Getenv("NO_COLOR") != "" {
+		// Suppress bold and faint escape sequences as well as color.
+		console.SetColorProfile(colorprofile.NoTTY)
+	}
+
+	logs := &ServerLog{Logger: slog.New(console), terminal: stdout}
+	if file != nil {
+		// Format each record separately so terminal styling never reaches the file.
+		structured := slog.NewTextHandler(file, opts)
+		logs.file = slog.New(structured)
+		logs.Logger = slog.New(slog.NewMultiHandler(console, structured))
+	}
+	return logs
 }

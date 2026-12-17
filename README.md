@@ -214,8 +214,11 @@ Restart the server after changing this field manually.
 By default, `mobius-hotline-server` listens on ports 5500 and 5501 on all interfaces and logs at info level to stdout.
 
 In a terminal, Mobius shows a startup banner with the server name, ports, and configuration directory.
-Use `-t` with `docker run` or `container run` to see it in a container. Set `NO_COLOR=1` for a monochrome banner.
-Piped or redirected stdout, `TERM=dumb`, and `-log-file` keep the single-line log format.
+[Charm Log](https://github.com/charmbracelet/log) displays each event with a short timestamp, a colored log level, and the message followed by its fields.
+Use `-t` with `docker run` or `container run` for this view. Set `NO_COLOR=1` for plain text.
+
+Piped or redirected stdout and `TERM=dumb` keep the structured key/value format.
+The rotating log written by `-log-file` always uses that format, even in a terminal.
 
 Use the -h or -help flag for a list of options:
 

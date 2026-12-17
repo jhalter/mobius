@@ -21,8 +21,10 @@ func TestStartupTerminal(t *testing.T) {
 		TLSPort:      6600,
 	}
 	var stdout, file bytes.Buffer
-	logs := newServerLog("info", &stdout, &file)
-	logs.startup(srv, "v1", "/config", &stdout, 50)
+	t.Setenv("TERM", "xterm-256color")
+	logs := newServerLog("info", &stdout, &file, true)
+	logs.width = 50
+	logs.Startup(srv, "v1", "/config")
 
 	banner := stdout.String()
 	assert.Contains(t, banner, "\x1b[38;5;196m  ███╗   ███╗ ██████╗")
@@ -50,8 +52,10 @@ func TestStartupNarrowMonochrome(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	srv := &hotline.Server{Config: hotline.Config{Name: "One\nLine\x1b[2J"}, Port: 5500}
 	var stdout bytes.Buffer
-	logs := newServerLog("info", &stdout, nil)
-	logs.startup(srv, "dev", "config", &stdout, 49)
+	t.Setenv("TERM", "xterm-256color")
+	logs := newServerLog("info", &stdout, nil, true)
+	logs.width = 49
+	logs.Startup(srv, "dev", "config")
 
 	banner := stdout.String()
 	assert.Contains(t, banner, "Mobius Hotline Server")
@@ -65,8 +69,8 @@ func TestStartupNarrowMonochrome(t *testing.T) {
 
 func TestStartupRedirected(t *testing.T) {
 	var stdout, file bytes.Buffer
-	logs := newServerLog("info", &stdout, &file)
-	logs.startup(&hotline.Server{Port: 5500}, "dev", "config", nil, 0)
+	logs := newServerLog("info", &stdout, &file, false)
+	logs.Startup(&hotline.Server{Port: 5500}, "dev", "config")
 
 	assert.Equal(t, file.String(), stdout.String())
 	assert.Equal(t, 1, strings.Count(stdout.String(), "\n"))
@@ -75,8 +79,10 @@ func TestStartupRedirected(t *testing.T) {
 
 func TestStartupErrorLevel(t *testing.T) {
 	var stdout, file bytes.Buffer
-	logs := newServerLog("error", &stdout, &file)
-	logs.startup(&hotline.Server{}, "dev", "config", &stdout, 80)
+	t.Setenv("TERM", "xterm-256color")
+	logs := newServerLog("error", &stdout, &file, true)
+	logs.width = 80
+	logs.Startup(&hotline.Server{}, "dev", "config")
 	assert.Empty(t, stdout.String())
 	assert.Empty(t, file.String())
 }

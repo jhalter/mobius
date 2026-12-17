@@ -3,29 +3,16 @@ package mobius
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"strings"
 	"unicode"
 
 	"github.com/jhalter/mobius/hotline"
-	"golang.org/x/term"
 )
 
 // Startup replaces the startup records on interactive stdout only.
 func (l *ServerLog) Startup(srv *hotline.Server, version, configDir string) {
-	fd := int(os.Stdout.Fd())
-	var terminal io.Writer
-	var width int
-	if term.IsTerminal(fd) && os.Getenv("TERM") != "dumb" {
-		terminal = os.Stdout
-		width, _, _ = term.GetSize(fd)
-	}
-	l.startup(srv, version, configDir, terminal, width)
-}
-
-func (l *ServerLog) startup(srv *hotline.Server, version, configDir string, terminal io.Writer, width int) {
 	if !l.Logger.Enabled(context.Background(), slog.LevelInfo) {
 		return
 	}
@@ -35,8 +22,11 @@ func (l *ServerLog) startup(srv *hotline.Server, version, configDir string, term
 	}
 
 	logger := l.Logger
-	if terminal != nil {
-		_, _ = fmt.Fprint(terminal, startupBanner(srv, version, configDir, host, width))
+	if l.terminal != nil {
+		_, _ = fmt.Fprint(l.terminal, startupBanner(srv, version, configDir, host, l.width))
+		if l.file == nil {
+			return
+		}
 		logger = l.file
 	}
 	logger.Info("Hotline server started", "version", version, "config", configDir, "interface", host, "port", srv.Port, "fileTransferPort", srv.Port+1)
