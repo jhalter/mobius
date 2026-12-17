@@ -142,7 +142,15 @@ func TestConnectionLoggingSession(t *testing.T) {
 			counts := map[string]int{}
 			outcomes := map[string]int{}
 			for _, record := range records {
-				counts[record["msg"].(string)]++
+				msg := record["msg"].(string)
+				counts[msg]++
+				switch msg {
+				case "Get user list", "Send chat", "Get messages":
+					assert.Contains(t, record, "transaction_id")
+					assert.NotContains(t, record, "transaction_type")
+				case "Request rejected":
+					assert.Equal(t, float64(0xffff), record["transaction_type"])
+				}
 				if outcome, ok := record["outcome"].(string); ok {
 					outcomes[outcome]++
 					assert.NotNil(t, record["transaction_id"])

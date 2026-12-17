@@ -267,10 +267,10 @@ underlying error. Payloads and passwords are not included in these diagnostics.
 logged separately as `Agreement accepted`; authentication alone does not mean a client has
 completed session setup or issued any requests.
 
-After login, each request is logged with its operation as the message (for example,
-`msg="Get user list"`), plus `transaction_id` and `transaction_type`. This event records receipt
-before the handler runs. Panics and unsupported transactions are logged as `Request failed`
-and `Request rejected`. `requests_received` counts decoded
+After login, Mobius logs each request before the handler runs, with the operation as the
+message (for example, `msg="Get user list"`) and a `transaction_id`. Panics are logged as
+`Request failed`. Unsupported requests are logged as `Request rejected` with the numeric
+`transaction_type`. `requests_received` counts decoded
 post-login transactions, including keepalives and unsupported requests. `requests_handled`
 counts handlers that returned normally, including those generating error replies. Routine
 keepalive events are suppressed, but included in these counters.

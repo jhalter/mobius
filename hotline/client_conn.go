@@ -367,7 +367,6 @@ func (cc *ClientConn) SendAll(t [2]byte, fields ...Field) {
 func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) {
 	operation := tranTypeNames[transaction.Type]
 	logger := cc.Logger.With("transaction_id", binary.BigEndian.Uint32(transaction.ID[:]),
-		"transaction_type", binary.BigEndian.Uint16(transaction.Type[:]),
 		"name", string(cc.GetUserName()))
 	// Contain panics to the individual transaction so a single malformed request
 	// cannot tear down the whole client connection.
@@ -388,7 +387,7 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		}
 		handled = true
 	} else {
-		logger.Warn("Request rejected", "outcome", "unsupported_transaction")
+		logger.Warn("Request rejected", "outcome", "unsupported_transaction", "transaction_type", binary.BigEndian.Uint16(transaction.Type[:]))
 	}
 
 	if transaction.Type != TranKeepAlive {
