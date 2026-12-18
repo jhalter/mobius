@@ -87,8 +87,9 @@ type Server struct {
 	connRateLimit rate.Limit
 	connRateBurst int
 
-	// transferHeaderTimeout bounds how long a file transfer connection may stay open before it
-	// sends its header. Zero selects the default; tests shorten it.
+	// loginTimeout and transferHeaderTimeout bound how long a connection may stay open before it
+	// identifies itself. Zero selects the defaults; tests shorten them.
+	loginTimeout          time.Duration
 	transferHeaderTimeout time.Duration
 
 	shutdownInit sync.Once     // lazily creates shutdownCh so Shutdown works on test-constructed Servers
@@ -547,9 +548,15 @@ func waitAfterAcceptError(ctx context.Context, delay *time.Duration) bool {
 	}
 }
 
-// defaultTransferHeaderTimeout bounds the wait for the 16-byte header on the file transfer
-// port. Clients send it immediately after connecting. Transfers themselves are not timed.
-const defaultTransferHeaderTimeout = 10 * time.Second
+const (
+	// defaultLoginTimeout bounds the handshake and login transaction on the session port. Logged
+	// in sessions have no read timeout: older clients send no keepalives while idle.
+	defaultLoginTimeout = 30 * time.Second
+
+	// defaultTransferHeaderTimeout bounds the wait for the 16-byte header on the file transfer
+	// port. Clients send it immediately after connecting. Transfers themselves are not timed.
+	defaultTransferHeaderTimeout = 10 * time.Second
+)
 
 // readDeadliner is implemented by net.Conn and tls.Conn. Connections without it, such as the
 // in-memory connections used by tests, are not timed.
@@ -568,6 +575,13 @@ func setReadTimeout(conn any, d time.Duration) {
 		deadline = time.Now().Add(d)
 	}
 	_ = c.SetReadDeadline(deadline)
+}
+
+func (s *Server) loginTimeoutOrDefault() time.Duration {
+	if s.loginTimeout > 0 {
+		return s.loginTimeout
+	}
+	return defaultLoginTimeout
 }
 
 func (s *Server) transferHeaderTimeoutOrDefault() time.Duration {
@@ -756,6 +770,10 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		}
 	}()
 
+	// A connection must complete the handshake and send its login promptly. The deadline is
+	// cleared once the login transaction has been read.
+	setReadTimeout(rwc, s.loginTimeoutOrDefault())
+
 	if err := performHandshake(rwc); err != nil {
 		return fmt.Errorf("perform handshake: %w", err)
 	}
@@ -773,6 +791,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		}
 		return nil // Peer closed after the handshake without sending a login.
 	}
+
+	setReadTimeout(rwc, 0)
 
 	// Make a new []byte slice and copy the scanner bytes to it.  This is critical to avoid a data race as the
 	// scanner re-uses the buffer for subsequent scans.

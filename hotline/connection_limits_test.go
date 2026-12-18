@@ -140,3 +140,74 @@ func TestTransferHeaderDeadlineIsClearedAfterHeader(t *testing.T) {
 	assert.Equal(t, "clear", rec.events[len(rec.events)-1], "and cleared once it has been read")
 	assert.NotContains(t, rec.events[1:len(rec.events)-1], "set")
 }
+
+func TestLoginTimeout(t *testing.T) {
+	accounts := map[string]*Account{"guest": accountWithPassword(t, "guest", "")}
+
+	serve := func(t *testing.T) (*net.TCPConn, <-chan error) {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = ln.Close() })
+
+		s := newLoginTestServer(accounts)
+		s.loginTimeout = 100 * time.Millisecond
+
+		done := make(chan error, 1)
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			done <- s.handleNewConnection(context.Background(), conn, conn.RemoteAddr().String())
+		}()
+
+		client, err := net.Dial("tcp", ln.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+		return client.(*net.TCPConn), done
+	}
+
+	for _, tc := range []struct {
+		name string
+		send []byte
+	}{
+		{"nothing sent", nil},
+		{"handshake only", ClientHandshake},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, done := serve(t)
+			if tc.send != nil {
+				_, err := client.Write(tc.send)
+				require.NoError(t, err)
+			}
+			select {
+			case err := <-done:
+				assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+			case <-time.After(2 * time.Second):
+				t.Fatal("an unauthenticated connection was not closed")
+			}
+		})
+	}
+
+	t.Run("logged in sessions are not timed", func(t *testing.T) {
+		client, done := serve(t)
+		_, err := client.Write(loginInput(t, "guest", "", NewField(FieldUserName, []byte("idle"))).Bytes())
+		require.NoError(t, err)
+
+		select {
+		case err := <-done:
+			t.Fatalf("an idle logged-in session was closed: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+
+		require.NoError(t, client.Close())
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("session did not end after the client closed")
+		}
+	})
+}
