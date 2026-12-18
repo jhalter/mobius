@@ -791,3 +791,24 @@ func TestHandleFileTransfer_OwnerGone(t *testing.T) {
 	assert.Empty(t, payload.Bytes())
 	assert.Empty(t, cc.ClientFileTransferMgr.Get(BannerDownload))
 }
+
+// A reference number already pending is never reused: Add draws again.
+func TestMemFileTransferMgr_AddRetriesCollisions(t *testing.T) {
+	draws := [][4]byte{{1, 1, 1, 1}, {1, 1, 1, 1}, {2, 2, 2, 2}}
+	ftm := NewMemFileTransferMgr()
+	ftm.readRand = func(b []byte) {
+		copy(b, draws[0][:])
+		draws = draws[1:]
+	}
+	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
+	cc.Server = &Server{FileTransferMgr: ftm}
+
+	first := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	second := cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
+
+	assert.Equal(t, [4]byte{1, 1, 1, 1}, first.RefNum)
+	assert.Equal(t, [4]byte{2, 2, 2, 2}, second.RefNum)
+	got, err := ftm.Claim(first.RefNum)
+	require.NoError(t, err)
+	assert.Equal(t, first, got, "the first transfer was not replaced")
+}

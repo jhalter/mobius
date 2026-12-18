@@ -62,28 +62,28 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 
 	xferSize := hlFile.Ffo.TransferSize(0)
 
+	// Optional field for when a client requests file preview
+	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
+	// The value will always be 2
+	options := t.GetField(hotline.FieldFileTransferOptions).Data
+
+	// Configure the transfer before it is registered: its reference number is claimable as soon
+	// as it is, and a failure after that would leave an unused entry behind.
 	ft := cc.NewFileTransfer(
 		hotline.FileDownload,
 		cc.FileRoot(),
 		fileName,
 		filePath,
 		xferSize,
+		func(ft *hotline.FileTransfer) {
+			if resumeData != nil {
+				ft.FileResumeData = &frd
+			}
+			ft.Options = options
+		},
 	)
 
-	if resumeData != nil {
-		var frd hotline.FileResumeData
-		if err := frd.UnmarshalBinary(t.GetField(hotline.FieldFileResumeData).Data); err != nil {
-			cc.Logger.Error("download file: unmarshal resume data", "err", err)
-			return cc.NewErrReply(t, ErrMsgFileResumeData)
-		}
-		ft.FileResumeData = &frd
-	}
-
-	// Optional field for when a client requests file preview
-	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
-	// The value will always be 2
-	if t.GetField(hotline.FieldFileTransferOptions).Data != nil {
-		ft.Options = t.GetField(hotline.FieldFileTransferOptions).Data
+	if options != nil {
 		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize[:]
 	}
 

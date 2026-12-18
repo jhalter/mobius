@@ -69,6 +69,9 @@ type FileTransferMgr interface {
 type MemFileTransferMgr struct {
 	fileTransfers map[FileTransferID]*FileTransfer
 
+	// readRand fills reference numbers. Nil selects crypto/rand; tests replace it.
+	readRand func([]byte)
+
 	mu sync.Mutex
 }
 
@@ -82,7 +85,17 @@ func (ftm *MemFileTransferMgr) Add(ft *FileTransfer) {
 	ftm.mu.Lock()
 	defer ftm.mu.Unlock()
 
-	_, _ = rand.Read(ft.RefNum[:])
+	readRand := ftm.readRand
+	if readRand == nil {
+		readRand = func(b []byte) { _, _ = rand.Read(b) }
+	}
+	// Never replace another pending transfer: draw again until the number is free.
+	for {
+		readRand(ft.RefNum[:])
+		if _, taken := ftm.fileTransfers[ft.RefNum]; !taken {
+			break
+		}
+	}
 
 	ftm.fileTransfers[ft.RefNum] = ft
 
@@ -150,8 +163,10 @@ func (wc *WriteCounter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (cc *ClientConn) NewFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte) *FileTransfer {
-	return cc.newFileTransfer(transferType, fileroot, fileName, filePath, size, 0)
+// NewFileTransfer creates a transfer and registers it. Each configure function runs before
+// registration, so the transfer is complete before its reference number can be claimed.
+func (cc *ClientConn) NewFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, configure ...func(*FileTransfer)) *FileTransfer {
+	return cc.newFileTransfer(transferType, fileroot, fileName, filePath, size, 0, configure...)
 }
 
 // NewFolderUploadTransfer registers a folder upload with its validated item count.
@@ -159,7 +174,7 @@ func (cc *ClientConn) NewFolderUploadTransfer(fileroot string, fileName, filePat
 	return cc.newFileTransfer(FolderUpload, fileroot, fileName, filePath, size, itemCount)
 }
 
-func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, itemCount int) *FileTransfer {
+func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, itemCount int, configure ...func(*FileTransfer)) *FileTransfer {
 	// Keep known sizes in canonical 32-bit form; nil means the size is unknown.
 	var transferSize []byte
 	if value, err := (&Field{Data: size}).DecodeUint32(); err == nil {
@@ -180,6 +195,9 @@ func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot st
 		ft.bannerData = cc.Banner().Data
 		ft.TransferSize = make([]byte, 4)
 		binary.BigEndian.PutUint32(ft.TransferSize, uint32(len(ft.bannerData)))
+	}
+	for _, fn := range configure {
+		fn(ft)
 	}
 
 	cc.Server.FileTransferMgr.Add(ft)

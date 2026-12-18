@@ -3,6 +3,7 @@ package mobius
 import (
 	"io"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/jhalter/mobius/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // requestDownload asks for testfile.txt and returns the reference number from the reply.
@@ -106,4 +108,66 @@ func TestE2E_TransferReferenceNumbers(t *testing.T) {
 
 		assert.Empty(t, downloadOverTransferPort(t, s.xferAddr, refNum))
 	})
+}
+
+// inspectingTransferMgr calls inspect with each transfer at the moment it is registered.
+type inspectingTransferMgr struct {
+	hotline.FileTransferMgr
+	inspect func(*hotline.FileTransfer)
+}
+
+func (m inspectingTransferMgr) Add(ft *hotline.FileTransfer) {
+	m.inspect(ft)
+	m.FileTransferMgr.Add(ft)
+}
+
+// A download is fully configured before its reference number becomes claimable.
+func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
+	frd := hotline.FileResumeData{
+		ForkCount: [2]byte{0, 2},
+		ForkInfoList: []hotline.ForkInfoList{
+			{Fork: hotline.ForkTypeDATA, DataSize: [4]byte{0, 0, 0x01, 0x00}},
+			{Fork: hotline.ForkTypeMACR},
+		},
+	}
+	resumeData, err := frd.BinaryMarshal()
+	require.NoError(t, err)
+
+	var registered []*hotline.FileTransfer
+	cc := &hotline.ClientConn{
+		ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
+		Account:               &hotline.Account{},
+		Server: &hotline.Server{
+			TextDecoder: charmap.Macintosh.NewDecoder(),
+			TextEncoder: charmap.Macintosh.NewEncoder(),
+			FS:          &hotline.OSFileStore{},
+			FileTransferMgr: inspectingTransferMgr{
+				FileTransferMgr: hotline.NewMemFileTransferMgr(),
+				inspect: func(ft *hotline.FileTransfer) {
+					// Copy what is visible at registration time.
+					snapshot := *ft
+					registered = append(registered, &snapshot)
+				},
+			},
+			Config: hotline.Config{
+				FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
+			},
+		},
+	}
+	cc.Account.Access.Set(hotline.AccessDownloadFile)
+
+	tr := hotline.NewTransaction(hotline.TranDownloadFile, [2]byte{0, 1},
+		hotline.NewField(hotline.FieldFileName, []byte("testfile-1k")),
+		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x00}),
+		hotline.NewField(hotline.FieldFileResumeData, resumeData),
+		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}),
+	)
+	res := HandleDownloadFile(cc, &tr)
+	require.Len(t, res, 1)
+	require.False(t, isError(res[0]))
+
+	require.Len(t, registered, 1)
+	require.NotNil(t, registered[0].FileResumeData, "resume data is set before registration")
+	assert.Equal(t, frd.ForkInfoList[0].DataSize, registered[0].FileResumeData.ForkInfoList[0].DataSize)
+	assert.Equal(t, []byte{0x00, 0x02}, registered[0].Options, "options are set before registration")
 }
