@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Folder download actions.  Send by the client to indicate the next action the server should take
@@ -48,6 +49,20 @@ var (
 	// ErrTransferOwnerGone is returned when the session that requested a transfer is no longer
 	// connected.
 	ErrTransferOwnerGone = errors.New("transfer requested by a session that has ended")
+
+	// ErrTransferExpired is returned by Claim for a reference number that went unused for longer
+	// than the pending transfer lifetime.
+	ErrTransferExpired = errors.New("transfer reference expired")
+)
+
+const (
+	// defaultPendingTransferTTL bounds how long a reference number stays valid before a client
+	// connects with it. Clients connect as soon as the server replies, so this only removes
+	// transfers that are never going to be used. A transfer in progress is not timed.
+	defaultPendingTransferTTL = 5 * time.Minute
+
+	// pendingTransferSweepInterval is the minimum time between sweeps of expired transfers.
+	pendingTransferSweepInterval = time.Minute
 )
 
 // FileTransferMgr tracks transfers between the request that issues a reference number and the
@@ -66,10 +81,20 @@ type FileTransferMgr interface {
 	RemovePending(cc *ClientConn)
 }
 
-type MemFileTransferMgr struct {
-	fileTransfers map[FileTransferID]*FileTransfer
+// pendingTransfer is an issued transfer that no connection has claimed yet.
+type pendingTransfer struct {
+	ft      *FileTransfer
+	expires time.Time
+}
 
-	// readRand fills reference numbers. Nil selects crypto/rand; tests replace it.
+type MemFileTransferMgr struct {
+	fileTransfers map[FileTransferID]pendingTransfer
+	lastSweep     time.Time
+
+	// ttl is how long a reference number stays valid. Zero selects the default; tests shorten it.
+	ttl time.Duration
+	// now and readRand default to time.Now and crypto/rand when nil; tests replace them.
+	now      func() time.Time
 	readRand func([]byte)
 
 	mu sync.Mutex
@@ -77,13 +102,46 @@ type MemFileTransferMgr struct {
 
 func NewMemFileTransferMgr() *MemFileTransferMgr {
 	return &MemFileTransferMgr{
-		fileTransfers: make(map[FileTransferID]*FileTransfer),
+		fileTransfers: make(map[FileTransferID]pendingTransfer),
+	}
+}
+
+func (ftm *MemFileTransferMgr) clock() time.Time {
+	if ftm.now != nil {
+		return ftm.now()
+	}
+	return time.Now()
+}
+
+func (ftm *MemFileTransferMgr) ttlOrDefault() time.Duration {
+	if ftm.ttl > 0 {
+		return ftm.ttl
+	}
+	return defaultPendingTransferTTL
+}
+
+// sweepExpired removes expired pending transfers, at most once per sweep interval. It runs from
+// Add, the only way the pending map grows, so expired entries cannot accumulate without a
+// background goroutine. The caller holds ftm.mu.
+func (ftm *MemFileTransferMgr) sweepExpired(now time.Time) {
+	if now.Sub(ftm.lastSweep) < pendingTransferSweepInterval {
+		return
+	}
+	ftm.lastSweep = now
+	for id, p := range ftm.fileTransfers {
+		if !now.Before(p.expires) {
+			delete(ftm.fileTransfers, id)
+			p.ft.ClientConn.ClientFileTransferMgr.Delete(p.ft.Type, id)
+		}
 	}
 }
 
 func (ftm *MemFileTransferMgr) Add(ft *FileTransfer) {
 	ftm.mu.Lock()
 	defer ftm.mu.Unlock()
+
+	now := ftm.clock()
+	ftm.sweepExpired(now)
 
 	readRand := ftm.readRand
 	if readRand == nil {
@@ -97,7 +155,7 @@ func (ftm *MemFileTransferMgr) Add(ft *FileTransfer) {
 		}
 	}
 
-	ftm.fileTransfers[ft.RefNum] = ft
+	ftm.fileTransfers[ft.RefNum] = pendingTransfer{ft: ft, expires: now.Add(ftm.ttlOrDefault())}
 
 	ft.ClientConn.ClientFileTransferMgr.Add(ft.Type, ft)
 }
@@ -106,13 +164,19 @@ func (ftm *MemFileTransferMgr) Claim(id FileTransferID) (*FileTransfer, error) {
 	ftm.mu.Lock()
 	defer ftm.mu.Unlock()
 
-	ft, ok := ftm.fileTransfers[id]
+	p, ok := ftm.fileTransfers[id]
 	if !ok {
 		return nil, ErrTransferUnknown
 	}
 	delete(ftm.fileTransfers, id)
 
-	return ft, nil
+	// Checked here as well as in the sweep, so expiry takes effect exactly at the deadline.
+	if !ftm.clock().Before(p.expires) {
+		p.ft.ClientConn.ClientFileTransferMgr.Delete(p.ft.Type, id)
+		return nil, ErrTransferExpired
+	}
+
+	return p.ft, nil
 }
 
 func (ftm *MemFileTransferMgr) Done(ft *FileTransfer) {
@@ -123,10 +187,10 @@ func (ftm *MemFileTransferMgr) RemovePending(cc *ClientConn) {
 	ftm.mu.Lock()
 	defer ftm.mu.Unlock()
 
-	for id, ft := range ftm.fileTransfers {
-		if ft.ClientConn == cc {
+	for id, p := range ftm.fileTransfers {
+		if p.ft.ClientConn == cc {
 			delete(ftm.fileTransfers, id)
-			cc.ClientFileTransferMgr.Delete(ft.Type, id)
+			cc.ClientFileTransferMgr.Delete(p.ft.Type, id)
 		}
 	}
 }

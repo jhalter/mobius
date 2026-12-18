@@ -812,3 +812,93 @@ func TestMemFileTransferMgr_AddRetriesCollisions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first, got, "the first transfer was not replaced")
 }
+
+// fakeClock returns a time that tests advance by hand.
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time          { return c.t }
+func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+
+func newExpiryTestMgr() (*MemFileTransferMgr, *fakeClock, *ClientConn) {
+	clock := &fakeClock{t: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)}
+	ftm := NewMemFileTransferMgr()
+	ftm.now = clock.now
+	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
+	cc.Server = &Server{FileTransferMgr: ftm}
+	return ftm, clock, cc
+}
+
+func TestMemFileTransferMgr_ExpiresAfterFiveMinutes(t *testing.T) {
+	ftm, clock, cc := newExpiryTestMgr()
+
+	prompt := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	late := cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
+
+	clock.advance(5*time.Minute - time.Second)
+	got, err := ftm.Claim(prompt.RefNum)
+	require.NoError(t, err, "a number is valid until five minutes have passed")
+	assert.Equal(t, prompt, got)
+
+	clock.advance(time.Second)
+	_, err = ftm.Claim(late.RefNum)
+	assert.ErrorIs(t, err, ErrTransferExpired)
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1, "the expired transfer left Get Info; the claimed one stays until Done")
+
+	_, err = ftm.Claim(late.RefNum)
+	assert.ErrorIs(t, err, ErrTransferUnknown, "an expired number is gone")
+}
+
+// Expired transfers that nobody presents are removed when later transfers are added.
+func TestMemFileTransferMgr_SweepsExpired(t *testing.T) {
+	ftm, clock, cc := newExpiryTestMgr()
+	ftm.ttl = 10 * time.Second
+
+	abandoned := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+
+	// Expired, but less than the sweep interval after the last sweep: still present.
+	clock.advance(30 * time.Second)
+	cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
+	assert.Contains(t, ftm.fileTransfers, FileTransferID(abandoned.RefNum), "sweeps run at most once a minute")
+
+	clock.advance(31 * time.Second)
+	cc.NewFileTransfer(FileDownload, "/root", []byte("c"), nil, nil)
+	assert.NotContains(t, ftm.fileTransfers, FileTransferID(abandoned.RefNum))
+	assert.Len(t, ftm.fileTransfers, 1, "only the newest transfer is still pending")
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1, "swept transfers leave Get Info")
+}
+
+// A transfer in progress is not cut off by expiry: only the wait for the connection is timed.
+func TestMemFileTransferMgr_ClaimedTransfersDoNotExpire(t *testing.T) {
+	ftm, clock, cc := newExpiryTestMgr()
+
+	running := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	_, err := ftm.Claim(running.RefNum)
+	require.NoError(t, err)
+
+	clock.advance(time.Hour)
+	cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil) // triggers a sweep
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 2, "the running transfer is still listed")
+}
+
+// The transfer port refuses an expired number.
+func TestHandleFileTransfer_Expired(t *testing.T) {
+	srv, err := NewServer(WithConfig(Config{BannerFile: "banner.jpg"}), WithLogger(NewTestLogger()))
+	require.NoError(t, err)
+	srv.SetBanner([]byte("banner"))
+	clock := &fakeClock{t: time.Now()}
+	ftm := NewMemFileTransferMgr()
+	ftm.now = clock.now
+	srv.FileTransferMgr = ftm
+	cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
+	srv.ClientMgr.Add(cc)
+	ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
+	clock.advance(defaultPendingTransferTTL)
+
+	var header, payload bytes.Buffer
+	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: HTXF, ReferenceNumber: ft.RefNum}))
+	err = srv.handleFileTransfer(context.Background(), readWriter{r: &header, w: &payload})
+
+	assert.ErrorIs(t, err, errFileTransferReference)
+	assert.ErrorIs(t, err, ErrTransferExpired)
+	assert.Empty(t, payload.Bytes())
+}

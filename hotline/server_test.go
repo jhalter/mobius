@@ -113,8 +113,8 @@ func TestServer_handleFileTransfer(t *testing.T) {
 				Logger: NewTestLogger(),
 				Stats:  NewStats(),
 				FileTransferMgr: &MemFileTransferMgr{
-					fileTransfers: map[FileTransferID]*FileTransfer{
-						{0, 0, 0, 5}: {
+					fileTransfers: map[FileTransferID]pendingTransfer{
+						{0, 0, 0, 5}: {expires: time.Now().Add(time.Hour), ft: &FileTransfer{
 							RefNum:   [4]byte{0, 0, 0, 5},
 							Type:     FileDownload,
 							FileName: []byte("testfile-8b"),
@@ -136,7 +136,7 @@ func TestServer_handleFileTransfer(t *testing.T) {
 								},
 							},
 							bytesSentCounter: &WriteCounter{},
-						},
+						}},
 					},
 				},
 			},
@@ -189,8 +189,8 @@ func TestServer_handleFileTransfer(t *testing.T) {
 			}
 			// Transfers are only served to connected sessions.
 			if m, ok := tt.fields.FileTransferMgr.(*MemFileTransferMgr); ok {
-				for _, ft := range m.fileTransfers {
-					s.ClientMgr.Add(ft.ClientConn)
+				for _, p := range m.fileTransfers {
+					s.ClientMgr.Add(p.ft.ClientConn)
 				}
 			}
 
