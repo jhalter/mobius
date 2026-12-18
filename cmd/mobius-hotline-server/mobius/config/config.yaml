@@ -74,10 +74,15 @@ NewsDelimiter: ""
 #     URL: "https://github.com/jhalter/mobius/releases.atom"
 NewsFeeds: []
 
-# Maximum simultaneous downloads; currently unimplemented
+# Maximum simultaneous file and folder downloads across all users; 0 for no limit.
+# Downloads over this limit, or over MaxDownloadsPerClient, wait in a queue, and
+# clients are shown their place in line. Each user can have at most 50 downloads
+# waiting, and a download that is not started within 60 seconds of its turn
+# gives up its place. Previews, banners and uploads are not counted.
 MaxDownloads: 0
 
-# Maximum simultaneous downloads per client; currently unimplemented
+# Maximum simultaneous file and folder downloads for each connected user; 0 for
+# no limit.
 MaxDownloadsPerClient: 0
 
 # Maximum simultaneous connections/IP; currently unimplemented

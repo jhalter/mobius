@@ -87,9 +87,14 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize[:]
 	}
 
+	waiting, err := cc.QueueDownload(ft)
+	if err != nil {
+		return queueErrReply(cc, t, err)
+	}
+
 	res = append(res, cc.NewReply(t,
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
-		hotline.NewField(hotline.FieldWaitingCount, []byte{0x00, 0x00}), // TODO: Implement waiting count
+		hotline.NewWaitingCountField(waiting),
 		hotline.NewField(hotline.FieldTransferSize, xferSize),
 		hotline.NewField(hotline.FieldFileSize, hlFile.Ffo.FlatFileDataForkHeader.DataSize[:]),
 	))
@@ -138,13 +143,27 @@ func HandleDownloadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 
 	fileTransfer := cc.NewFileTransfer(hotline.FolderDownload, cc.FileRoot(), t.GetField(hotline.FieldFileName).Data, t.GetField(hotline.FieldFilePath).Data, transferSize)
 
+	waiting, err := cc.QueueDownload(fileTransfer)
+	if err != nil {
+		return queueErrReply(cc, t, err)
+	}
+
 	res = append(res, cc.NewReply(t,
 		hotline.NewField(hotline.FieldRefNum, fileTransfer.RefNum[:]),
 		hotline.NewField(hotline.FieldTransferSize, transferSize),
 		hotline.NewField(hotline.FieldFolderItemCount, itemCount),
-		hotline.NewField(hotline.FieldWaitingCount, []byte{0x00, 0x00}), // TODO: Implement waiting count
+		hotline.NewWaitingCountField(waiting),
 	))
 	return res
+}
+
+// queueErrReply answers a download request that the queue turned away. A session that has
+// ended gets no reply.
+func queueErrReply(cc *hotline.ClientConn, t *hotline.Transaction, err error) []hotline.Transaction {
+	if errors.Is(err, hotline.ErrDownloadQueueFull) {
+		return cc.NewErrReply(t, ErrMsgDownloadQueueFull)
+	}
+	return nil
 }
 
 // HandleUploadFolder uploads all files from a local folder and its subfolders to the server.

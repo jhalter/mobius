@@ -79,6 +79,13 @@ type FileTransferMgr interface {
 	// ends, so a disconnected, kicked or banned user's reference numbers stop working. Transfers
 	// already in progress are not affected.
 	RemovePending(cc *ClientConn)
+	// Renew restarts the lifetime of a pending transfer. The download queue calls it when a
+	// queued download gets its slot, so a client that waits for its turn before connecting
+	// still finds its reference number valid. It does nothing once the transfer is claimed.
+	Renew(id FileTransferID)
+	// Withdraw removes ft if it is still pending, and reports whether it did. Unlike Claim, it
+	// never touches another transfer that has since been issued the same reference number.
+	Withdraw(ft *FileTransfer) bool
 }
 
 // pendingTransfer is an issued transfer that no connection has claimed yet.
@@ -120,28 +127,54 @@ func (ftm *MemFileTransferMgr) ttlOrDefault() time.Duration {
 	return defaultPendingTransferTTL
 }
 
-// sweepExpired removes expired pending transfers, at most once per sweep interval. It runs from
+// expired reports whether p has outlived its lifetime. A download still waiting in the queue
+// never expires: its lifetime starts again when it gets a slot. The caller holds ftm.mu.
+func (p pendingTransfer) expired(now time.Time) bool {
+	return !now.Before(p.expires) && !p.ft.waitingForSlot()
+}
+
+// sweepExpired removes expired pending transfers, at most once per sweep interval, and returns
+// them so the caller can release their download slots once it has dropped ftm.mu. It runs from
 // Add, the only way the pending map grows, so expired entries cannot accumulate without a
 // background goroutine. The caller holds ftm.mu.
-func (ftm *MemFileTransferMgr) sweepExpired(now time.Time) {
+func (ftm *MemFileTransferMgr) sweepExpired(now time.Time) []*FileTransfer {
 	if now.Sub(ftm.lastSweep) < pendingTransferSweepInterval {
-		return
+		return nil
 	}
 	ftm.lastSweep = now
+	var dropped []*FileTransfer
 	for id, p := range ftm.fileTransfers {
-		if !now.Before(p.expires) {
+		if p.expired(now) {
 			delete(ftm.fileTransfers, id)
 			p.ft.ClientConn.ClientFileTransferMgr.Delete(p.ft.Type, id)
+			dropped = append(dropped, p.ft)
+		}
+	}
+	return dropped
+}
+
+// releaseDownloads frees the download slots of pending transfers that were dropped unused.
+// The caller must not hold ftm.mu: releasing a slot can start another download, which renews
+// that download's reference number.
+func releaseDownloads(fts []*FileTransfer) {
+	for _, ft := range fts {
+		if ft.queue != nil {
+			ft.ClientConn.Server.downloadQueue().Release(ft)
 		}
 	}
 }
 
 func (ftm *MemFileTransferMgr) Add(ft *FileTransfer) {
+	releaseDownloads(ftm.add(ft))
+}
+
+// add registers ft and returns the expired transfers it swept.
+func (ftm *MemFileTransferMgr) add(ft *FileTransfer) []*FileTransfer {
 	ftm.mu.Lock()
 	defer ftm.mu.Unlock()
 
 	now := ftm.clock()
-	ftm.sweepExpired(now)
+	dropped := ftm.sweepExpired(now)
 
 	readRand := ftm.readRand
 	if readRand == nil {
@@ -158,25 +191,52 @@ func (ftm *MemFileTransferMgr) Add(ft *FileTransfer) {
 	ftm.fileTransfers[ft.RefNum] = pendingTransfer{ft: ft, expires: now.Add(ftm.ttlOrDefault())}
 
 	ft.ClientConn.ClientFileTransferMgr.Add(ft.Type, ft)
+
+	return dropped
 }
 
 func (ftm *MemFileTransferMgr) Claim(id FileTransferID) (*FileTransfer, error) {
 	ftm.mu.Lock()
-	defer ftm.mu.Unlock()
 
 	p, ok := ftm.fileTransfers[id]
 	if !ok {
+		ftm.mu.Unlock()
 		return nil, ErrTransferUnknown
 	}
 	delete(ftm.fileTransfers, id)
 
 	// Checked here as well as in the sweep, so expiry takes effect exactly at the deadline.
-	if !ftm.clock().Before(p.expires) {
+	if p.expired(ftm.clock()) {
 		p.ft.ClientConn.ClientFileTransferMgr.Delete(p.ft.Type, id)
+		ftm.mu.Unlock()
+		releaseDownloads([]*FileTransfer{p.ft})
 		return nil, ErrTransferExpired
 	}
 
+	ftm.mu.Unlock()
 	return p.ft, nil
+}
+
+func (ftm *MemFileTransferMgr) Withdraw(ft *FileTransfer) bool {
+	ftm.mu.Lock()
+	defer ftm.mu.Unlock()
+
+	if p, ok := ftm.fileTransfers[ft.RefNum]; ok && p.ft == ft {
+		delete(ftm.fileTransfers, ft.RefNum)
+		ft.ClientConn.ClientFileTransferMgr.Delete(ft.Type, ft.RefNum)
+		return true
+	}
+	return false
+}
+
+func (ftm *MemFileTransferMgr) Renew(id FileTransferID) {
+	ftm.mu.Lock()
+	defer ftm.mu.Unlock()
+
+	if p, ok := ftm.fileTransfers[id]; ok {
+		p.expires = ftm.clock().Add(ftm.ttlOrDefault())
+		ftm.fileTransfers[id] = p
+	}
 }
 
 func (ftm *MemFileTransferMgr) Done(ft *FileTransfer) {
@@ -185,14 +245,17 @@ func (ftm *MemFileTransferMgr) Done(ft *FileTransfer) {
 
 func (ftm *MemFileTransferMgr) RemovePending(cc *ClientConn) {
 	ftm.mu.Lock()
-	defer ftm.mu.Unlock()
-
+	var dropped []*FileTransfer
 	for id, p := range ftm.fileTransfers {
 		if p.ft.ClientConn == cc {
 			delete(ftm.fileTransfers, id)
 			cc.ClientFileTransferMgr.Delete(p.ft.Type, id)
+			dropped = append(dropped, p.ft)
 		}
 	}
+	ftm.mu.Unlock()
+
+	releaseDownloads(dropped)
 }
 
 type FileTransfer struct {
@@ -208,6 +271,10 @@ type FileTransfer struct {
 	bytesSentCounter *WriteCounter
 	ClientConn       *ClientConn
 	bannerData       []byte // immutable payload captured before this transfer is registered
+
+	// queue is the download's place in the download queue, shared by copies of the transfer. It
+	// is nil for transfers that are not limited.
+	queue *downloadTicket
 }
 
 // WriteCounter counts the number of bytes written to it.
@@ -262,6 +329,11 @@ func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot st
 	}
 	for _, fn := range configure {
 		fn(ft)
+	}
+
+	// A limited download is queued by QueueDownload once it has its reference number.
+	if cc.Server.downloadQueue() != nil && queuedTransferType(ft) {
+		ft.queue = newDownloadTicket()
 	}
 
 	cc.Server.FileTransferMgr.Add(ft)

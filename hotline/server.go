@@ -60,6 +60,9 @@ type Server struct {
 	bannerPool []BannerImage // immutable image snapshots; also guarded by bannerMu
 
 	FileTransferMgr FileTransferMgr
+	// Downloads enforces MaxDownloads and MaxDownloadsPerClient. NewServer creates it; when it is
+	// nil, as in test-constructed Servers, downloads are not limited.
+	Downloads       *DownloadQueue
 	ChatMgr         ChatManager
 	ClientMgr       ClientManager
 	AccountManager  AccountManager
@@ -268,6 +271,8 @@ func NewServer(options ...Option) (*Server, error) {
 		opt(&server)
 	}
 
+	server.Downloads = NewDownloadQueue(server.Config.MaxDownloads, server.Config.MaxDownloadsPerClient, server.Stats)
+
 	// Initialize text encoding based on config.
 	switch server.Config.Encoding {
 	case "utf8":
@@ -285,6 +290,14 @@ func NewServer(options ...Option) (*Server, error) {
 	}
 
 	return &server, nil
+}
+
+// downloadQueue returns the server's download queue, or nil when downloads are not limited.
+func (s *Server) downloadQueue() *DownloadQueue {
+	if s == nil {
+		return nil
+	}
+	return s.Downloads
 }
 
 func (s *Server) CurrentStats() StatValues {
@@ -1033,6 +1046,8 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 
 	defer func() {
 		s.FileTransferMgr.Done(fileTransfer)
+		// Free the download slot now rather than after the close delay below.
+		s.downloadQueue().Release(fileTransfer)
 
 		// Wait a few seconds before closing the connection: this is a workaround for problems
 		// observed with Windows clients where the client must initiate close of the TCP connection before
@@ -1046,6 +1061,16 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 
 	// Disconnect drops a session's pending transfers, but one may be claimed just before that.
 	// Comparing pointers also rejects a newer session that reused the client ID.
+	if s.ClientMgr.Get(fileTransfer.ClientConn.ID) != fileTransfer.ClientConn {
+		return fmt.Errorf("%w: %w", errFileTransferReference, ErrTransferOwnerGone)
+	}
+
+	// A queued download keeps its connection open, sending nothing, until it gets a slot. Its
+	// owner learns its position from Download Info transactions on the session connection.
+	if err := s.downloadQueue().Wait(ctx, fileTransfer); err != nil {
+		return fmt.Errorf("wait for download slot: %w", err)
+	}
+	// The wait can be long; a session kicked or banned meanwhile gets nothing.
 	if s.ClientMgr.Get(fileTransfer.ClientConn.ID) != fileTransfer.ClientConn {
 		return fmt.Errorf("%w: %w", errFileTransferReference, ErrTransferOwnerGone)
 	}

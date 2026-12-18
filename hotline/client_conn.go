@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -399,6 +400,8 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		for _, t := range handler(cc, &transaction) {
 			cc.Server.Send(t)
 		}
+		// Download Info for a download queued by this request may only follow its reply.
+		cc.Server.downloadQueue().Announce(cc)
 		handled = true
 	} else {
 		logger.Warn("Request rejected", "outcome", "unsupported_transaction", "transaction_type", binary.BigEndian.Uint16(transaction.Type[:]))
@@ -444,7 +447,9 @@ func (cc *ClientConn) Disconnect() {
 	// Remove the client from the manager first so no new transactions are routed to it.
 	cc.Server.ClientMgr.Delete(cc.ID)
 
-	// Reference numbers issued to this session stop working with it.
+	// Reference numbers issued to this session stop working with it, and its queued downloads
+	// leave the queue.
+	cc.Server.downloadQueue().CancelClient(cc)
 	if cc.Server.FileTransferMgr != nil {
 		cc.Server.FileTransferMgr.RemovePending(cc)
 	}
@@ -532,17 +537,29 @@ func formatDownloadList(fts []FileTransfer) (s string) {
 
 func (cc *ClientConn) String() string {
 	account := cc.GetAccount()
+
+	// Queued downloads are listed under Waiting Downloads only.
+	var waiting []FileTransfer
+	queued := make(map[FileTransferID]bool)
+	for _, ft := range cc.Server.downloadQueue().Waiting(cc) {
+		waiting = append(waiting, *ft)
+		queued[ft.RefNum] = true
+	}
+	started := func(fts []FileTransfer) []FileTransfer {
+		return slices.DeleteFunc(fts, func(ft FileTransfer) bool { return queued[ft.RefNum] })
+	}
+
 	template := fmt.Sprintf(
 		userInfoTemplate,
 		cc.GetUserName(),
 		account.Name,
 		account.Login,
 		cc.RemoteAddr,
-		formatDownloadList(cc.ClientFileTransferMgr.Get(FileDownload)),
-		formatDownloadList(cc.ClientFileTransferMgr.Get(FolderDownload)),
+		formatDownloadList(started(cc.ClientFileTransferMgr.Get(FileDownload))),
+		formatDownloadList(started(cc.ClientFileTransferMgr.Get(FolderDownload))),
 		formatDownloadList(cc.ClientFileTransferMgr.Get(FileUpload)),
 		formatDownloadList(cc.ClientFileTransferMgr.Get(FolderUpload)),
-		"None.\n",
+		formatDownloadList(waiting),
 	)
 
 	return strings.ReplaceAll(template, "\n", "\r")

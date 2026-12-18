@@ -38,6 +38,12 @@ type e2eServer struct {
 // on a fresh pair rather than failing the test.
 func startE2EServer(t *testing.T) *e2eServer {
 	t.Helper()
+	return startE2EServerWith(t, nil)
+}
+
+// startE2EServerWith is startE2EServer with a hook that adjusts the loaded config first.
+func startE2EServerWith(t *testing.T, configure func(*hotline.Config)) *e2eServer {
+	t.Helper()
 
 	cfgDir := t.TempDir()
 	copyDirRecursiveTest(t, "test/config", cfgDir)
@@ -46,6 +52,9 @@ func startE2EServer(t *testing.T) *e2eServer {
 	require.NoError(t, err)
 	// The fixture's FileRoot is a placeholder; point it at the copied Files tree.
 	cfg.FileRoot = filepath.Join(cfgDir, "Files")
+	if configure != nil {
+		configure(cfg)
+	}
 
 	// Wire the concrete managers exactly as cmd/mobius-hotline-server/main.go does.
 	messageBoard, err := NewFlatNews(path.Join(cfgDir, "MessageBoard.txt"))
@@ -266,7 +275,7 @@ var dispatchTypes = [][2]byte{
 	hotline.TranGetMsgs, hotline.TranOldPostNews,
 	hotline.TranGetNewsCatNameList, hotline.TranGetNewsArtNameList,
 	hotline.TranGetNewsArtData, hotline.TranPostNewsArt, hotline.TranDelNewsArt,
-	hotline.TranGetFileNameList, hotline.TranDownloadFile, hotline.TranUploadFile,
+	hotline.TranGetFileNameList, hotline.TranDownloadFile, hotline.TranUploadFile, hotline.TranDownloadInfo,
 	hotline.TranSetFileInfo, hotline.TranMoveFile,
 	hotline.TranGetUser, hotline.TranNewUser, hotline.TranSetUser, hotline.TranDeleteUser,
 	hotline.TranListUsers, hotline.TranGetUserNameList, hotline.TranUpdateUser,
