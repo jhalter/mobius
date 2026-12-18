@@ -210,6 +210,7 @@ func TestHandleDeleteUser(t *testing.T) {
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
+							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
@@ -280,6 +281,7 @@ func TestHandleDeleteUser(t *testing.T) {
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
+							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
@@ -342,6 +344,7 @@ func TestHandleDeleteUser(t *testing.T) {
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
+							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
@@ -816,6 +819,7 @@ func TestHandleUpdateUser(t *testing.T) {
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
+							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
@@ -879,6 +883,7 @@ func TestHandleUpdateUser(t *testing.T) {
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
+							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(errors.New("disk error"))
 							return &m
 						}(),
@@ -932,11 +937,8 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 					Account: &hotline.Account{
-						Access: func() hotline.AccessBitmap {
-							var bits hotline.AccessBitmap
-							bits.Set(hotline.AccessModifyUser)
-							return bits
-						}(),
+						// ModifyUser plus every bit the request grants.
+						Access: hotline.AccessBitmap{0x60, 0x70, 0x4c, 0x20, 0x03, 0x80, 0x00, 0x00},
 					},
 				},
 				t: hotline.NewTransaction(
@@ -989,11 +991,8 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 					Account: &hotline.Account{
-						Access: func() hotline.AccessBitmap {
-							var bits hotline.AccessBitmap
-							bits.Set(hotline.AccessModifyUser)
-							return bits
-						}(),
+						// ModifyUser plus every bit the request grants.
+						Access: hotline.AccessBitmap{0x60, 0x70, 0x4c, 0x20, 0x03, 0x80, 0x00, 0x00},
 					},
 				},
 				t: hotline.NewTransaction(

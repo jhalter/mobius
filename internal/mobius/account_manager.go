@@ -1,16 +1,48 @@
 package mobius
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/jhalter/mobius/hotline"
 	"gopkg.in/yaml.v3"
 )
+
+// maxLoginLength bounds a login so its account file name stays well within file system limits.
+const maxLoginLength = 128
+
+var (
+	// ErrInvalidLogin indicates a login that cannot safely name an account file.
+	ErrInvalidLogin = errors.New("invalid account login")
+	// ErrAccountExists indicates that the login, compared case-insensitively, is already in use.
+	ErrAccountExists = errors.New("account already exists")
+	// ErrAccountNotFound indicates an update or delete of an account that does not exist.
+	ErrAccountNotFound = errors.New("account not found")
+)
+
+// ValidateLogin reports whether login may be used for a new or renamed account. A login names
+// the account's YAML file, so it must be a single path component on every platform.
+func ValidateLogin(login string) error {
+	switch {
+	case login == "", login == ".", login == "..":
+		return ErrInvalidLogin
+	case len(login) > maxLoginLength:
+		return ErrInvalidLogin
+	case strings.ContainsAny(login, `/\:`):
+		return ErrInvalidLogin
+	case strings.TrimSpace(login) != login:
+		return ErrInvalidLogin
+	case strings.ContainsFunc(login, unicode.IsControl):
+		return ErrInvalidLogin
+	}
+	return nil
+}
 
 // YAMLAccountManager implements AccountManager interface using YAML files for persistence.
 // It maintains an in-memory cache of accounts and synchronizes with YAML files on disk.
@@ -52,16 +84,38 @@ func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 
 		// Check the account file contents for a field name that only appears in the new AccessBitmap flag format.
 		// If not present, re-save the file to migrate it from the old array of ints format to new bool flag format.
+		accountMgr.accounts[account.Login] = account
+
 		if !strings.Contains(string(fileContents), "    DownloadFile:") {
 			if err := accountMgr.Update(account, account.Login); err != nil {
 				return nil, fmt.Errorf("migrate account to new access flag format: %v", err)
 			}
 		}
-
-		accountMgr.accounts[account.Login] = account
 	}
 
 	return &accountMgr, nil
+}
+
+// accountFile returns the YAML file for login inside the account directory. Logins accepted
+// before ValidateLogin existed are cleaned rather than rejected, so existing accounts keep
+// working, but a name that would still leave the directory is refused.
+func (am *YAMLAccountManager) accountFile(login string) (string, error) {
+	name := strings.TrimPrefix(path.Join("/", login), "/") + ".yaml"
+	if strings.ContainsAny(name, `/\`) || !filepath.IsLocal(name) {
+		return "", ErrInvalidLogin
+	}
+	return filepath.Join(am.accountDir, name), nil
+}
+
+// loginInUse reports whether another account already uses login, ignoring case: on
+// case-insensitive file systems both logins would name the same file.
+func (am *YAMLAccountManager) loginInUse(login, except string) bool {
+	for existing := range am.accounts {
+		if existing != except && strings.EqualFold(existing, login) {
+			return true
+		}
+	}
+	return false
 }
 
 // Create adds a new account by writing it to a YAML file and updating the in-memory cache.
@@ -70,12 +124,23 @@ func (am *YAMLAccountManager) Create(account hotline.Account) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	// Create account file, returning an error if one already exists.
-	file, err := os.OpenFile(
-		path.Join(am.accountDir, path.Join("/", account.Login+".yaml")),
-		os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644,
-	)
+	if err := ValidateLogin(account.Login); err != nil {
+		return err
+	}
+	if am.loginInUse(account.Login, "") {
+		return ErrAccountExists
+	}
+	accountPath, err := am.accountFile(account.Login)
 	if err != nil {
+		return err
+	}
+
+	// Create account file, returning an error if one already exists.
+	file, err := os.OpenFile(accountPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrAccountExists
+		}
 		return fmt.Errorf("create account file: %w", err)
 	}
 	defer func() { _ = file.Close() }()
@@ -96,18 +161,46 @@ func (am *YAMLAccountManager) Create(account hotline.Account) error {
 }
 
 // Update modifies an existing account with new data and optionally renames it.
-// If newLogin differs from account.Login, the account file is renamed accordingly.
+// If newLogin differs from account.Login, the account file is renamed accordingly. A rename
+// never replaces another account, including one whose login differs only in case.
 func (am *YAMLAccountManager) Update(account hotline.Account, newLogin string) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
+	// Refuse to recreate an account that was deleted after the caller read it.
+	if _, ok := am.accounts[account.Login]; !ok {
+		return ErrAccountNotFound
+	}
+
+	oldPath, err := am.accountFile(account.Login)
+	if err != nil {
+		return err
+	}
+	newPath := oldPath
+
 	// If the login has changed, rename the account file.
 	if account.Login != newLogin {
-		err := os.Rename(
-			path.Join(am.accountDir, path.Join("/", account.Login)+".yaml"),
-			path.Join(am.accountDir, path.Join("/", newLogin)+".yaml"),
-		)
-		if err != nil {
+		if err := ValidateLogin(newLogin); err != nil {
+			return err
+		}
+		if am.loginInUse(newLogin, account.Login) {
+			return ErrAccountExists
+		}
+		if newPath, err = am.accountFile(newLogin); err != nil {
+			return err
+		}
+		// os.Rename silently replaces an existing file. A case-only rename on a
+		// case-insensitive file system resolves to the same file and is allowed.
+		if newInfo, err := os.Stat(newPath); err == nil {
+			oldInfo, err := os.Stat(oldPath)
+			if err != nil || !os.SameFile(oldInfo, newInfo) {
+				return ErrAccountExists
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check account file: %w", err)
+		}
+
+		if err := os.Rename(oldPath, newPath); err != nil {
 			return fmt.Errorf("error renaming account file: %w", err)
 		}
 
@@ -121,7 +214,7 @@ func (am *YAMLAccountManager) Update(account hotline.Account, newLogin string) e
 		return err
 	}
 
-	if err := os.WriteFile(path.Join(am.accountDir, newLogin+".yaml"), out, 0644); err != nil {
+	if err := os.WriteFile(newPath, out, 0644); err != nil {
 		return fmt.Errorf("error writing account file: %w", err)
 	}
 
@@ -162,8 +255,15 @@ func (am *YAMLAccountManager) Delete(login string) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	err := os.Remove(path.Join(am.accountDir, path.Join("/", login+".yaml")))
+	if _, ok := am.accounts[login]; !ok {
+		return ErrAccountNotFound
+	}
+	accountPath, err := am.accountFile(login)
 	if err != nil {
+		return err
+	}
+
+	if err := os.Remove(accountPath); err != nil {
 		return fmt.Errorf("delete account file: %v", err)
 	}
 

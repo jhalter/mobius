@@ -42,9 +42,13 @@ const (
 	ErrMsgAccountExists     = "Cannot create account because there is already an account with that login."
 	ErrMsgAccountMoreAccess = "Cannot create account with more access than yourself."
 	ErrMsgAccountNotExist   = "Account does not exist."
+	ErrMsgGrantMoreAccess   = "Cannot give an account access that you do not have."
+	ErrMsgAccountMorePriv   = "Cannot change or delete an account that has access you do not have."
+	ErrMsgInvalidLogin      = "Logins must be 1 to 128 characters and cannot contain / \\ : or control characters."
 
 	// Account error templates (for dynamic content)
 	ErrMsgAccountExistsTemplate = "Cannot create account %s because there is already an account with that login."
+	ErrMsgLoginInUseTemplate    = "Cannot use login %s because there is already an account with that login."
 
 	// File operation error templates
 	ErrMsgCannotRenameFileNotFound   = "Cannot rename file %s because it does not exist or cannot be found."

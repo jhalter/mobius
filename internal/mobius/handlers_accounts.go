@@ -34,8 +34,17 @@ func HandleSetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 	if account == nil {
 		return cc.NewErrReply(t, ErrMsgAccountNotFound)
 	}
+	if !holdsAll(cc, account.Access) {
+		return cc.NewErrReply(t, ErrMsgAccountMorePriv)
+	}
+	newAccess := account.Access
+	copy(newAccess[:], newAccessLvl)
+	if !holdsAll(cc, newAccess) {
+		return cc.NewErrReply(t, ErrMsgGrantMoreAccess)
+	}
+
 	account.Name = userName
-	copy(account.Access[:], newAccessLvl)
+	account.Access = newAccess
 
 	// If the password field is cleared in the Hotline edit user UI, the SetUser transaction does
 	// not include FieldUserPassword
@@ -50,7 +59,7 @@ func HandleSetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 	err := cc.Server.AccountManager.Update(*account, account.Login)
 	if err != nil {
 		cc.Logger.Error("Error updating account", "err", err)
-		return cc.NewErrReply(t, ErrMsgUpdateAccount)
+		return cc.NewErrReply(t, accountUpdateErrMsg(err, account.Login))
 	}
 
 	updateAccountSessions(cc, login, *account)
@@ -211,6 +220,14 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 
 			cc.Logger.Info("DeleteUser", "login", login)
 
+			target := cc.Server.AccountManager.Get(login)
+			if target == nil {
+				return cc.NewErrReply(t, ErrMsgAccountNotFound)
+			}
+			if !holdsAll(cc, target.Access) {
+				return cc.NewErrReply(t, ErrMsgAccountMorePriv)
+			}
+
 			if err := cc.Server.AccountManager.Delete(login); err != nil {
 				cc.Logger.Error("Error deleting account", "err", err)
 				return cc.NewErrReply(t, ErrMsgDeleteAccount)
@@ -276,6 +293,23 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 			if !cc.Authorize(hotline.AccessModifyUser) {
 				return cc.NewErrReply(t, ErrMsgNotAllowedModifyAccounts)
 			}
+			if !holdsAll(cc, acc.Access) {
+				return cc.NewErrReply(t, ErrMsgAccountMorePriv)
+			}
+			if accessField != nil {
+				var newAccess hotline.AccessBitmap
+				copy(newAccess[:], accessField.Data)
+				if !holdsAll(cc, newAccess) {
+					return cc.NewErrReply(t, ErrMsgGrantMoreAccess)
+				}
+			}
+			// Reject an invalid or taken login before changing anything. The account
+			// manager enforces the same rules; this only gives the client a clear reply.
+			if userLogin != accountToUpdate {
+				if err := ValidateLogin(userLogin); err != nil {
+					return cc.NewErrReply(t, ErrMsgInvalidLogin)
+				}
+			}
 
 			// This part is a bit tricky. There are three possibilities:
 			// 1) The transaction is intended to update the password.
@@ -305,7 +339,7 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 
 			if err != nil {
 				cc.Logger.Error("update user: update account", "err", err)
-				return cc.NewErrReply(t, ErrMsgUpdateAccount)
+				return cc.NewErrReply(t, accountUpdateErrMsg(err, userLogin))
 			}
 			acc.Login = userLogin
 			updateAccountSessions(cc, accountToUpdate, *acc)
@@ -316,18 +350,18 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 
 			cc.Logger.Info("CreateUser", "login", userLogin)
 
+			if err := ValidateLogin(userLogin); err != nil {
+				return cc.NewErrReply(t, ErrMsgInvalidLogin)
+			}
+
 			var newAccess hotline.AccessBitmap
 			if accessField != nil {
 				copy(newAccess[:], accessField.Data)
 			}
 
 			// Prevent account from creating new account with greater permission
-			for i := 0; i < 64; i++ {
-				if newAccess.IsSet(i) {
-					if !cc.Authorize(i) {
-						return cc.NewErrReply(t, "Cannot create account with more access than yourself.")
-					}
-				}
+			if !holdsAll(cc, newAccess) {
+				return cc.NewErrReply(t, ErrMsgAccountMoreAccess)
 			}
 
 			var name, password string
@@ -375,16 +409,16 @@ func HandleNewUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgAccountExistsTemplate, login))
 	}
 
+	if err := ValidateLogin(login); err != nil {
+		return cc.NewErrReply(t, ErrMsgInvalidLogin)
+	}
+
 	var newAccess hotline.AccessBitmap
 	copy(newAccess[:], t.GetField(hotline.FieldUserAccess).Data)
 
 	// Prevent account from creating new account with greater permission
-	for i := 0; i < 64; i++ {
-		if newAccess.IsSet(i) {
-			if !cc.Authorize(i) {
-				return cc.NewErrReply(t, ErrMsgAccountMoreAccess)
-			}
-		}
+	if !holdsAll(cc, newAccess) {
+		return cc.NewErrReply(t, ErrMsgAccountMoreAccess)
 	}
 
 	account := hotline.NewAccount(login, string(t.GetField(hotline.FieldUserName).Data), string(t.GetField(hotline.FieldUserPassword).Data), newAccess)
@@ -409,6 +443,14 @@ func HandleDeleteUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 	}
 
 	login := t.GetField(hotline.FieldUserLogin).DecodeObfuscatedString()
+
+	target := cc.Server.AccountManager.Get(login)
+	if target == nil {
+		return cc.NewErrReply(t, ErrMsgAccountNotFound)
+	}
+	if !holdsAll(cc, target.Access) {
+		return cc.NewErrReply(t, ErrMsgAccountMorePriv)
+	}
 
 	if err := cc.Server.AccountManager.Delete(login); err != nil {
 		cc.Logger.Error("Error deleting account", "err", err)
