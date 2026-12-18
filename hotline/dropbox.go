@@ -37,6 +37,54 @@ func (cc *ClientConn) storeForReads(store FileStore, root string) FileStore {
 	return s
 }
 
+// CheckDropBoxChange returns ErrDropBoxAccess when a client without View Drop Boxes asks to
+// rename, move, delete, alias or change the info of an item that is a Drop Box or inside one.
+// Reads alone are not enough to protect a Drop Box: renaming the folder removes "drop box" from
+// its name, and moving a file out puts it in a readable folder. Depositing into a Drop Box stays
+// allowed, so only the item being changed is checked, never a destination.
+func (cc *ClientConn) CheckDropBoxChange(name string) error {
+	if cc.Authorize(AccessViewDropBoxes) {
+		return nil
+	}
+	s := restrictedStore{FileStore: cc.Server.FS, root: cc.FileRoot()}
+	if resolver, ok := s.FileStore.(pathResolver); ok && s.root != "" {
+		s.resolvedRoot, _ = resolver.resolvePath(s.root)
+	}
+	return s.checkChange(filepath.Clean(name))
+}
+
+// checkChange applies the Drop Box rule to the item at name. A directory is protected by its
+// own name as well as its parents'; a file only by its parents', so a public file named
+// "Drop Box instructions" can still be managed.
+//
+// An alias among the parent folders can place the item inside a Drop Box under a harmless path,
+// so the path with its parents resolved is checked too. The item itself is not resolved: changing
+// an alias does not move its target, whose reads stay protected. If the parents cannot be
+// resolved the item cannot exist there, and the change fails on its own.
+func (s restrictedStore) checkChange(name string) error {
+	candidates := []string{name}
+	if resolver, ok := s.FileStore.(pathResolver); ok {
+		if parent, err := resolver.resolvePath(filepath.Dir(name)); err == nil {
+			candidates = append(candidates, filepath.Join(parent, filepath.Base(name)))
+		}
+	}
+	for _, candidate := range candidates {
+		// The directory rule matches every path the file rule does, so a path it clears needs no
+		// Stat. When the type cannot be determined, the stricter directory rule applies.
+		if !s.protected(candidate, true) {
+			continue
+		}
+		directory := true
+		if info, err := s.FileStore.Stat(name); err == nil {
+			directory = info.IsDir()
+		}
+		if s.protected(candidate, directory) {
+			return ErrDropBoxAccess
+		}
+	}
+	return nil
+}
+
 type pathResolver interface {
 	resolvePath(string) (string, error)
 }

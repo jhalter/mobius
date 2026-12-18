@@ -96,6 +96,9 @@ func HandleSetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 		cc.Logger.Error("set file info: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
+	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+	}
 
 	fi, err := cc.Server.FS.Stat(fullFilePath)
 	if err != nil {
@@ -232,6 +235,9 @@ func HandleDeleteFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 		cc.Logger.Error("delete file: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
+	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+	}
 
 	hlFile, err := hotline.NewFile(cc.Server.FS, fullFilePath, 0)
 	if err != nil {
@@ -279,6 +285,9 @@ func HandleMoveFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 	if err != nil {
 		cc.Logger.Error("move file: read source path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
+	}
+	if err := cc.CheckDropBoxChange(filePath); err != nil {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
 	fileNewPath, err := hotline.ReadPath(cc.FileRoot(), t.GetField(hotline.FieldFileNewPath).Data, nil, cc.TextDecoder())
@@ -457,6 +466,9 @@ func HandleMakeAlias(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotl
 	if err != nil {
 		cc.Logger.Error("make alias: read source path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
+	}
+	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
+		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
 	fullNewFilePath, err := hotline.ReadItemPath(cc.FileRoot(), fileNewPath, fileName, cc.TextDecoder())

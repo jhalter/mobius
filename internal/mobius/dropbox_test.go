@@ -110,3 +110,109 @@ func TestDropBoxParentAndUploads(t *testing.T) {
 	upload = hotline.NewTransaction(hotline.TranUploadFldr, cc.ID, dest, name, size, hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 1}))
 	require.Zero(t, HandleUploadFolder(cc, &upload)[0].ErrorCode)
 }
+
+// dropBoxManager is a client that may rename, move, delete, alias and comment on files, but may
+// not view Drop Boxes.
+func dropBoxManager(t *testing.T) *hotline.ClientConn {
+	t.Helper()
+	cc := dropBoxClient(t)
+	for _, bit := range []int{
+		hotline.AccessRenameFile, hotline.AccessRenameFolder, hotline.AccessMoveFile, hotline.AccessMoveFolder,
+		hotline.AccessDeleteFile, hotline.AccessDeleteFolder, hotline.AccessMakeAlias,
+		hotline.AccessSetFileComment, hotline.AccessSetFolderComment,
+	} {
+		cc.Account.Access.Set(bit)
+	}
+	return cc
+}
+
+// Changing an item in a Drop Box could expose it: renaming the folder removes "drop box" from its
+// name, and moving a file out puts it in a readable folder. Clients that cannot view Drop Boxes
+// must not change what is in one.
+func TestDropBoxChangesRequireViewPermission(t *testing.T) {
+	public := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public"))
+	box := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX"))
+	nested := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX/private"))
+	boxName := hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX"))
+	doc := hotline.NewField(hotline.FieldFileName, []byte("doc.txt"))
+	newName := hotline.NewField(hotline.FieldFileNewName, []byte("Open"))
+	toPublic := hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath("Public"))
+	comment := hotline.NewField(hotline.FieldFileComment, []byte("hi"))
+
+	for _, tc := range []struct {
+		name    string
+		handler hotline.HandlerFunc
+		kind    hotline.TranType
+		fields  []hotline.Field
+	}{
+		{"rename the Drop Box", HandleSetFileInfo, hotline.TranSetFileInfo, []hotline.Field{public, boxName, newName}},
+		{"rename a file inside", HandleSetFileInfo, hotline.TranSetFileInfo, []hotline.Field{box, doc, newName}},
+		{"rename a nested folder", HandleSetFileInfo, hotline.TranSetFileInfo, []hotline.Field{box, hotline.NewField(hotline.FieldFileName, []byte("private")), newName}},
+		{"comment on a file inside", HandleSetFileInfo, hotline.TranSetFileInfo, []hotline.Field{nested, doc, comment}},
+		{"move a file out", HandleMoveFile, hotline.TranMoveFile, []hotline.Field{box, doc, toPublic}},
+		{"move a nested file out", HandleMoveFile, hotline.TranMoveFile, []hotline.Field{nested, doc, toPublic}},
+		{"move the Drop Box", HandleMoveFile, hotline.TranMoveFile, []hotline.Field{public, boxName, hotline.NewField(hotline.FieldFileNewPath, nil)}},
+		{"delete a file inside", HandleDeleteFile, hotline.TranDeleteFile, []hotline.Field{box, doc}},
+		{"delete the Drop Box", HandleDeleteFile, hotline.TranDeleteFile, []hotline.Field{public, boxName}},
+		{"alias the Drop Box", HandleMakeAlias, hotline.TranMakeFileAlias, []hotline.Field{public, boxName, toPublic}},
+		{"alias a file inside", HandleMakeAlias, hotline.TranMakeFileAlias, []hotline.Field{box, doc, toPublic}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := dropBoxManager(t)
+			tr := hotline.NewTransaction(tc.kind, cc.ID, tc.fields...)
+			res := tc.handler(cc, &tr)
+			require.NotEmpty(t, res)
+			reply := res[len(res)-1]
+			require.NotZero(t, reply.ErrorCode)
+			require.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply.GetField(hotline.FieldError).Data))
+
+			for _, name := range []string{"Files/Public/Team DROP BOX/doc.txt", "Files/Public/Team DROP BOX/private/doc.txt"} {
+				data, err := cc.Server.FS.ReadFile(name)
+				require.NoError(t, err, "%s is unchanged", name)
+				require.NotEmpty(t, data)
+			}
+			_, err := cc.Server.FS.Stat("Files/Public/Open")
+			require.Error(t, err, "nothing was renamed")
+		})
+	}
+}
+
+// Clients without View Drop Boxes can still manage public items, including ones whose names
+// merely mention a Drop Box, and can move files into a Drop Box, which is a deposit.
+func TestDropBoxChangesStillAllowed(t *testing.T) {
+	public := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public"))
+	instructions := hotline.NewField(hotline.FieldFileName, []byte("Drop Box instructions.txt"))
+
+	t.Run("rename a public file that mentions a Drop Box", func(t *testing.T) {
+		cc := dropBoxManager(t)
+		tr := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID, public, instructions,
+			hotline.NewField(hotline.FieldFileNewName, []byte("Read me.txt")))
+		require.Zero(t, HandleSetFileInfo(cc, &tr)[0].ErrorCode)
+		_, err := cc.Server.FS.Stat("Files/Public/Read me.txt")
+		require.NoError(t, err)
+	})
+
+	t.Run("move a public file into the Drop Box", func(t *testing.T) {
+		cc := dropBoxManager(t)
+		tr := hotline.NewTransaction(hotline.TranMoveFile, cc.ID, public, instructions,
+			hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath("Public/Team DROP BOX")))
+		require.Zero(t, HandleMoveFile(cc, &tr)[0].ErrorCode)
+		_, err := cc.Server.FS.Stat("Files/Public/Team DROP BOX/Drop Box instructions.txt")
+		require.NoError(t, err)
+	})
+
+	t.Run("delete a public file that mentions a Drop Box", func(t *testing.T) {
+		cc := dropBoxManager(t)
+		tr := hotline.NewTransaction(hotline.TranDeleteFile, cc.ID, public, instructions)
+		require.Zero(t, HandleDeleteFile(cc, &tr)[0].ErrorCode)
+	})
+
+	t.Run("View Drop Boxes allows renaming the Drop Box", func(t *testing.T) {
+		cc := dropBoxManager(t)
+		cc.Account.Access.Set(hotline.AccessViewDropBoxes)
+		tr := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID, public,
+			hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX")),
+			hotline.NewField(hotline.FieldFileNewName, []byte("Open")))
+		require.Zero(t, HandleSetFileInfo(cc, &tr)[0].ErrorCode)
+	})
+}
