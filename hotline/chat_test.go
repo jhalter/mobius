@@ -66,3 +66,19 @@ func TestMemChatManager(t *testing.T) {
 	//	})
 	//}
 }
+
+// Chat IDs come from clients, so an unknown ID must not panic.
+func TestMemChatManager_UnknownChatID(t *testing.T) {
+	cm := NewMemChatManager()
+	unknown := ChatID{0xde, 0xad, 0xbe, 0xef}
+	cc := &ClientConn{ID: [2]byte{0, 1}}
+
+	assert.NotPanics(t, func() {
+		cm.Join(unknown, cc)
+		cm.SetSubject(unknown, "subject")
+		cm.Leave(unknown, cc.ID)
+	})
+	assert.Empty(t, cm.Members(unknown))
+	assert.Equal(t, "", cm.GetSubject(unknown))
+	assert.Empty(t, cm.chats, "an unknown ID does not create a chat")
+}

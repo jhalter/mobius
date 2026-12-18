@@ -52,7 +52,11 @@ func (cm *MemChatManager) Join(id ChatID, cc *ClientConn) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	chat := cm.chats[id]
+	// Chat IDs come from clients; an unknown ID is ignored rather than dereferenced.
+	chat, ok := cm.chats[id]
+	if !ok {
+		return
+	}
 	chat.ClientConn[cc.ID] = cc
 }
 
@@ -72,14 +76,21 @@ func (cm *MemChatManager) GetSubject(id ChatID) string {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	return cm.chats[id].Subject
+	chat, ok := cm.chats[id]
+	if !ok {
+		return ""
+	}
+	return chat.Subject
 }
 
 func (cm *MemChatManager) Members(id ChatID) []*ClientConn {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	chat := cm.chats[id]
+	chat, ok := cm.chats[id]
+	if !ok {
+		return nil
+	}
 
 	var members []*ClientConn
 	for _, cc := range chat.ClientConn {
@@ -95,7 +106,10 @@ func (cm *MemChatManager) SetSubject(id ChatID, subject string) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	chat := cm.chats[id]
+	chat, ok := cm.chats[id]
+	if !ok {
+		return
+	}
 
 	chat.Subject = subject
 }

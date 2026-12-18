@@ -264,6 +264,16 @@ func TestField_DecodeNewsPath(t *testing.T) {
 			wantErr: assert.Error,
 		},
 		{
+			name: "item length past the end of the field returns an error instead of panicking",
+			fields: fields{Data: []byte{
+				0x00, 0x01, // path count = 1
+				0x00, 0x00, 0xff, // 2 bytes unused + 1 byte length (255)
+				0x48, 0x69, // "Hi" (only 2 bytes present)
+			}},
+			want:    nil,
+			wantErr: assert.Error,
+		},
+		{
 			name: "single path",
 			fields: fields{Data: []byte{
 				0x00, 0x01, // path count = 1

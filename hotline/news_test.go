@@ -656,6 +656,13 @@ func TestNewsPathScanner(t *testing.T) {
 			wantToken:   []byte("a"),
 			wantErr:     false,
 		},
+		{
+			name:        "declared length past the data asks for more",
+			data:        []byte{0x00, 0x00, 0xff, 0x61}, // length 255, 1 byte present
+			wantAdvance: 0,
+			wantToken:   nil,
+			wantErr:     false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
