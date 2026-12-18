@@ -40,9 +40,15 @@ const (
 
 type FileTransferID [4]byte
 
-// ErrTransferUnknown is returned by Claim for a reference number that was never issued or has
-// already been claimed.
-var ErrTransferUnknown = errors.New("unknown or already used transfer reference")
+var (
+	// ErrTransferUnknown is returned by Claim for a reference number that was never issued, has
+	// already been claimed, or belonged to a session that has ended.
+	ErrTransferUnknown = errors.New("unknown or already used transfer reference")
+
+	// ErrTransferOwnerGone is returned when the session that requested a transfer is no longer
+	// connected.
+	ErrTransferOwnerGone = errors.New("transfer requested by a session that has ended")
+)
 
 // FileTransferMgr tracks transfers between the request that issues a reference number and the
 // transfer connection that presents it.
@@ -54,6 +60,10 @@ type FileTransferMgr interface {
 	Claim(id FileTransferID) (*FileTransfer, error)
 	// Done removes a claimed transfer from its owner's transfer list once it has finished.
 	Done(ft *FileTransfer)
+	// RemovePending drops every unclaimed transfer issued to cc. It is called when the session
+	// ends, so a disconnected, kicked or banned user's reference numbers stop working. Transfers
+	// already in progress are not affected.
+	RemovePending(cc *ClientConn)
 }
 
 type MemFileTransferMgr struct {
@@ -94,6 +104,18 @@ func (ftm *MemFileTransferMgr) Claim(id FileTransferID) (*FileTransfer, error) {
 
 func (ftm *MemFileTransferMgr) Done(ft *FileTransfer) {
 	ft.ClientConn.ClientFileTransferMgr.Delete(ft.Type, ft.RefNum)
+}
+
+func (ftm *MemFileTransferMgr) RemovePending(cc *ClientConn) {
+	ftm.mu.Lock()
+	defer ftm.mu.Unlock()
+
+	for id, ft := range ftm.fileTransfers {
+		if ft.ClientConn == cc {
+			delete(ftm.fileTransfers, id)
+			cc.ClientFileTransferMgr.Delete(ft.Type, id)
+		}
+	}
 }
 
 type FileTransfer struct {

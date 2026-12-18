@@ -52,10 +52,12 @@ func TestBannerSessionReloadAndTransfer(t *testing.T) {
 		}
 	})
 	newSession := func() *hotline.ClientConn {
-		return &hotline.ClientConn{
+		cc := &hotline.ClientConn{
 			Server: srv, Account: &hotline.Account{Login: "guest", Name: "Guest"}, Logger: logger,
 			ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
 		}
+		srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
+		return cc
 	}
 	announce := func(cc *hotline.ClientConn, want string) {
 		t.Helper()

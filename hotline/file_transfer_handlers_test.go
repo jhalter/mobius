@@ -2,6 +2,7 @@ package hotline
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -746,4 +747,47 @@ func TestMemFileTransferMgr_ConcurrentClaims(t *testing.T) {
 	close(start)
 	wg.Wait()
 	assert.Equal(t, 1, claimed)
+}
+
+func TestMemFileTransferMgr_RemovePending(t *testing.T) {
+	srv := &Server{FileTransferMgr: NewMemFileTransferMgr()}
+	leaver := &ClientConn{Server: srv, ClientFileTransferMgr: NewClientFileTransferMgr()}
+	stayer := &ClientConn{Server: srv, ClientFileTransferMgr: NewClientFileTransferMgr()}
+
+	pending := leaver.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	running := leaver.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
+	other := stayer.NewFileTransfer(FileDownload, "/root", []byte("c"), nil, nil)
+	_, err := srv.FileTransferMgr.Claim(running.RefNum)
+	require.NoError(t, err)
+
+	srv.FileTransferMgr.RemovePending(leaver)
+
+	_, err = srv.FileTransferMgr.Claim(pending.RefNum)
+	assert.ErrorIs(t, err, ErrTransferUnknown, "the leaver's pending transfer is gone")
+	assert.Len(t, leaver.ClientFileTransferMgr.Get(FileDownload), 1, "only the running transfer is still listed")
+	got, err := srv.FileTransferMgr.Claim(other.RefNum)
+	require.NoError(t, err, "other sessions' transfers are untouched")
+	assert.Equal(t, other, got)
+}
+
+// A transfer claimed after its session ended is refused, and leaves the owner's list.
+func TestHandleFileTransfer_OwnerGone(t *testing.T) {
+	srv, err := NewServer(WithConfig(Config{BannerFile: "banner.jpg"}), WithLogger(NewTestLogger()))
+	require.NoError(t, err)
+	srv.SetBanner([]byte("banner"))
+	cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
+	srv.ClientMgr.Add(cc)
+	ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
+	srv.ClientMgr.Delete(cc.ID) // the session ends without RemovePending having run yet
+
+	var header, payload bytes.Buffer
+	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: HTXF, ReferenceNumber: ft.RefNum}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Skip the legacy transfer-close delay.
+	err = srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload})
+
+	assert.ErrorIs(t, err, errFileTransferReference)
+	assert.ErrorIs(t, err, ErrTransferOwnerGone)
+	assert.Empty(t, payload.Bytes())
+	assert.Empty(t, cc.ClientFileTransferMgr.Get(BannerDownload))
 }

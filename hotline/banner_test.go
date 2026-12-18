@@ -99,6 +99,7 @@ func TestBannerTransferSnapshot(t *testing.T) {
 				},
 			}
 			cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
+			srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
 			ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 			srv.SetBanner(replacement)
 			srv.SetBannerPool([]BannerImage{{Data: replacement, TypeCode: "JPEG"}})

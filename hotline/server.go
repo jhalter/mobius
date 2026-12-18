@@ -1044,6 +1044,12 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 		}
 	}()
 
+	// Disconnect drops a session's pending transfers, but one may be claimed just before that.
+	// Comparing pointers also rejects a newer session that reused the client ID.
+	if s.ClientMgr.Get(fileTransfer.ClientConn.ID) != fileTransfer.ClientConn {
+		return fmt.Errorf("%w: %w", errFileTransferReference, ErrTransferOwnerGone)
+	}
+
 	var remoteAddr string
 	if rc, ok := ctx.Value(contextKeyReq).(requestCtx); ok {
 		remoteAddr = rc.remoteAddr

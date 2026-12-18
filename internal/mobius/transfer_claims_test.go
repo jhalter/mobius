@@ -25,6 +25,19 @@ func requestDownload(t *testing.T, c *e2eClient) [4]byte {
 	return refNum
 }
 
+// waitForSessionEnd blocks until the server no longer lists a session named name.
+func waitForSessionEnd(t *testing.T, s *e2eServer, name string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, c := range s.srv.ClientMgr.List() {
+			if string(c.GetUserName()) == name {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestE2E_TransferReferenceNumbers(t *testing.T) {
 	s := startE2EServer(t)
 
@@ -70,5 +83,27 @@ func TestE2E_TransferReferenceNumbers(t *testing.T) {
 			}
 		}
 		assert.Equal(t, 1, served)
+	})
+
+	t.Run("disconnecting invalidates pending numbers", func(t *testing.T) {
+		c := connectE2ENamed(t, s.addr, "leaver", "guest", "")
+		refNum := requestDownload(t, c)
+		require.NoError(t, c.client.Disconnect())
+		waitForSessionEnd(t, s, "leaver")
+
+		assert.Empty(t, downloadOverTransferPort(t, s.xferAddr, refNum))
+	})
+
+	t.Run("a kicked user's pending numbers stop working", func(t *testing.T) {
+		victim := connectE2ENamed(t, s.addr, "victim", "guest", "")
+		refNum := requestDownload(t, victim)
+
+		admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+		victimID := findUserID(t, admin.roundTrip(newReq(hotline.TranGetUserNameList)), "victim")
+		// The e2e dispatcher has no handler for this reply type, so send without waiting for it.
+		require.NoError(t, admin.client.Send(newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, victimID[:]))))
+		waitForSessionEnd(t, s, "victim")
+
+		assert.Empty(t, downloadOverTransferPort(t, s.xferAddr, refNum))
 	})
 }

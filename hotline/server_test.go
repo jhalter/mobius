@@ -185,6 +185,13 @@ func TestServer_handleFileTransfer(t *testing.T) {
 				FS:              tt.fields.FS,
 				TextDecoder:     charmap.Macintosh.NewDecoder(),
 				TextEncoder:     charmap.Macintosh.NewEncoder(),
+				ClientMgr:       NewMemClientMgr(),
+			}
+			// Transfers are only served to connected sessions.
+			if m, ok := tt.fields.FileTransferMgr.(*MemFileTransferMgr); ok {
+				for _, ft := range m.fileTransfers {
+					s.ClientMgr.Add(ft.ClientConn)
+				}
 			}
 
 			tt.wantErr(t, s.handleFileTransfer(tt.args.ctx, tt.args.rwc), fmt.Sprintf("handleFileTransfer(%v, %v)", tt.args.ctx, tt.args.rwc))

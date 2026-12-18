@@ -444,6 +444,11 @@ func (cc *ClientConn) Disconnect() {
 	// Remove the client from the manager first so no new transactions are routed to it.
 	cc.Server.ClientMgr.Delete(cc.ID)
 
+	// Reference numbers issued to this session stop working with it.
+	if cc.Server.FileTransferMgr != nil {
+		cc.Server.FileTransferMgr.RemovePending(cc)
+	}
+
 	for _, t := range cc.NotifyOthers(NewTransaction(TranNotifyDeleteUser, [2]byte{}, NewField(FieldUserID, cc.ID[:]))) {
 		cc.Server.Send(t)
 	}
