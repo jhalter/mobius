@@ -1371,6 +1371,13 @@ func TestHandleInviteToChat(t *testing.T) {
 							return access
 						}(),
 					},
+					Server: &hotline.Server{
+						ClientMgr: func() *hltest.MockClientMgr {
+							m := hltest.MockClientMgr{}
+							m.On("Get", hotline.ClientID{0, 5}).Return(&hotline.ClientConn{ID: [2]byte{0, 5}, UserName: []byte("Invitee")})
+							return &m
+						}(),
+					},
 				},
 				t: hotline.Transaction{
 					Type: [2]byte{0, 0x71}, // TranInviteToChat
@@ -1401,6 +1408,106 @@ func TestHandleInviteToChat(t *testing.T) {
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{0, 2}),
 						hotline.NewField(hotline.FieldUserFlags, []byte{0, 3}),
+					},
+				},
+			},
+		},
+		{
+			name: "tells the inviter when the target refuses private chats",
+			args: args{
+				cc: &hotline.ClientConn{
+					UserName: []byte("Inviter"),
+					ID:       [2]byte{0, 1},
+					Icon:     []byte{0, 2},
+					Flags:    [2]byte{0, 3},
+					Account: &hotline.Account{
+						Access: func() hotline.AccessBitmap {
+							access := hotline.AccessBitmap{}
+							access.Set(hotline.AccessOpenChat)
+							return access
+						}(),
+					},
+					Server: &hotline.Server{
+						ClientMgr: func() *hltest.MockClientMgr {
+							target := &hotline.ClientConn{ID: [2]byte{0, 5}, UserName: []byte("Invitee")}
+							target.SetFlag(hotline.UserFlagRefusePChat, 1)
+							m := hltest.MockClientMgr{}
+							m.On("Get", hotline.ClientID{0, 5}).Return(target)
+							return &m
+						}(),
+					},
+				},
+				t: hotline.Transaction{
+					Type: [2]byte{0, 0x71}, // TranInviteToChat
+					ID:   [4]byte{0, 0, 0, 1},
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldUserID, []byte{0, 5}),
+						hotline.NewField(hotline.FieldChatID, []byte{0, 0, 0, 10}),
+					},
+				},
+			},
+			want: []hotline.Transaction{
+				{
+					ClientID: [2]byte{0, 1},
+					Type:     [2]byte{0, 0x68}, // TranServerMsg
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldData, []byte("Invitee does not accept private chats.")),
+						hotline.NewField(hotline.FieldUserName, []byte("Invitee")),
+						hotline.NewField(hotline.FieldUserID, []byte{0, 5}),
+						hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
+					},
+				},
+				{
+					ClientID: [2]byte{0, 1},
+					IsReply:  0x01,
+					Type:     [2]byte{0, 0},
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldUserName, []byte("Inviter")),
+						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
+						hotline.NewField(hotline.FieldUserIconID, []byte{0, 2}),
+						hotline.NewField(hotline.FieldUserFlags, []byte{0, 3}),
+					},
+				},
+			},
+		},
+		{
+			name: "returns error when the target is not connected",
+			args: args{
+				cc: &hotline.ClientConn{
+					UserName: []byte("Inviter"),
+					ID:       [2]byte{0, 1},
+					Account: &hotline.Account{
+						Access: func() hotline.AccessBitmap {
+							access := hotline.AccessBitmap{}
+							access.Set(hotline.AccessOpenChat)
+							return access
+						}(),
+					},
+					Server: &hotline.Server{
+						ClientMgr: func() *hltest.MockClientMgr {
+							m := hltest.MockClientMgr{}
+							m.On("Get", hotline.ClientID{0, 5}).Return((*hotline.ClientConn)(nil))
+							return &m
+						}(),
+					},
+				},
+				t: hotline.Transaction{
+					Type: [2]byte{0, 0x71}, // TranInviteToChat
+					ID:   [4]byte{0, 0, 0, 1},
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldUserID, []byte{0, 5}),
+						hotline.NewField(hotline.FieldChatID, []byte{0, 0, 0, 10}),
+					},
+				},
+			},
+			want: []hotline.Transaction{
+				{
+					ClientID:  [2]byte{0, 1},
+					IsReply:   0x01,
+					Type:      [2]byte{0, 0},
+					ErrorCode: [4]byte{0, 0, 0, 1},
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldError, []byte("User not found.")),
 					},
 				},
 			},
@@ -1450,6 +1557,13 @@ func TestHandleInviteToChat(t *testing.T) {
 							access := hotline.AccessBitmap{}
 							access.Set(hotline.AccessOpenChat)
 							return access
+						}(),
+					},
+					Server: &hotline.Server{
+						ClientMgr: func() *hltest.MockClientMgr {
+							m := hltest.MockClientMgr{}
+							m.On("Get", hotline.ClientID{0, 99}).Return(&hotline.ClientConn{ID: [2]byte{0, 99}})
+							return &m
 						}(),
 					},
 				},

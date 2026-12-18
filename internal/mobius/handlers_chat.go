@@ -237,14 +237,36 @@ func HandleInviteToChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 	}
 	chatID := t.GetField(hotline.FieldChatID).Data
 
-	return []hotline.Transaction{
-		hotline.NewTransaction(
-			hotline.TranInviteToChat,
-			targetID,
-			hotline.NewField(hotline.FieldChatID, chatID),
-			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID[:]),
-		),
+	targetClient := cc.Server.ClientMgr.Get(targetID)
+	if targetClient == nil {
+		return cc.NewErrReply(t, ErrMsgUserNotFound)
+	}
+
+	// Honour "Refuse private chat" as HandleInviteNewChat does: tell the inviter instead.
+	if targetClient.IsFlagSet(hotline.UserFlagRefusePChat) {
+		res = append(res,
+			hotline.NewTransaction(
+				hotline.TranServerMsg,
+				cc.ID,
+				hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(targetClient.GetUserName()), "private chats"))),
+				hotline.NewField(hotline.FieldUserName, targetClient.GetUserName()),
+				hotline.NewField(hotline.FieldUserID, targetClient.ID[:]),
+				hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
+			),
+		)
+	} else {
+		res = append(res,
+			hotline.NewTransaction(
+				hotline.TranInviteToChat,
+				targetID,
+				hotline.NewField(hotline.FieldChatID, chatID),
+				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+				hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+			),
+		)
+	}
+
+	return append(res,
 		cc.NewReply(
 			t,
 			hotline.NewField(hotline.FieldChatID, chatID),
@@ -253,7 +275,7 @@ func HandleInviteToChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 		),
-	}
+	)
 }
 
 // HandleRejectChatInvite rejects an invitation to join a chat.
