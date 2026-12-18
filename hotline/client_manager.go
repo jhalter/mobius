@@ -61,8 +61,20 @@ func (cm *MemClientMgr) Add(cc *ClientConn) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	cm.nextClientID.Add(1)
-	binary.BigEndian.PutUint16(cc.ID[:], uint16(cm.nextClientID.Load()))
+	// IDs are 16 bits, so the counter wraps after 65,535 logins. Skip 0 and any ID still held
+	// by a connected client: replacing that entry would route the client's transactions to the
+	// newcomer. If every ID is in use the last candidate is reused; the process runs out of
+	// file descriptors long before that.
+	for range 1 << 16 {
+		id := uint16(cm.nextClientID.Add(1))
+		if id == 0 {
+			continue
+		}
+		binary.BigEndian.PutUint16(cc.ID[:], id)
+		if _, inUse := cm.clients[cc.ID]; !inUse {
+			break
+		}
+	}
 
 	cm.clients[cc.ID] = cc
 }

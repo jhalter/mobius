@@ -211,3 +211,32 @@ func TestLoginTimeout(t *testing.T) {
 		}
 	})
 }
+
+// IDs are 16 bits. When the counter wraps, a new client must not take a connected client's ID.
+func TestMemClientMgr_AddSkipsIDsInUse(t *testing.T) {
+	mgr := NewMemClientMgr()
+	first := &ClientConn{}
+	mgr.Add(first)
+	require.Equal(t, ClientID{0, 1}, first.ID)
+
+	mgr.nextClientID.Store(0xFFFE)
+	last := &ClientConn{}
+	mgr.Add(last)
+	assert.Equal(t, ClientID{0xFF, 0xFF}, last.ID)
+
+	wrapped := &ClientConn{}
+	mgr.Add(wrapped)
+	assert.Equal(t, ClientID{0, 2}, wrapped.ID, "skip 0 and the ID still held by the first client")
+
+	assert.Same(t, first, mgr.Get(first.ID))
+	assert.Same(t, last, mgr.Get(last.ID))
+	assert.Same(t, wrapped, mgr.Get(wrapped.ID))
+	assert.Len(t, mgr.List(), 3)
+
+	// A freed ID can be reused once the counter reaches it again.
+	mgr.Delete(first.ID)
+	mgr.nextClientID.Store(0)
+	reused := &ClientConn{}
+	mgr.Add(reused)
+	assert.Equal(t, ClientID{0, 1}, reused.ID)
+}
