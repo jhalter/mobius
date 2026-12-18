@@ -1,6 +1,7 @@
 package hotline
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/binary"
@@ -195,12 +196,25 @@ func (cc *ClientConn) GetUserName() []byte {
 	return cc.UserName
 }
 
-// SetIcon sets the client's icon ID bytes.
+// SetIcon sets the client's icon ID from a User Icon ID field. Protocol integers are sent as 16
+// or 32 bits; icon IDs fit in 16 and the user list holds exactly 2 bytes, so a 4-byte value
+// keeps its low 2 bytes. Any other length is ignored and the current icon kept: storing it would
+// let a client write extra bytes, such as a forged admin flag and name, into the user list.
 func (cc *ClientConn) SetIcon(icon []byte) {
+	var id []byte
+	switch len(icon) {
+	case 2:
+		id = bytes.Clone(icon)
+	case 4:
+		id = bytes.Clone(icon[2:])
+	default:
+		return
+	}
+
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 
-	cc.Icon = icon
+	cc.Icon = id
 }
 
 // GetIcon returns the client's icon ID bytes.  Callers must not modify the returned slice.

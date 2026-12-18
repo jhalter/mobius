@@ -2,6 +2,7 @@ package hotline
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,5 +89,16 @@ func TestNegatedUserString(t *testing.T) {
 				t.Errorf("NegatedUserString() = %x, want %x", got, tt.want)
 			}
 		})
+	}
+}
+
+// A user list entry always encodes the icon and flags in 2 bytes each.
+func TestUserReadFixesIconAndFlagsWidth(t *testing.T) {
+	for _, icon := range [][]byte{nil, {1}, {0, 0, 0, 9}, {0, 0x80, 0, 2, 0, 5, 'A', 'd', 'm', 'i', 'n'}} {
+		u := User{ID: [2]byte{0, 1}, Icon: icon, Flags: []byte{0, 0}, Name: "bob"}
+		b, err := io.ReadAll(&u)
+		assert.NoError(t, err)
+		assert.Len(t, b, 8+len("bob"), "icon %v", icon)
+		assert.Equal(t, "bob", string(b[8:]))
 	}
 }

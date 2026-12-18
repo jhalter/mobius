@@ -1,0 +1,72 @@
+package mobius
+
+import (
+	"testing"
+
+	"github.com/jhalter/mobius/hotline"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// An oversized icon field was copied into other clients' user lists, where the extra bytes were
+// read as the flags and name: a guest could appear as a red "admin" under any nickname.
+func TestE2E_IconFieldCannotForgeUserListEntry(t *testing.T) {
+	s := startE2EServer(t)
+	observer := connectE2ENamed(t, s.addr, "observer", "guest", "")
+	forger := connectE2ENamed(t, s.addr, "forger", "guest", "")
+
+	// The forger's agreement also sets its icon and is sent asynchronously after login. Wait for
+	// the observer to see both of its notifications (login, then agreement) so the agreement
+	// cannot land after the forged update and overwrite it.
+	observer.waitFor(hotline.TranNotifyChangeUser)
+	observer.waitFor(hotline.TranNotifyChangeUser)
+
+	forged := []byte{
+		0x00, 0x80, // icon
+		0x00, 0x02, // flags: admin
+		0x00, 0x05, // name length
+		'A', 'd', 'm', 'i', 'n',
+	}
+	require.NoError(t, forger.client.Send(newReq(hotline.TranSetClientUserInfo,
+		hotline.NewField(hotline.FieldUserName, []byte("forger")),
+		hotline.NewField(hotline.FieldUserIconID, forged),
+	)))
+	observer.waitFor(hotline.TranNotifyChangeUser)
+
+	list := observer.roundTrip(newReq(hotline.TranGetUserNameList))
+	var names []string
+	for _, f := range list.Fields {
+		if f.Type != hotline.FieldUsernameWithInfo {
+			continue
+		}
+		var u hotline.User
+		_, err := u.Write(f.Data)
+		require.NoError(t, err)
+		names = append(names, u.Name)
+		assert.Len(t, f.Data, 8+len(u.Name), "an entry is exactly its header and name")
+		if u.Name == "forger" {
+			assert.Zero(t, u.Flags[1]&0x02, "the admin flag must not be forged")
+		}
+	}
+	assert.ElementsMatch(t, []string{"forger", "observer"}, names)
+}
+
+func TestSetIcon(t *testing.T) {
+	cc := &hotline.ClientConn{}
+
+	cc.SetIcon([]byte{0x01, 0x02})
+	assert.Equal(t, []byte{0x01, 0x02}, cc.GetIcon())
+
+	cc.SetIcon([]byte{0x00, 0x00, 0x03, 0x04})
+	assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "a 32-bit value keeps its low 16 bits")
+
+	for _, bad := range [][]byte{nil, {}, {0x05}, {0, 0, 6}, {0, 0x80, 0, 2, 0, 5, 'A'}} {
+		cc.SetIcon(bad)
+		assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "length %d is ignored", len(bad))
+	}
+
+	field := []byte{0x07, 0x08}
+	cc.SetIcon(field)
+	field[0] = 0xFF
+	assert.Equal(t, []byte{0x07, 0x08}, cc.GetIcon(), "the icon does not alias the request buffer")
+}

@@ -261,11 +261,7 @@ func HandleDisconnectUser(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 //
 // Reply is not expected.
 func HandleSetClientUserInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	if len(t.GetField(hotline.FieldUserIconID).Data) == 4 {
-		cc.SetIcon(t.GetField(hotline.FieldUserIconID).Data[2:])
-	} else {
-		cc.SetIcon(t.GetField(hotline.FieldUserIconID).Data)
-	}
+	cc.SetIcon(t.GetField(hotline.FieldUserIconID).Data)
 	if cc.Authorize(hotline.AccessAnyName) {
 		oldNickname := string(cc.GetUserName())
 		newNickname := string(t.GetField(hotline.FieldUserName).Data)

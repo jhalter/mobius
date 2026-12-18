@@ -47,18 +47,10 @@ func (u *User) Read(p []byte) (int, error) {
 	nameLen := make([]byte, 2)
 	binary.BigEndian.PutUint16(nameLen, uint16(len(u.Name)))
 
-	if len(u.Icon) == 4 {
-		u.Icon = u.Icon[2:]
-	}
-
-	if len(u.Flags) == 4 {
-		u.Flags = u.Flags[2:]
-	}
-
 	b := slices.Concat(
 		u.ID[:],
-		u.Icon,
-		u.Flags,
+		fixed16(u.Icon),
+		fixed16(u.Flags),
 		nameLen,
 		[]byte(u.Name),
 	)
@@ -74,6 +66,18 @@ func (u *User) Write(p []byte) (int, error) {
 	u.Name = string(p[8 : 8+namelen])
 
 	return 8 + namelen, nil
+}
+
+// fixed16 returns the 2-byte form of a protocol integer sent as 16 or 32 bits, so a malformed
+// value cannot shift the fields that follow it in a user list entry. Other lengths encode as 0.
+func fixed16(b []byte) []byte {
+	switch len(b) {
+	case 2:
+		return b
+	case 4:
+		return b[2:]
+	}
+	return []byte{0, 0}
 }
 
 // EncodeString takes []byte s containing cleartext and rotates by 255 into obfuscated cleartext.
