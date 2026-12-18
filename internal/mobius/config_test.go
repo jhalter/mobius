@@ -232,3 +232,18 @@ NewsFeeds:
 		})
 	}
 }
+
+func TestLoadConfig_NegativeLimitsRejected(t *testing.T) {
+	for _, key := range []string{"MaxDownloads", "MaxDownloadsPerClient", "MaxConnectionsPerIP"} {
+		t.Run(key, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			content := "Name: \"Test\"\nDescription: \"Test\"\nFileRoot: \"files\"\n" + key + ": -1\n"
+			if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadConfig(configPath); err == nil {
+				t.Fatalf("expected a negative %s to be rejected", key)
+			}
+		})
+	}
+}

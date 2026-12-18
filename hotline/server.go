@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -108,6 +109,49 @@ type Server struct {
 	activeConnsMu sync.Mutex
 	connsClosed   bool // set once shutdown force-closes connections; later conns are closed on arrival
 	connWG        sync.WaitGroup
+
+	// ipSessions counts logged-in sessions by remote address, for MaxConnectionsPerIP. It is
+	// lazily initialized under ipSessionsMu so test-constructed Servers keep working.
+	ipSessions   map[netip.Addr]int
+	ipSessionsMu sync.Mutex
+}
+
+// sessionAddr returns the address a session counts against for MaxConnectionsPerIP. IPv4
+// addresses seen through an IPv6 socket count as plain IPv4.
+func sessionAddr(remoteAddr string) (netip.Addr, bool) {
+	ap, err := netip.ParseAddrPort(remoteAddr)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ap.Addr().Unmap().WithZone(""), true
+}
+
+// acquireIPSession counts a new session from addr and reports whether it is within
+// MaxConnectionsPerIP. Checking and counting together means simultaneous logins cannot both
+// slip under the limit. A session that is let in must call releaseIPSession when it ends.
+func (s *Server) acquireIPSession(addr netip.Addr) bool {
+	s.ipSessionsMu.Lock()
+	defer s.ipSessionsMu.Unlock()
+
+	if limit := s.Config.MaxConnectionsPerIP; limit > 0 && s.ipSessions[addr] >= limit {
+		return false
+	}
+	if s.ipSessions == nil {
+		s.ipSessions = make(map[netip.Addr]int)
+	}
+	s.ipSessions[addr]++
+	return true
+}
+
+func (s *Server) releaseIPSession(addr netip.Addr) {
+	s.ipSessionsMu.Lock()
+	defer s.ipSessionsMu.Unlock()
+
+	if s.ipSessions[addr] <= 1 {
+		delete(s.ipSessions, addr)
+		return
+	}
+	s.ipSessions[addr]--
 }
 
 func (s *Server) initShutdownCh() {
@@ -853,6 +897,17 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 				return nil
 			}
 		}
+	}
+
+	// Count the session against its address for as long as it lasts.
+	if addr, ok := sessionAddr(remoteAddr); ok {
+		if !s.acquireIPSession(addr) {
+			log.reason = "too_many_connections"
+			sendBanMessage(rwc, "Too many connections from your address")
+			log.logger.Debug("Disconnecting address over MaxConnectionsPerIP")
+			return nil
+		}
+		defer s.releaseIPSession(addr)
 	}
 
 	c := s.NewClientConn(rwc, remoteAddr)

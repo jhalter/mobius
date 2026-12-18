@@ -34,9 +34,9 @@ type Config struct {
 	Trackers                  []string         `yaml:"Trackers" validate:"dive,hostname_port"`             // List of trackers that the server should register with
 	NewsDelimiter             string           `yaml:"NewsDelimiter"`                                      // String used to separate news posts
 	NewsDateFormat            string           `yaml:"NewsDateFormat"`                                     // Go template string to customize news date format
-	MaxDownloads              int              `yaml:"MaxDownloads"`                                       // Global simultaneous download limit
-	MaxDownloadsPerClient     int              `yaml:"MaxDownloadsPerClient"`                              // Per client simultaneous download limit
-	MaxConnectionsPerIP       int              `yaml:"MaxConnectionsPerIP"`                                // Max connections per IP
+	MaxDownloads              int              `yaml:"MaxDownloads" validate:"min=0"`                      // Global simultaneous download limit
+	MaxDownloadsPerClient     int              `yaml:"MaxDownloadsPerClient" validate:"min=0"`             // Per client simultaneous download limit
+	MaxConnectionsPerIP       int              `yaml:"MaxConnectionsPerIP" validate:"min=0"`               // Max connections per IP
 	PreserveResourceForks     bool             `yaml:"PreserveResourceForks"`                              // Enable preservation of file info and resource forks in sidecar files
 	IgnoreFiles               []string         `yaml:"IgnoreFiles"`                                        // List of regular expression for filtering files from the file list
 	EnableBonjour             bool             `yaml:"EnableBonjour"`                                      // Enable service announcement on local network with Bonjour

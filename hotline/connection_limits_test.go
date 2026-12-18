@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"syscall"
@@ -239,4 +240,67 @@ func TestMemClientMgr_AddSkipsIDsInUse(t *testing.T) {
 	reused := &ClientConn{}
 	mgr.Add(reused)
 	assert.Equal(t, ClientID{0, 1}, reused.ID)
+}
+
+// A login from an address that already has MaxConnectionsPerIP sessions is refused with a
+// message. IPv4 addresses seen through an IPv6 socket count as the same address.
+func TestServer_handleNewConnection_maxConnectionsPerIP(t *testing.T) {
+	srv := newLoginTestServer(map[string]*Account{
+		"admin": accountWithPassword(t, "admin", "password"),
+	})
+	srv.Config.MaxConnectionsPerIP = 2
+	full, _ := sessionAddr("1.2.3.4:1")
+	require.True(t, srv.acquireIPSession(full))
+	require.True(t, srv.acquireIPSession(full))
+
+	for _, remote := range []string{"1.2.3.4:5000", "[::ffff:1.2.3.4]:5001"} {
+		conn := &scriptedConn{in: loginInput(t, "admin", "password")}
+		require.NoError(t, srv.handleNewConnection(context.Background(), conn, remote))
+		srv.connWG.Wait()
+
+		assert.Contains(t, string(conn.written()), "Too many connections from your address", remote)
+		assert.Empty(t, srv.ClientMgr.List())
+	}
+	assert.Equal(t, 2, srv.ipSessions[full], "refused logins are not counted")
+
+	// Another address is unaffected, and a session gives its place back when it ends.
+	other := &scriptedConn{in: loginInput(t, "admin", "password")}
+	require.NoError(t, srv.handleNewConnection(context.Background(), other, "5.6.7.8:1000"))
+	srv.connWG.Wait()
+	assert.NotContains(t, string(other.written()), "Too many connections")
+	assert.NotContains(t, srv.ipSessions, netip.MustParseAddr("5.6.7.8"))
+
+	srv.releaseIPSession(full)
+	again := &scriptedConn{in: loginInput(t, "admin", "password")}
+	require.NoError(t, srv.handleNewConnection(context.Background(), again, "1.2.3.4:5002"))
+	srv.connWG.Wait()
+	assert.NotContains(t, string(again.written()), "Too many connections", "a freed place can be used")
+	assert.Equal(t, 1, srv.ipSessions[full])
+}
+
+func TestServer_acquireIPSession_unlimited(t *testing.T) {
+	srv := &Server{}
+	addr := netip.MustParseAddr("10.0.0.1")
+	for range 100 {
+		require.True(t, srv.acquireIPSession(addr))
+	}
+	for range 100 {
+		srv.releaseIPSession(addr)
+	}
+	assert.Empty(t, srv.ipSessions)
+}
+
+func TestSessionAddr(t *testing.T) {
+	for remote, want := range map[string]string{
+		"1.2.3.4:5":          "1.2.3.4",
+		"[::ffff:1.2.3.4]:5": "1.2.3.4",
+		"[fe80::1%en0]:5":    "fe80::1",
+		"[2001:db8::1]:5":    "2001:db8::1",
+	} {
+		got, ok := sessionAddr(remote)
+		require.True(t, ok, remote)
+		assert.Equal(t, want, got.String(), remote)
+	}
+	_, ok := sessionAddr("pipe")
+	assert.False(t, ok, "addresses that are not IP:port are not limited")
 }
