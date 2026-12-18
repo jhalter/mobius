@@ -9,6 +9,7 @@ import (
 
 	"github.com/jhalter/mobius/hotline"
 	"github.com/jhalter/mobius/hotline/hltest"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"golang.org/x/text/encoding/charmap"
 )
@@ -1165,4 +1166,35 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 			TranAssertEqual(t, tt.want, got)
 		})
 	}
+}
+
+// New message board posts reach only clients allowed to read the message board.
+func TestHandleTranOldPostNews_NotifiesOnlyReaders(t *testing.T) {
+	reader := &hotline.ClientConn{ID: [2]byte{0, 2}, Account: &hotline.Account{}}
+	reader.Account.Access.Set(hotline.AccessNewsReadArt)
+	nonReader := &hotline.ClientConn{ID: [2]byte{0, 3}, Account: &hotline.Account{}}
+
+	clients := &hltest.MockClientMgr{}
+	clients.On("List").Return([]*hotline.ClientConn{reader, nonReader})
+	board := &mockReadWriteSeeker{}
+	board.On("Write", mock.AnythingOfType("[]uint8")).Return(3, nil)
+
+	poster := &hotline.ClientConn{
+		ID:      [2]byte{0, 1},
+		Account: &hotline.Account{},
+		Server:  &hotline.Server{ClientMgr: clients, MessageBoard: board},
+	}
+	poster.Account.Access.Set(hotline.AccessNewsPostArt)
+
+	tr := hotline.NewTransaction(hotline.TranOldPostNews, [2]byte{0, 1}, hotline.NewField(hotline.FieldData, []byte("hai")))
+	res := HandleTranOldPostNews(poster, &tr)
+
+	var notified []hotline.ClientID
+	for _, r := range res {
+		if r.Type == hotline.TranNewMsg {
+			notified = append(notified, r.ClientID)
+		}
+	}
+	assert.Equal(t, []hotline.ClientID{reader.ID}, notified)
+	assert.Equal(t, uint8(1), res[len(res)-1].IsReply)
 }

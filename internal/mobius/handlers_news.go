@@ -42,11 +42,12 @@ func HandleTranOldPostNews(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 		return cc.NewErrReply(t, ErrMsgPostNews)
 	}
 
-	// Notify all clients of updated news
-	cc.SendAll(
-		hotline.TranNewMsg,
-		hotline.NewField(hotline.FieldData, []byte(newsPost)),
-	)
+	// Notify clients of the new post, skipping those not allowed to read the message board.
+	for _, c := range cc.Server.ClientMgr.List() {
+		if c.Authorize(hotline.AccessNewsReadArt) {
+			res = append(res, hotline.NewTransaction(hotline.TranNewMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(newsPost))))
+		}
+	}
 
 	return append(res, cc.NewReply(t))
 }
