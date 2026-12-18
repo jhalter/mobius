@@ -87,6 +87,10 @@ type Server struct {
 	connRateLimit rate.Limit
 	connRateBurst int
 
+	// transferHeaderTimeout bounds how long a file transfer connection may stay open before it
+	// sends its header. Zero selects the default; tests shorten it.
+	transferHeaderTimeout time.Duration
+
 	shutdownInit sync.Once     // lazily creates shutdownCh so Shutdown works on test-constructed Servers
 	shutdownOnce sync.Once     // guards close(shutdownCh)
 	shutdownCh   chan struct{} // closed by Shutdown to stop ListenAndServe
@@ -543,6 +547,36 @@ func waitAfterAcceptError(ctx context.Context, delay *time.Duration) bool {
 	}
 }
 
+// defaultTransferHeaderTimeout bounds the wait for the 16-byte header on the file transfer
+// port. Clients send it immediately after connecting. Transfers themselves are not timed.
+const defaultTransferHeaderTimeout = 10 * time.Second
+
+// readDeadliner is implemented by net.Conn and tls.Conn. Connections without it, such as the
+// in-memory connections used by tests, are not timed.
+type readDeadliner interface {
+	SetReadDeadline(time.Time) error
+}
+
+// setReadTimeout sets a read deadline d from now on conn, or clears it when d is zero.
+func setReadTimeout(conn any, d time.Duration) {
+	c, ok := conn.(readDeadliner)
+	if !ok {
+		return
+	}
+	var deadline time.Time
+	if d > 0 {
+		deadline = time.Now().Add(d)
+	}
+	_ = c.SetReadDeadline(deadline)
+}
+
+func (s *Server) transferHeaderTimeoutOrDefault() time.Duration {
+	if s.transferHeaderTimeout > 0 {
+		return s.transferHeaderTimeout
+	}
+	return defaultTransferHeaderTimeout
+}
+
 // time in seconds between tracker re-registration
 const trackerUpdateFrequency = 300
 
@@ -961,11 +995,14 @@ var errFileTransferReference = errors.New("invalid transaction ID")
 func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) error {
 	defer dontPanic(s.Logger)
 
-	// The first 16 bytes contain the file transfer.
+	// The first 16 bytes contain the file transfer. Bound the wait for them so idle connections
+	// cannot accumulate, then clear the deadline: the transfer itself may take as long as it needs.
+	setReadTimeout(rwc, s.transferHeaderTimeoutOrDefault())
 	var t transfer
 	if _, err := io.CopyN(&t, rwc, 16); err != nil {
 		return fmt.Errorf("%w: %w", errFileTransferRequest, err)
 	}
+	setReadTimeout(rwc, 0)
 
 	fileTransfer := s.FileTransferMgr.Get(t.ReferenceNumber)
 	if fileTransfer == nil {

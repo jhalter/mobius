@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,9 @@ func (c *transferLogConn) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
-func (c *transferLogConn) Close() error { return nil }
+func (c *transferLogConn) Close() error                     { return nil }
+func (c *transferLogConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *transferLogConn) SetWriteDeadline(time.Time) error { return nil }
 func (c *transferLogConn) RemoteAddr() net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 1234}
 }

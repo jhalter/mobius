@@ -1,14 +1,17 @@
 package hotline
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // failingListener returns a temporary accept error a fixed number of times, then reports that
@@ -68,4 +71,72 @@ func TestWaitAfterAcceptError(t *testing.T) {
 	assert.False(t, waitAfterAcceptError(ctx, &delay))
 	assert.Equal(t, maxAcceptBackoff, delay)
 	assert.Less(t, time.Since(start), 100*time.Millisecond)
+}
+
+func TestTransferPortClosesIdleConnections(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	s := &Server{
+		Logger:                NewTestLogger(),
+		FileTransferMgr:       NewMemFileTransferMgr(),
+		transferHeaderTimeout: 100 * time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = s.ServeFileTransfers(ctx, ln) }()
+	defer func() { _ = ln.Close() }()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	start := time.Now()
+	_, err = conn.Read(make([]byte, 1))
+	assert.Error(t, err, "the server must close a connection that never sends a header")
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// deadlineRecorder records the order of read deadline changes and reads.
+type deadlineRecorder struct {
+	mu     sync.Mutex
+	in     *bytes.Buffer
+	events []string
+}
+
+func (r *deadlineRecorder) record(e string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, e)
+}
+
+func (r *deadlineRecorder) Read(p []byte) (int, error) {
+	r.record("read")
+	return r.in.Read(p)
+}
+
+func (r *deadlineRecorder) Write(p []byte) (int, error) { return len(p), nil }
+
+func (r *deadlineRecorder) SetReadDeadline(t time.Time) error {
+	if t.IsZero() {
+		r.record("clear")
+	} else {
+		r.record("set")
+	}
+	return nil
+}
+
+// The header deadline must not limit the transfer that follows it.
+func TestTransferHeaderDeadlineIsClearedAfterHeader(t *testing.T) {
+	header := append(append([]byte{}, HTXF[:]...), make([]byte, 12)...)
+	rec := &deadlineRecorder{in: bytes.NewBuffer(header)}
+	s := &Server{Logger: NewTestLogger(), FileTransferMgr: NewMemFileTransferMgr()}
+
+	err := s.handleFileTransfer(context.Background(), rec)
+	assert.ErrorIs(t, err, errFileTransferReference)
+
+	require.NotEmpty(t, rec.events)
+	assert.Equal(t, "set", rec.events[0], "the deadline is set before the header is read")
+	assert.Equal(t, "clear", rec.events[len(rec.events)-1], "and cleared once it has been read")
+	assert.NotContains(t, rec.events[1:len(rec.events)-1], "set")
 }
