@@ -1024,13 +1024,15 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 	}
 	setReadTimeout(rwc, 0)
 
-	fileTransfer := s.FileTransferMgr.Get(t.ReferenceNumber)
-	if fileTransfer == nil {
-		return fmt.Errorf("%w: %v", errFileTransferReference, t.ReferenceNumber)
+	// Claiming removes the pending transfer, so a reference number works for one connection only.
+	// The number is left out of the error: a rejected number can never be used again.
+	fileTransfer, err := s.FileTransferMgr.Claim(t.ReferenceNumber)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errFileTransferReference, err)
 	}
 
 	defer func() {
-		s.FileTransferMgr.Delete(t.ReferenceNumber)
+		s.FileTransferMgr.Done(fileTransfer)
 
 		// Wait a few seconds before closing the connection: this is a workaround for problems
 		// observed with Windows clients where the client must initiate close of the TCP connection before

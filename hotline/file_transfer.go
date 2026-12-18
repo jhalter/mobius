@@ -40,10 +40,20 @@ const (
 
 type FileTransferID [4]byte
 
+// ErrTransferUnknown is returned by Claim for a reference number that was never issued or has
+// already been claimed.
+var ErrTransferUnknown = errors.New("unknown or already used transfer reference")
+
+// FileTransferMgr tracks transfers between the request that issues a reference number and the
+// transfer connection that presents it.
 type FileTransferMgr interface {
+	// Add assigns ft a reference number and registers it as pending.
 	Add(ft *FileTransfer)
-	Get(id FileTransferID) *FileTransfer
-	Delete(id FileTransferID)
+	// Claim removes and returns a pending transfer. Each reference number can be claimed at most
+	// once, so concurrent connections presenting the same number get the transfer only once.
+	Claim(id FileTransferID) (*FileTransfer, error)
+	// Done removes a claimed transfer from its owner's transfer list once it has finished.
+	Done(ft *FileTransfer)
 }
 
 type MemFileTransferMgr struct {
@@ -69,23 +79,21 @@ func (ftm *MemFileTransferMgr) Add(ft *FileTransfer) {
 	ft.ClientConn.ClientFileTransferMgr.Add(ft.Type, ft)
 }
 
-func (ftm *MemFileTransferMgr) Get(id FileTransferID) *FileTransfer {
+func (ftm *MemFileTransferMgr) Claim(id FileTransferID) (*FileTransfer, error) {
 	ftm.mu.Lock()
 	defer ftm.mu.Unlock()
 
-	return ftm.fileTransfers[id]
-}
-
-func (ftm *MemFileTransferMgr) Delete(id FileTransferID) {
-	ftm.mu.Lock()
-	defer ftm.mu.Unlock()
-
-	ft := ftm.fileTransfers[id]
-
-	ft.ClientConn.ClientFileTransferMgr.Delete(ft.Type, id)
-
+	ft, ok := ftm.fileTransfers[id]
+	if !ok {
+		return nil, ErrTransferUnknown
+	}
 	delete(ftm.fileTransfers, id)
 
+	return ft, nil
+}
+
+func (ftm *MemFileTransferMgr) Done(ft *FileTransfer) {
+	ft.ClientConn.ClientFileTransferMgr.Delete(ft.Type, ft.RefNum)
 }
 
 type FileTransfer struct {

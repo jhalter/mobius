@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -697,12 +698,52 @@ func TestMemFileTransferMgr_Lifecycle(t *testing.T) {
 	require.NotNil(t, ft)
 
 	// Add assigns a random reference number and registers the transfer.
-	got := cc.Server.FileTransferMgr.Get(ft.RefNum)
-	require.NotNil(t, got)
-	assert.Equal(t, ft, got)
 	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1)
 
-	cc.Server.FileTransferMgr.Delete(ft.RefNum)
-	assert.Nil(t, cc.Server.FileTransferMgr.Get(ft.RefNum))
+	got, err := cc.Server.FileTransferMgr.Claim(ft.RefNum)
+	require.NoError(t, err)
+	assert.Equal(t, ft, got)
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1, "a running transfer stays in Get Info")
+
+	_, err = cc.Server.FileTransferMgr.Claim(ft.RefNum)
+	assert.ErrorIs(t, err, ErrTransferUnknown, "a reference number can be claimed only once")
+
+	cc.Server.FileTransferMgr.Done(ft)
 	assert.Empty(t, cc.ClientFileTransferMgr.Get(FileDownload))
+	assert.NotPanics(t, func() { cc.Server.FileTransferMgr.Done(ft) }, "Done is idempotent")
+}
+
+func TestMemFileTransferMgr_ClaimUnknown(t *testing.T) {
+	_, err := NewMemFileTransferMgr().Claim(FileTransferID{1, 2, 3, 4})
+	assert.ErrorIs(t, err, ErrTransferUnknown)
+}
+
+// Connections presenting the same reference number at once must get the transfer only once.
+func TestMemFileTransferMgr_ConcurrentClaims(t *testing.T) {
+	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
+	cc.Server = &Server{FileTransferMgr: NewMemFileTransferMgr()}
+	ft := cc.NewFileTransfer(FileDownload, "/root", []byte("f"), []byte("p"), []byte{0, 0, 0, 1})
+
+	const claimers = 16
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		claimed int
+	)
+	start := make(chan struct{})
+	for range claimers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := cc.Server.FileTransferMgr.Claim(ft.RefNum); err == nil {
+				mu.Lock()
+				claimed++
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	assert.Equal(t, 1, claimed)
 }

@@ -109,7 +109,8 @@ func TestBannerTransferSnapshot(t *testing.T) {
 			cancel() // Skip the legacy transfer-close delay.
 			require.NoError(t, srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload}))
 			assert.Equal(t, original, payload.Bytes())
-			assert.Nil(t, srv.FileTransferMgr.Get(ft.RefNum))
+			_, err = srv.FileTransferMgr.Claim(ft.RefNum)
+			assert.ErrorIs(t, err, ErrTransferUnknown, "the transfer was used up")
 			if directory == "" {
 				assert.Equal(t, replacement, cc.Banner().Data, "single-file sessions see successful reloads")
 			} else {
