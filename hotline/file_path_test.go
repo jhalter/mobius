@@ -106,16 +106,17 @@ func Test_readPath(t *testing.T) {
 			want: "/usr/local/var/mobius/Files/foo",
 		},
 		{
-			name: "when fileName contains .. ",
+			name: "when fileName contains .. are rejected",
 			args: args{
 				fileRoot: "/usr/local/var/mobius/Files",
 				filePath: nil,
 				fileName: []byte("../../../foo"),
 			},
-			want: "/usr/local/var/mobius/Files/foo",
+			want:    "",
+			wantErr: true,
 		},
 		{
-			name: "when filePath contains .. ",
+			name: "when filePath contains .. are rejected",
 			args: args{
 				fileRoot: "/usr/local/var/mobius/Files",
 				filePath: []byte{
@@ -129,10 +130,11 @@ func Test_readPath(t *testing.T) {
 				},
 				fileName: []byte("foo"),
 			},
-			want: "/usr/local/var/mobius/Files/A SubDir/foo",
+			want:    "",
+			wantErr: true,
 		},
 		{
-			name: "when a filePath entry contains .. ",
+			name: "when a filePath entry contains .. are rejected",
 			args: args{
 				fileRoot: "/usr/local/var/mobius/Files",
 				filePath: []byte{
@@ -143,7 +145,8 @@ func Test_readPath(t *testing.T) {
 				},
 				fileName: []byte("foo"),
 			},
-			want: "/usr/local/var/mobius/Files/A SubDir/foo",
+			want:    "",
+			wantErr: true,
 		},
 		{
 			name: "when filePath and fileName are nil",

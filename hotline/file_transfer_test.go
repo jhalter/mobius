@@ -183,6 +183,7 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 		pathItemCount [2]byte
 		fileNamePath  []byte
 		want          string
+		wantErr       bool
 	}{
 		{
 			name:          "empty path",
@@ -256,7 +257,7 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 			want: "test@$%&",
 		},
 		{
-			// Traversal attempt: leading ".." segments must be collapsed and cannot escape the upload root.
+			// Traversal attempt: ".." segments are rejected rather than collapsed.
 			name:          "traversal with parent dir segments",
 			pathItemCount: [2]byte{0x00, 0x04},
 			fileNamePath: []byte{
@@ -273,10 +274,10 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 				0x06,                               // segment length
 				0x70, 0x61, 0x73, 0x73, 0x77, 0x64, // "passwd"
 			},
-			want: "etc/passwd",
+			wantErr: true,
 		},
 		{
-			// Interior ".." segments resolve away without escaping.
+			// Interior ".." segments are rejected too.
 			name:          "traversal with interior parent dir segments",
 			pathItemCount: [2]byte{0x00, 0x04},
 			fileNamePath: []byte{
@@ -293,10 +294,10 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 				0x03,             // segment length
 				0x62, 0x61, 0x72, // "bar"
 			},
-			want: "bar",
+			wantErr: true,
 		},
 		{
-			// A lone ".." segment collapses to the upload root (empty relative path).
+			// A lone ".." segment is rejected.
 			name:          "single parent dir segment",
 			pathItemCount: [2]byte{0x00, 0x01},
 			fileNamePath: []byte{
@@ -304,10 +305,10 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 				0x02,       // segment length
 				0x2e, 0x2e, // ".."
 			},
-			want: "",
+			wantErr: true,
 		},
 		{
-			// A single segment whose raw bytes embed separators and "..".
+			// A single segment whose raw bytes embed separators and ".." is rejected.
 			name:          "segment containing embedded separators",
 			pathItemCount: [2]byte{0x00, 0x01},
 			fileNamePath: []byte{
@@ -315,7 +316,18 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 				0x09,                                                 // segment length
 				0x2e, 0x2e, 0x2f, 0x2e, 0x2e, 0x2f, 0x65, 0x74, 0x63, // "../../etc" (9 bytes)
 			},
-			want: "etc",
+			wantErr: true,
+		},
+		{
+			// Windows treats a backslash as a separator.
+			name:          "segment containing a backslash",
+			pathItemCount: [2]byte{0x00, 0x01},
+			fileNamePath: []byte{
+				0x00, 0x00, // path separator
+				0x05,                         // segment length
+				0x2e, 0x2e, 0x5c, 0x65, 0x74, // `..\et`
+			},
+			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
@@ -324,7 +336,12 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 				PathItemCount: tt.pathItemCount,
 				FileNamePath:  tt.fileNamePath,
 			}
-			got := fu.FormattedPath()
+			got, err := fu.FormattedPath()
+			if tt.wantErr {
+				assert.ErrorIs(t, err, ErrInvalidPath)
+				return
+			}
+			assert.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}

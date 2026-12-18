@@ -50,7 +50,7 @@ func TestHandleUploadFile(t *testing.T) {
 						0x00, 0x01,
 						0x00, 0x00,
 						0x03,
-						0x2e, 0x2e, 0x2f,
+						0x66, 0x6f, 0x6f, // "foo"
 					}),
 				),
 			},
@@ -81,7 +81,7 @@ func TestHandleUploadFile(t *testing.T) {
 						0x00, 0x01,
 						0x00, 0x00,
 						0x03,
-						0x2e, 0x2e, 0x2f,
+						0x66, 0x6f, 0x6f, // "foo"
 					}),
 				),
 			},
@@ -132,8 +132,8 @@ func TestHandleUploadFile_resumeFallbackWhenNoPartialFile(t *testing.T) {
 	tr := hotline.NewTransaction(
 		hotline.TranUploadFile, [2]byte{0, 1},
 		hotline.NewField(hotline.FieldFileName, []byte("doesNotExistYet")),
-		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x2e, 0x2e, 0x2f}),
-		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}), // request resume
+		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x66, 0x6f, 0x6f}), // "foo"
+		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}),                          // request resume
 	)
 
 	gotRes := HandleUploadFile(cc, &tr)
@@ -372,7 +372,7 @@ func TestHandleUploadFolder(t *testing.T) {
 						0x00, 0x01,
 						0x00, 0x00,
 						0x03,
-						0x2e, 0x2e, 0x2f,
+						0x66, 0x6f, 0x6f, // "foo"
 					}),
 				),
 			},
@@ -396,6 +396,10 @@ func TestHandleUploadFolder(t *testing.T) {
 							bits.Set(hotline.AccessUploadFolder)
 							return bits
 						}(),
+					},
+					Server: &hotline.Server{
+						Config:      hotline.Config{FileRoot: "/fakeRoot"},
+						TextDecoder: charmap.Macintosh.NewDecoder(),
 					},
 				},
 				t: hotline.NewTransaction(
@@ -435,6 +439,7 @@ func TestHandleUploadFolder(t *testing.T) {
 					Server: &hotline.Server{
 						FileTransferMgr: hotline.NewMemFileTransferMgr(),
 						Config:          hotline.Config{FileRoot: "/fakeRoot"},
+						TextDecoder:     charmap.Macintosh.NewDecoder(),
 					},
 				},
 				t: hotline.NewTransaction(
@@ -492,7 +497,7 @@ func TestHandleDownloadFolder(t *testing.T) {
 						0x00, 0x01,
 						0x00, 0x00,
 						0x03,
-						0x2e, 0x2e, 0x2f,
+						0x66, 0x6f, 0x6f, // "foo"
 					}),
 				),
 			},

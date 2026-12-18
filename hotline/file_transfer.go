@@ -218,11 +218,13 @@ func pathSegmentScanner(data []byte, _ bool) (advance int, token []byte, err err
 	return totalLen, data[0:totalLen], nil
 }
 
-func (fu *folderUpload) FormattedPath() string {
+// FormattedPath returns the item's path relative to the folder being uploaded. Every
+// segment must be a single path component, so the item cannot leave that folder.
+func (fu *folderUpload) FormattedPath() (string, error) {
 	pathItemLen := binary.BigEndian.Uint16(fu.PathItemCount[:])
 
 	if pathItemLen == 0 {
-		return ""
+		return "", nil
 	}
 
 	var pathSegments []string
@@ -234,14 +236,16 @@ func (fu *folderUpload) FormattedPath() string {
 		if len(segmentData) >= 3 {
 			segLen := int(segmentData[2])
 			if len(segmentData) >= 3+segLen {
-				pathSegments = append(pathSegments, string(segmentData[3:3+segLen]))
+				segment := string(segmentData[3 : 3+segLen])
+				if !ValidPathComponent(segment) {
+					return "", fmt.Errorf("%w: folder upload item %q", ErrInvalidPath, segment)
+				}
+				pathSegments = append(pathSegments, segment)
 			}
 		}
 	}
 
-	// Anchor at "/" so any ".." segments are collapsed and cannot escape the upload
-	// root (mirrors ReadPath). Strip the leading separator to keep the path relative.
-	return strings.TrimPrefix(path.Join("/", path.Join(pathSegments...)), "/")
+	return path.Join(pathSegments...), nil
 }
 
 type FileHeader struct {
@@ -609,8 +613,12 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			return err
 		}
 
-		// Resolve the item path once. FormattedPath is sanitized to stay within fullPath.
-		itemPath := path.Join(fullPath, fu.FormattedPath())
+		// Resolve the item path once. FormattedPath only returns paths within fullPath.
+		itemRelPath, err := fu.FormattedPath()
+		if err != nil {
+			return err
+		}
+		itemPath := path.Join(fullPath, itemRelPath)
 
 		if fu.IsFolder == [2]byte{0, 1} {
 			if _, err := fileStore.Stat(itemPath); os.IsNotExist(err) {

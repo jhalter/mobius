@@ -45,7 +45,7 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 		}
 	}
 
-	fullFilePath, err := hotline.ReadPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("download file: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -173,6 +173,13 @@ func HandleUploadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 		}
 	}
 
+	// Validate the destination now, so the upload-folder check below sees the folder the
+	// transfer will actually write to.
+	if _, err := hotline.ReadItemPath(cc.FileRoot(), t.GetField(hotline.FieldFilePath).Data, t.GetField(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
+		cc.Logger.Error("upload folder: read path", "err", err)
+		return cc.NewErrReply(t, ErrMsgUploadFolder)
+	}
+
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
 		if !fp.IsUploadDir() && !fp.IsDropbox() {
@@ -242,7 +249,7 @@ func HandleUploadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
 		}
 	}
-	fullFilePath, err := hotline.ReadPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("upload file: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgUploadFile)

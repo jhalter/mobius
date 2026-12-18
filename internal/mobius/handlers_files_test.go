@@ -289,7 +289,7 @@ func TestHandleNewFolder(t *testing.T) {
 			},
 		},
 		{
-			name: "FieldFileName does not allow directory traversal",
+			name: "FieldFileName rejects directory traversal",
 			args: args{
 				cc: &hotline.ClientConn{
 					Account: &hotline.Account{
@@ -299,7 +299,8 @@ func TestHandleNewFolder(t *testing.T) {
 							return bits
 						}(),
 					},
-					ID: [2]byte{0, 1},
+					Logger: NewTestLogger(),
+					ID:     [2]byte{0, 1},
 					Server: &hotline.Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -321,13 +322,17 @@ func TestHandleNewFolder(t *testing.T) {
 			},
 			wantRes: []hotline.Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID:  [2]byte{0, 1},
+					IsReply:   0x01,
+					ErrorCode: [4]byte{0, 0, 0, 1},
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateFolder)),
+					},
 				},
 			},
 		},
 		{
-			name: "FieldFilePath does not allow directory traversal",
+			name: "FieldFilePath rejects directory traversal",
 			args: args{
 				cc: &hotline.ClientConn{
 					Account: &hotline.Account{
@@ -337,7 +342,8 @@ func TestHandleNewFolder(t *testing.T) {
 							return bits
 						}(),
 					},
-					ID: [2]byte{0, 1},
+					Logger: NewTestLogger(),
+					ID:     [2]byte{0, 1},
 					Server: &hotline.Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -368,8 +374,12 @@ func TestHandleNewFolder(t *testing.T) {
 			},
 			wantRes: []hotline.Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID:  [2]byte{0, 1},
+					IsReply:   0x01,
+					ErrorCode: [4]byte{0, 0, 0, 1},
+					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateFolder)),
+					},
 				},
 			},
 		},
