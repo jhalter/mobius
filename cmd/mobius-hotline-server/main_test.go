@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"testing"
 
+	"github.com/jhalter/mobius/hotline"
 	"github.com/jhalter/mobius/internal/mobius"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -292,4 +295,28 @@ func TestNewR2FileStore_EnvValidation(t *testing.T) {
 			assert.NotNil(t, store)
 		})
 	}
+}
+
+func TestWarnDefaultAdminPassword(t *testing.T) {
+	// The template's admin account is the one -init installs.
+	dstDir := t.TempDir()
+	require.NoError(t, copyDir("mobius/config", dstDir))
+	accounts, err := mobius.NewYAMLAccountManager(path.Join(dstDir, "Users/"))
+	require.NoError(t, err)
+	admin := accounts.Get(defaultAdminLogin)
+	require.NotNil(t, admin)
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+
+	warnDefaultAdminPassword(logger, admin)
+	assert.Contains(t, logs.String(), "default password")
+
+	logs.Reset()
+	admin.Password = hotline.HashAndSalt([]byte("something else"))
+	warnDefaultAdminPassword(logger, admin)
+	assert.Empty(t, logs.String())
+
+	warnDefaultAdminPassword(logger, nil)
+	assert.Empty(t, logs.String())
 }

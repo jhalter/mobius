@@ -22,6 +22,7 @@ import (
 	"github.com/jhalter/mobius/internal/mobius"
 	"github.com/oleksandr/bonjour"
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
 )
 
 //go:embed mobius/config
@@ -230,6 +231,7 @@ func main() {
 		slogger.Error("Error loading accounts", "err", err)
 		os.Exit(1)
 	}
+	warnDefaultAdminPassword(slogger, srv.AccountManager.Get(defaultAdminLogin))
 
 	agreement, err := mobius.NewAgreement(*configDir, "\r")
 	if err != nil {
@@ -325,6 +327,25 @@ func newReloadFunc(reloaders []namedReloader, logger *slog.Logger) func() {
 func warnAbsoluteFileRoot(logger *slog.Logger, fileRoot string) {
 	if filepath.IsAbs(fileRoot) {
 		logger.Warn("FileRoot is an absolute path; object keys will embed it verbatim. Use a relative FileRoot for host-independent keys.", "FileRoot", fileRoot)
+	}
+}
+
+// defaultAdminLogin and defaultAdminPassword are the credentials of the admin account in the
+// config template that -init copies.
+const (
+	defaultAdminLogin    = "admin"
+	defaultAdminPassword = "admin"
+)
+
+// warnDefaultAdminPassword flags an admin account that still has the template's password, which
+// anyone who has read the README can log in with.
+func warnDefaultAdminPassword(logger *slog.Logger, admin *hotline.Account) {
+	if admin == nil {
+		return
+	}
+	// Stored hashes are of the password as clients send it, obfuscated by EncodeString.
+	if bcrypt.CompareHashAndPassword([]byte(admin.Password), hotline.EncodeString([]byte(defaultAdminPassword))) == nil {
+		logger.Warn("The admin account still has the default password. Change it before exposing this server.", "login", admin.Login)
 	}
 }
 
