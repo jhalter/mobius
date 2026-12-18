@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -34,4 +35,16 @@ func accountUpdateErrMsg(err error, login string) string {
 	default:
 		return ErrMsgUpdateAccount
 	}
+}
+
+// passwordPlaceholder is sent by HandleGetUser in place of an account's password. Clients that
+// echo it back when saving other changes mean "unchanged", not "set the password to x".
+const passwordPlaceholder = "x"
+
+// passwordUnchanged reports whether a password field in an account update means "keep the current
+// password": a single zero byte, or the placeholder HandleGetUser sent. Real passwords arrive
+// obfuscated (each byte is 255 minus the typed byte), so the placeholder only collides with a
+// one-character password of byte 0x87, which is "á" in Mac Roman.
+func passwordUnchanged(field []byte) bool {
+	return bytes.Equal(field, []byte{0}) || string(field) == passwordPlaceholder
 }

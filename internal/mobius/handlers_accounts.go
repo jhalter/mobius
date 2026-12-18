@@ -52,8 +52,8 @@ func HandleSetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 		account.Password = hotline.HashAndSalt([]byte(""))
 	}
 
-	if !bytes.Equal([]byte{0}, t.GetField(hotline.FieldUserPassword).Data) {
-		account.Password = hotline.HashAndSalt(t.GetField(hotline.FieldUserPassword).Data)
+	if newPass := t.GetField(hotline.FieldUserPassword).Data; newPass != nil && !passwordUnchanged(newPass) {
+		account.Password = hotline.HashAndSalt(newPass)
 	}
 
 	err := cc.Server.AccountManager.Update(*account, account.Login)
@@ -123,7 +123,7 @@ func HandleGetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString(t.GetField(hotline.FieldUserLogin).Data)),
 	}
 	if account.HasPassword() {
-		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte("x")))
+		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte(passwordPlaceholder)))
 	}
 	fields = append(fields, hotline.NewField(hotline.FieldUserAccess, account.Access[:]))
 
@@ -317,10 +317,11 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 			// 2) The transaction is intended to remove the password.
 			//    In this case, FieldUserPassword is not sent.
 			// 3) The transaction updates the users access bits, but not the password.
-			//    In this case, FieldUserPassword is sent with zero as the only byte.
+			//    In this case, FieldUserPassword is sent with zero as the only byte, or with the
+			//    placeholder HandleGetUser returned.
 			if passwordField != nil {
 				newPass := passwordField.Data
-				if !bytes.Equal([]byte{0}, newPass) {
+				if !passwordUnchanged(newPass) {
 					acc.Password = hotline.HashAndSalt(newPass)
 				}
 			} else {
