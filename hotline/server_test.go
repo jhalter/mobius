@@ -1132,3 +1132,38 @@ func TestServer_sweepRateLimiters(t *testing.T) {
 	assert.NotContains(t, srv.rateLimiters, "10.0.0.1", "stale rate limiter should be evicted")
 	assert.Contains(t, srv.rateLimiters, "10.0.0.2", "fresh rate limiter should be retained")
 }
+
+// Tracker passwords must not reach the logs, including through dial errors that echo the address.
+func TestTrackerPasswordsAreNotLogged(t *testing.T) {
+	var logs bytes.Buffer
+	registrar := &MockTrackerRegistrar{
+		RegisterFunc: func(tracker string, _ *TrackerRegistration) error {
+			return fmt.Errorf("failed to dial tracker: dial udp: address %s: too many colons in address", tracker)
+		},
+	}
+	server, err := NewServer(
+		WithConfig(Config{
+			EnableTrackerRegistration: true,
+			Trackers:                  []string{"tracker.example.com:5499:s3cr:et", "open.example.com:5499"},
+		}),
+		WithLogger(slog.New(slog.NewTextHandler(&logs, nil))),
+		WithTrackerRegistrar(registrar),
+	)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	server.registerWithTrackers(ctx)
+
+	require.Len(t, registrar.RegisterCalls, 2)
+	assert.Equal(t, "s3cr:et", registrar.RegisterCalls[0].Registration.Password, "the password is still sent to the tracker")
+	assert.NotContains(t, logs.String(), "s3cr")
+	assert.Contains(t, logs.String(), "tracker.example.com:5499:<redacted>")
+	assert.Contains(t, logs.String(), "open.example.com:5499")
+}
+
+func TestRedactTrackerAddr(t *testing.T) {
+	assert.Equal(t, "host:5499", redactTrackerAddr("host:5499"))
+	assert.Equal(t, "host:5499:<redacted>", redactTrackerAddr("host:5499:pw"))
+	assert.Equal(t, "host:5499:<redacted>", redactTrackerAddr("host:5499:p:w"))
+}

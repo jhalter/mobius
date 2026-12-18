@@ -537,6 +537,24 @@ func parseTrackerPassword(trackerAddr string) string {
 	return ""
 }
 
+// redactTrackerAddr returns trackerAddr with any password replaced, for logging.
+func redactTrackerAddr(trackerAddr string) string {
+	if password := parseTrackerPassword(trackerAddr); password != "" {
+		return strings.TrimSuffix(trackerAddr, ":"+password) + ":<redacted>"
+	}
+	return trackerAddr
+}
+
+// redactTrackerErr returns err's message without the tracker's password, which dial errors
+// can include as part of the address.
+func redactTrackerErr(trackerAddr string, err error) string {
+	msg := err.Error()
+	if password := parseTrackerPassword(trackerAddr); password != "" {
+		msg = strings.ReplaceAll(msg, password, "<redacted>")
+	}
+	return msg
+}
+
 // registerWithAllTrackers performs tracker registration for all configured trackers
 func (s *Server) registerWithAllTrackers() {
 	if !s.Config.EnableTrackerRegistration {
@@ -556,7 +574,7 @@ func (s *Server) registerWithAllTrackers() {
 		tr.Password = parseTrackerPassword(t)
 
 		if err := s.TrackerRegistrar.Register(t, tr); err != nil {
-			s.Logger.Error("Unable to register with tracker", "tracker", t, "err", err)
+			s.Logger.Error("Unable to register with tracker", "tracker", redactTrackerAddr(t), "err", redactTrackerErr(t, err))
 		}
 	}
 }
@@ -565,7 +583,11 @@ func (s *Server) registerWithAllTrackers() {
 // trackers.
 func (s *Server) registerWithTrackers(ctx context.Context) {
 	if s.Config.EnableTrackerRegistration {
-		s.Logger.Info("Tracker registration enabled", "trackers", s.Config.Trackers)
+		trackers := make([]string, len(s.Config.Trackers))
+		for i, t := range s.Config.Trackers {
+			trackers[i] = redactTrackerAddr(t)
+		}
+		s.Logger.Info("Tracker registration enabled", "trackers", trackers)
 	}
 
 	// Do the first registration immediately
