@@ -359,14 +359,24 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 }
 
 func (s *Server) ServeFileTransfers(ctx context.Context, ln net.Listener) error {
+	var delay time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return err
+			if errors.Is(err, net.ErrClosed) {
+				return err
+			}
+
+			s.Logger.Error("Error accepting file transfer connection", "err", err)
+			if !waitAfterAcceptError(ctx, &delay) {
+				return ctx.Err()
+			}
+			continue
 		}
+		delay = 0
 
 		s.connWG.Add(1)
 		go func() {
@@ -442,6 +452,7 @@ func (s *Server) sweepRateLimiters() {
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	var delay time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -454,8 +465,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			}
 
 			s.Logger.Error("Error accepting connection", "err", err)
+			if !waitAfterAcceptError(ctx, &delay) {
+				return ctx.Err()
+			}
 			continue
 		}
+		delay = 0
 
 		s.connWG.Add(1)
 		go func() {
@@ -499,6 +514,32 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 			serveErr = s.handleNewConnection(connCtx, conn, conn.RemoteAddr().String())
 		}()
+	}
+}
+
+const (
+	minAcceptBackoff = 5 * time.Millisecond
+	maxAcceptBackoff = time.Second
+)
+
+// waitAfterAcceptError pauses before the next Accept so that a persistent failure, such as
+// running out of file descriptors, neither spins nor stops the server: new connections are
+// refused until it clears. delay doubles from minAcceptBackoff up to maxAcceptBackoff; callers
+// reset it to zero after a successful Accept. It returns false if ctx ends while waiting.
+func waitAfterAcceptError(ctx context.Context, delay *time.Duration) bool {
+	if *delay == 0 {
+		*delay = minAcceptBackoff
+	} else {
+		*delay = min(*delay*2, maxAcceptBackoff)
+	}
+
+	timer := time.NewTimer(*delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
