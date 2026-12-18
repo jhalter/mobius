@@ -13,6 +13,9 @@ import (
 func TestE2E_IconFieldCannotForgeUserListEntry(t *testing.T) {
 	s := startE2EServer(t)
 	observer := connectE2ENamed(t, s.addr, "observer", "guest", "")
+	// Connect returns before the server has processed the login. A reply proves the observer is
+	// registered, so it cannot miss the forger's login notification below.
+	observer.roundTrip(newReq(hotline.TranGetUserNameList))
 	forger := connectE2ENamed(t, s.addr, "forger", "guest", "")
 
 	// The forger's agreement also sets its icon and is sent asynchronously after login. Wait for
