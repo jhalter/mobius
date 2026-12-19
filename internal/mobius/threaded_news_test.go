@@ -2,8 +2,11 @@ package mobius
 
 import (
 	"encoding/binary"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jhalter/mobius/hotline"
@@ -389,4 +392,148 @@ func TestThreadedNewsYAML_Load(t *testing.T) {
 		_, err := NewThreadedNewsYAML(fp)
 		assert.Error(t, err)
 	})
+}
+
+// readNewsFile returns the YAML file backing tn, so tests can show a refused request wrote nothing.
+func readNewsFile(t *testing.T, tn *ThreadedNewsYAML) []byte {
+	t.Helper()
+	data, err := os.ReadFile(tn.filePath)
+	require.NoError(t, err)
+	return data
+}
+
+func TestThreadedNewsYAML_PostArticleRefusesNonCategories(t *testing.T) {
+	tests := []struct {
+		name string
+		path []string
+	}{
+		{name: "missing top-level category", path: []string{"Missing"}},
+		{name: "missing category in a bundle", path: []string{"Archive", "Missing"}},
+		{name: "missing bundle", path: []string{"Missing", "Deeper"}},
+		{name: "path through a category", path: []string{"General", "Missing"}},
+		{name: "bundle", path: []string{"Archive"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tn := newTestThreadedNews(t)
+			before := readNewsFile(t, tn)
+
+			err := tn.PostArticle(tt.path, 0, hotline.NewsArtData{Title: "junk", Poster: "guest"})
+			require.ErrorIs(t, err, errNotNewsCategory)
+
+			assert.Equal(t, before, readNewsFile(t, tn), "a refused post must not rewrite the news file")
+			require.NoError(t, tn.Reload())
+			assert.Len(t, tn.GetCategories(nil), 2)
+			assert.Len(t, tn.GetCategories([]string{"Archive"}), 1)
+			assert.Empty(t, tn.GetCategories([]string{"General"}))
+			assert.Empty(t, tn.NewsItem([]string{"Archive"}).Articles)
+		})
+	}
+}
+
+func TestThreadedNewsYAML_PostArticleRefusesReplyToMissingParent(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	before := readNewsFile(t, tn)
+
+	err := tn.PostArticle([]string{"General"}, 99, hotline.NewsArtData{Title: "Reply", Poster: "guest"})
+	require.Error(t, err)
+
+	assert.Equal(t, before, readNewsFile(t, tn))
+	assert.Nil(t, tn.GetArticle([]string{"General"}, 2))
+	assert.Equal(t, [4]byte{}, tn.GetArticle([]string{"General"}, 1).NextArt)
+}
+
+func TestThreadedNewsYAML_PostArticleRefusesLongTitleOrPoster(t *testing.T) {
+	long := strings.Repeat("x", maxNewsStringBytes+1)
+	for _, article := range []hotline.NewsArtData{
+		{Title: long, Poster: "guest"},
+		{Title: "title", Poster: long},
+	} {
+		tn := newTestThreadedNews(t)
+		before := readNewsFile(t, tn)
+
+		err := tn.PostArticle([]string{"General"}, 0, article)
+		require.ErrorIs(t, err, errNewsArticleFieldTooLong)
+		assert.Equal(t, before, readNewsFile(t, tn))
+		assert.Nil(t, tn.GetArticle([]string{"General"}, 2))
+	}
+
+	t.Run("255 bytes is allowed", func(t *testing.T) {
+		tn := newTestThreadedNews(t)
+		limit := strings.Repeat("x", maxNewsStringBytes)
+		require.NoError(t, tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: limit, Poster: limit}))
+
+		list, err := tn.ListArticles([]string{"General"})
+		require.NoError(t, err)
+		assert.Equal(t, 2, list.Count)
+	})
+}
+
+func TestThreadedNewsYAML_PostArticleRefusesListOverLimit(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	long := strings.Repeat("x", maxNewsStringBytes)
+
+	// Each listed article takes about 550 bytes, so the 64 KiB list fills after roughly 120 posts.
+	var err error
+	posted := 0
+	for ; posted < 200; posted++ {
+		err = tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: long, Poster: long})
+		if err != nil {
+			break
+		}
+	}
+	require.ErrorIs(t, err, errNewsArticleListTooLarge)
+	require.Greater(t, posted, 100)
+
+	before := readNewsFile(t, tn)
+	require.ErrorIs(t, tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: long, Poster: long}), errNewsArticleListTooLarge)
+	assert.Equal(t, before, readNewsFile(t, tn), "a refused post must not rewrite the news file")
+
+	list, err := tn.ListArticles([]string{"General"})
+	require.NoError(t, err)
+	assert.Equal(t, posted+1, list.Count)
+	encoded, err := io.ReadAll(&list)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(encoded), math.MaxUint16)
+
+	// The last stored article must not link to the refused one.
+	last := tn.GetArticle([]string{"General"}, uint32(posted+1))
+	require.NotNil(t, last)
+	assert.Equal(t, [4]byte{}, last.NextArt)
+
+	// A short post still fits in the remaining space.
+	require.NoError(t, tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: "t", Poster: "p"}))
+}
+
+func TestThreadedNewsYAML_DeleteArticleRefusesMissingTargets(t *testing.T) {
+	tests := []struct {
+		name      string
+		path      []string
+		articleID uint32
+		wantErr   error
+	}{
+		{name: "missing category", path: []string{"Missing"}, articleID: 1, wantErr: errNotNewsCategory},
+		{name: "missing category in a bundle", path: []string{"Archive", "Missing"}, articleID: 1, wantErr: errNotNewsCategory},
+		{name: "missing bundle", path: []string{"Missing", "Deeper"}, articleID: 1, wantErr: errNotNewsCategory},
+		{name: "bundle", path: []string{"Archive"}, articleID: 1, wantErr: errNotNewsCategory},
+		{name: "missing article", path: []string{"General"}, articleID: 99},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tn := newTestThreadedNews(t)
+			before := readNewsFile(t, tn)
+
+			err := tn.DeleteArticle(tt.path, tt.articleID, false)
+			require.Error(t, err)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+
+			assert.Equal(t, before, readNewsFile(t, tn), "a refused delete must not rewrite the news file")
+			require.NoError(t, tn.Reload())
+			assert.Len(t, tn.GetCategories(nil), 2)
+			assert.Len(t, tn.GetCategories([]string{"Archive"}), 1)
+			assert.NotNil(t, tn.GetArticle([]string{"General"}, 1))
+		})
+	}
 }

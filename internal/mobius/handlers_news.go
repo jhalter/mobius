@@ -2,10 +2,12 @@ package mobius
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jhalter/mobius/hotline"
 )
@@ -337,23 +339,46 @@ func HandlePostNewsArt(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
 	}
 
+	// The article list encodes the title with a 1-byte length, so a longer title would corrupt it.
+	title := t.GetField(hotline.FieldNewsArtTitle).Data
+	if len(title) > maxNewsStringBytes {
+		return cc.NewErrReply(t, ErrMsgNewsArticleTitleTooLong)
+	}
+
 	err = cc.Server.ThreadedNewsMgr.PostArticle(
 		pathStrs,
 		uint32(parentArticleID),
 		hotline.NewsArtData{
-			Title:    string(t.GetField(hotline.FieldNewsArtTitle).Data),
-			Poster:   string(cc.GetUserName()),
+			Title:    string(title),
+			Poster:   newsPosterName(cc.GetUserName()),
 			Date:     hotline.NewNewsTime(time.Now()),
 			DataFlav: hotline.NewsFlavor,
 			Data:     string(t.GetField(hotline.FieldNewsArtData).Data),
 		},
 	)
+	if errors.Is(err, errNewsArticleListTooLarge) {
+		return cc.NewErrReply(t, ErrMsgNewsCategoryFull)
+	}
 	if err != nil {
 		cc.Logger.Error("error posting news article", "err", err)
 		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
 	}
 
 	return append(res, cc.NewReply(t))
+}
+
+// newsPosterName returns the poster name stored with a news article: the user's nickname, cut to
+// the 255 bytes the article list's 1-byte length can encode. The nickname is not chosen per post,
+// so it is cut rather than refusing the post. A valid UTF-8 name is cut on a character boundary.
+func newsPosterName(name []byte) string {
+	poster := string(name)
+	if len(poster) <= maxNewsStringBytes {
+		return poster
+	}
+	if utf8.ValidString(poster) {
+		return truncateUTF8(poster, maxNewsStringBytes)
+	}
+	return poster[:maxNewsStringBytes]
 }
 
 // HandleGetMsgs returns the flat news data (message board content).

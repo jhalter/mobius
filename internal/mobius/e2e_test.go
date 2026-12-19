@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,6 +259,74 @@ func TestE2E_ThreadedNews(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "root news category list should include the fixture bundle")
+}
+
+// TestE2E_ThreadedNewsPostChecks drives article posts and deletes over the wire: a path that is not
+// an existing category is refused and no category is created, an over-long title is refused, and an
+// ordinary post still appears in the article list.
+func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
+	s := startE2EServer(t)
+	newsFile := filepath.Join(s.cfgDir, "ThreadedNews.yaml")
+	readNews := func() []byte {
+		data, err := os.ReadFile(newsFile)
+		require.NoError(t, err)
+		return data
+	}
+	before := readNews()
+
+	post := func(c *e2eClient, title string, path ...string) hotline.Transaction {
+		return c.roundTrip(newReq(hotline.TranPostNewsArt,
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
+			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 0}),
+			hotline.NewField(hotline.FieldNewsArtTitle, []byte(title)),
+			hotline.NewField(hotline.FieldNewsArtData, []byte("body")),
+		))
+	}
+
+	guest := connectE2E(t, s.addr, "guest", "")
+
+	for _, path := range [][]string{{"JunkCat"}, {"TestBundle", "JunkCat"}, {"TestBundle"}} {
+		reply := post(guest, "junk", path...)
+		require.True(t, isError(reply), "post to %v should be refused", path)
+		assert.Equal(t, ErrMsgPostNewsArticle, string(reply.GetField(hotline.FieldError).Data))
+	}
+
+	reply := post(guest, strings.Repeat("A", 300), "TestCat")
+	require.True(t, isError(reply))
+	assert.Equal(t, ErrMsgNewsArticleTitleTooLong, string(reply.GetField(hotline.FieldError).Data))
+
+	assert.Equal(t, before, readNews(), "refused posts must not rewrite the news file")
+	cats := guest.roundTrip(newReq(hotline.TranGetNewsCatNameList,
+		hotline.NewField(hotline.FieldNewsPath, []byte{}),
+	))
+	require.False(t, isError(cats))
+	for _, f := range cats.Fields {
+		assert.NotContains(t, string(f.Data), "JunkCat")
+	}
+
+	admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+	for _, path := range [][]string{{"JunkCat"}, {"TestBundle"}} {
+		reply := admin.roundTrip(newReq(hotline.TranDelNewsArt,
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
+			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 1}),
+		))
+		require.True(t, isError(reply), "delete in %v should be refused", path)
+	}
+	assert.Equal(t, before, readNews(), "refused deletes must not rewrite the news file")
+
+	reply = post(guest, "Hello from e2e", "TestCat")
+	require.False(t, isError(reply))
+
+	list := guest.roundTrip(newReq(hotline.TranGetNewsArtNameList,
+		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestCat")),
+	))
+	require.False(t, isError(list))
+	var nald hotline.NewsArtListData
+	_, err := nald.Write(list.GetField(hotline.FieldNewsArtListData).Data)
+	require.NoError(t, err)
+	assert.Equal(t, 4, nald.Count, "the fixture's three articles plus the new post")
+	assert.Contains(t, string(nald.NewsArtList), "Hello from e2e")
+	assert.NotContains(t, string(readNews()), "JunkCat")
 }
 
 func TestE2E_FileList(t *testing.T) {

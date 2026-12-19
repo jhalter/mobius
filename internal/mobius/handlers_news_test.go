@@ -1,16 +1,19 @@
 package mobius
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jhalter/mobius/hotline"
 	"github.com/jhalter/mobius/hotline/hltest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/charmap"
 )
 
@@ -1197,4 +1200,164 @@ func TestHandleTranOldPostNews_NotifiesOnlyReaders(t *testing.T) {
 	}
 	assert.Equal(t, []hotline.ClientID{reader.ID}, notified)
 	assert.Equal(t, uint8(1), res[len(res)-1].IsReply)
+}
+
+// encodeTestNewsPath builds a news path field value: a 2-byte count, then each part as two
+// reserved bytes, a 1-byte length and the name.
+func encodeTestNewsPath(parts ...string) []byte {
+	b := []byte{0, byte(len(parts))}
+	for _, p := range parts {
+		b = append(b, 0, 0, byte(len(p)))
+		b = append(b, p...)
+	}
+	return b
+}
+
+// newsHandlerConn returns a session with the given access, backed by real threaded news.
+func newsHandlerConn(tn *ThreadedNewsYAML, userName string, access ...int) *hotline.ClientConn {
+	var bits hotline.AccessBitmap
+	for _, a := range access {
+		bits.Set(a)
+	}
+	return &hotline.ClientConn{
+		Account:  &hotline.Account{Access: bits},
+		UserName: []byte(userName),
+		Logger:   NewTestLogger(),
+		Server:   &hotline.Server{ThreadedNewsMgr: tn},
+	}
+}
+
+func errReplyText(t *testing.T, res []hotline.Transaction) string {
+	t.Helper()
+	require.Len(t, res, 1)
+	require.Equal(t, [4]byte{0, 0, 0, 1}, res[0].ErrorCode)
+	return string(res[0].GetField(hotline.FieldError).Data)
+}
+
+func TestHandlePostNewsArt_RefusesWithoutChangingNews(t *testing.T) {
+	long := strings.Repeat("x", maxNewsStringBytes+1)
+	tests := []struct {
+		name    string
+		path    []string
+		title   string
+		wantErr string
+	}{
+		{name: "category that does not exist", path: []string{"Missing"}, title: "junk", wantErr: ErrMsgPostNewsArticle},
+		{name: "category in a bundle that does not exist", path: []string{"Archive", "Missing"}, title: "junk", wantErr: ErrMsgPostNewsArticle},
+		{name: "bundle", path: []string{"Archive"}, title: "junk", wantErr: ErrMsgPostNewsArticle},
+		{name: "title over 255 bytes", path: []string{"General"}, title: long, wantErr: ErrMsgNewsArticleTitleTooLong},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tn := newTestThreadedNews(t)
+			before := readNewsFile(t, tn)
+			cc := newsHandlerConn(tn, "guest", hotline.AccessNewsPostArt)
+
+			tran := hotline.NewTransaction(hotline.TranPostNewsArt, [2]byte{0, 0},
+				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
+				hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 0}),
+				hotline.NewField(hotline.FieldNewsArtTitle, []byte(tt.title)),
+				hotline.NewField(hotline.FieldNewsArtData, []byte("body")),
+			)
+			assert.Equal(t, tt.wantErr, errReplyText(t, HandlePostNewsArt(cc, &tran)))
+			assert.Equal(t, before, readNewsFile(t, tn))
+		})
+	}
+}
+
+func TestHandlePostNewsArt_CategoryFull(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	long := strings.Repeat("x", maxNewsStringBytes)
+	cc := newsHandlerConn(tn, long, hotline.AccessNewsPostArt)
+
+	var res []hotline.Transaction
+	for i := 0; i < 200; i++ {
+		tran := hotline.NewTransaction(hotline.TranPostNewsArt, [2]byte{0, 0},
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("General")),
+			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 0}),
+			hotline.NewField(hotline.FieldNewsArtTitle, []byte(long)),
+		)
+		res = HandlePostNewsArt(cc, &tran)
+		if res[0].ErrorCode != [4]byte{} {
+			break
+		}
+	}
+	assert.Equal(t, ErrMsgNewsCategoryFull, errReplyText(t, res))
+}
+
+func TestHandlePostNewsArt_PostsAndReplies(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	cc := newsHandlerConn(tn, "poster", hotline.AccessNewsPostArt)
+
+	post := func(parentID byte, title string) {
+		t.Helper()
+		tran := hotline.NewTransaction(hotline.TranPostNewsArt, [2]byte{0, 0},
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("Archive", "Old News")),
+			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, parentID}),
+			hotline.NewField(hotline.FieldNewsArtTitle, []byte(title)),
+			hotline.NewField(hotline.FieldNewsArtData, []byte("body")),
+		)
+		res := HandlePostNewsArt(cc, &tran)
+		require.Len(t, res, 1)
+		require.Equal(t, [4]byte{}, res[0].ErrorCode)
+	}
+	post(0, "New topic")
+	post(2, "Reply")
+
+	topic := tn.GetArticle([]string{"Archive", "Old News"}, 2)
+	require.NotNil(t, topic)
+	assert.Equal(t, "New topic", topic.Title)
+	assert.Equal(t, "poster", topic.Poster)
+	assert.Equal(t, [4]byte{0, 0, 0, 3}, topic.FirstChildArt)
+
+	reply := tn.GetArticle([]string{"Archive", "Old News"}, 3)
+	require.NotNil(t, reply)
+	assert.Equal(t, [4]byte{0, 0, 0, 2}, reply.ParentArt)
+
+	list, err := tn.ListArticles([]string{"Archive", "Old News"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, list.Count)
+}
+
+func TestHandleDelNewsArt_RefusesWithoutChangingNews(t *testing.T) {
+	tests := []struct {
+		name string
+		path []string
+		id   byte
+	}{
+		{name: "category that does not exist", path: []string{"Missing"}, id: 1},
+		{name: "category in a bundle that does not exist", path: []string{"Archive", "Missing"}, id: 1},
+		{name: "bundle", path: []string{"Archive"}, id: 1},
+		{name: "article that does not exist", path: []string{"General"}, id: 99},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tn := newTestThreadedNews(t)
+			before := readNewsFile(t, tn)
+			cc := newsHandlerConn(tn, "admin", hotline.AccessNewsDeleteArt)
+
+			tran := hotline.NewTransaction(hotline.TranDelNewsArt, [2]byte{0, 0},
+				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
+				hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, tt.id}),
+			)
+			assert.Equal(t, ErrMsgDeleteNewsArticle, errReplyText(t, HandleDelNewsArt(cc, &tran)))
+			assert.Equal(t, before, readNewsFile(t, tn))
+		})
+	}
+}
+
+func TestNewsPosterName(t *testing.T) {
+	assert.Equal(t, "guest", newsPosterName([]byte("guest")))
+
+	ascii := strings.Repeat("a", 300)
+	assert.Equal(t, ascii[:maxNewsStringBytes], newsPosterName([]byte(ascii)))
+
+	// 127 two-byte characters fill 254 bytes; the next one does not fit in the last byte.
+	utf := strings.Repeat("é", 150)
+	got := newsPosterName([]byte(utf))
+	assert.Equal(t, strings.Repeat("é", 127), got)
+
+	// Mac Roman bytes are not valid UTF-8 and are cut at exactly 255 bytes.
+	macRoman := bytes.Repeat([]byte{0x8e}, 300)
+	assert.Equal(t, string(macRoman[:maxNewsStringBytes]), newsPosterName(macRoman))
 }

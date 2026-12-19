@@ -3,10 +3,10 @@ package mobius
 import (
 	"cmp"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"sync"
 
 	"github.com/jhalter/mobius/hotline"
@@ -138,6 +138,14 @@ func (n *ThreadedNewsYAML) getCatByPath(paths []string) map[string]hotline.NewsC
 	return cats
 }
 
+// errNotNewsCategory is returned when an article is posted to or deleted from a path that is not an
+// existing news category. The category is never created: only News Create Category may do that.
+var errNotNewsCategory = errors.New("news path is not an existing news category")
+
+// errNewsArticleFieldTooLong is returned for a title or poster name that does not fit in the
+// 1-byte length the article list encodes it with.
+var errNewsArticleFieldTooLong = errors.New("news article title or poster exceeds 255 bytes")
+
 func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32, article hotline.NewsArtData) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -148,38 +156,43 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 		return fmt.Errorf("invalid news path")
 	}
 
-	cats := n.getCatByPath(newsPath[:len(newsPath)-1])
-	if cats == nil {
-		return fmt.Errorf("parent category path does not exist")
+	if len(article.Title) > maxNewsStringBytes || len(article.Poster) > maxNewsStringBytes {
+		return errNewsArticleFieldTooLong
 	}
 
-	catName := newsPath[len(newsPath)-1]
-	cat := cats[catName]
+	cats, catName, cat, ok := n.feedCategoryLocked(newsPath)
+	if !ok || cat.Type != hotline.NewsCategory {
+		return errNotNewsCategory
+	}
 
 	// Initialize Articles map if nil (e.g., from old YAML files)
 	if cat.Articles == nil {
 		cat.Articles = make(map[uint32]*hotline.NewsArtData)
 	}
 
-	var keys []int
-	for k := range cat.Articles {
-		keys = append(keys, int(k))
+	parentID := parentArticleID
+	if parentID != 0 && cat.Articles[parentID] == nil {
+		return fmt.Errorf("parent article %d does not exist", parentID)
 	}
 
-	nextID := uint32(1)
-	var prevID uint32
-	var oldNextArt [4]byte
-	hasPrev := false
-	setFirstChild := false
-
-	if len(keys) > 0 {
-		sort.Ints(keys)
-		prevID = uint32(keys[len(keys)-1])
-		nextID = prevID + 1
-		hasPrev = true
-
+	nextID, prevID, err := nextNewsArticleID(cat.Articles)
+	if err != nil {
+		return err
+	}
+	hasPrev := prevID != 0
+	if hasPrev {
 		binary.BigEndian.PutUint32(article.PrevArt[:], prevID)
+	}
 
+	// Refuse the post if the category's article list would no longer fit in its 2-byte field.
+	cat.Articles[nextID] = &article
+	if err := validateNewsArticleListSize(cat.Articles); err != nil {
+		delete(cat.Articles, nextID)
+		return err
+	}
+
+	var oldNextArt [4]byte
+	if hasPrev {
 		// Save old value for rollback
 		oldNextArt = cat.Articles[prevID].NextArt
 
@@ -188,7 +201,7 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 	}
 
 	// Update parent article with first child reply
-	parentID := parentArticleID
+	setFirstChild := false
 	if parentID != 0 {
 		parentArt := cat.Articles[parentID]
 
@@ -197,8 +210,6 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 			binary.BigEndian.PutUint32(parentArt.FirstChildArt[:], nextID)
 		}
 	}
-
-	cat.Articles[nextID] = &article
 
 	cats[catName] = cat
 
@@ -229,18 +240,19 @@ func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, _ 
 		return fmt.Errorf("invalid news path")
 	}
 
-	cats := n.getCatByPath(newsPath[:len(newsPath)-1])
+	_, _, cat, ok := n.feedCategoryLocked(newsPath)
+	if !ok || cat.Type != hotline.NewsCategory {
+		return errNotNewsCategory
+	}
 
-	catName := newsPath[len(newsPath)-1]
-
-	cat := cats[catName]
-	oldArticle := cat.Articles[articleID]
+	oldArticle, ok := cat.Articles[articleID]
+	if !ok {
+		return fmt.Errorf("news article %d does not exist", articleID)
+	}
 	delete(cat.Articles, articleID)
-	cats[catName] = cat
 
 	if err := n.writeFile(); err != nil {
 		cat.Articles[articleID] = oldArticle
-		cats[catName] = cat
 		return err
 	}
 

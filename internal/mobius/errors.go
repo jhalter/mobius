@@ -104,4 +104,8 @@ const (
 	ErrMsgPostNewsArticle    = "Error posting news article."
 	ErrMsgPostNews           = "Error posting news."
 	ErrMsgReadMessageBoard   = "Error reading message board."
+
+	// News article limits
+	ErrMsgNewsArticleTitleTooLong = "Cannot post news article because the title is too long."
+	ErrMsgNewsCategoryFull        = "Cannot post news article because this news category is full."
 )
