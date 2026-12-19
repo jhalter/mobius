@@ -29,11 +29,28 @@ func NewThreadedNewsYAML(filePath string) (*ThreadedNewsYAML, error) {
 	return tn, err
 }
 
+var (
+	// errNewsParentNotBundle is returned when a category or bundle would be created anywhere but
+	// the top level or inside an existing bundle.
+	errNewsParentNotBundle = errors.New("news parent path is not an existing bundle")
+	// errNewsItemName is returned for a category or bundle name that is empty, or longer than
+	// the one-byte length the category list gives it.
+	errNewsItemName = errors.New("news item name is empty or longer than 255 bytes")
+	// errNewsItemNotFound is returned when the item at a news path does not exist.
+	errNewsItemNotFound = errors.New("news item not found")
+)
+
 func (n *ThreadedNewsYAML) CreateGrouping(newsPath []string, name string, t [2]byte) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	cats := n.getCatByPath(newsPath)
+	if name == "" || len(name) > maxNewsStringBytes {
+		return errNewsItemName
+	}
+	cats, err := n.bundleContentsLocked(newsPath)
+	if err != nil {
+		return err
+	}
 	if _, exists := cats[name]; exists {
 		return fmt.Errorf("news item %q already exists", name)
 	}
@@ -52,38 +69,47 @@ func (n *ThreadedNewsYAML) CreateGrouping(newsPath []string, name string, t [2]b
 	return nil
 }
 
+// bundleContentsLocked returns the map of items inside the bundle at newsPath, or the top level
+// when newsPath is empty, so a new item can be added to it. The caller must hold n.mu.
+func (n *ThreadedNewsYAML) bundleContentsLocked(newsPath []string) (map[string]hotline.NewsCategoryListData15, error) {
+	if len(newsPath) == 0 {
+		if n.ThreadedNews.Categories == nil {
+			n.ThreadedNews.Categories = make(map[string]hotline.NewsCategoryListData15)
+		}
+		return n.ThreadedNews.Categories, nil
+	}
+	parent, name, bundle, ok := n.feedCategoryLocked(newsPath)
+	if !ok || bundle.Type != hotline.NewsBundle {
+		return nil, errNewsParentNotBundle
+	}
+	if bundle.SubCats == nil {
+		bundle.SubCats = make(map[string]hotline.NewsCategoryListData15)
+		parent[name] = bundle
+	}
+	return bundle.SubCats, nil
+}
+
+// NewsItem returns the item at newsPath, or a zero value when there is none.
 func (n *ThreadedNewsYAML) NewsItem(newsPath []string) hotline.NewsCategoryListData15 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	cats := n.ThreadedNews.Categories
-	delName := newsPath[len(newsPath)-1]
-	if len(newsPath) > 1 {
-		for _, fp := range newsPath[0 : len(newsPath)-1] {
-			cats = cats[fp].SubCats
-		}
-	}
-
-	return cats[delName]
+	_, _, item, _ := n.feedCategoryLocked(newsPath)
+	return item
 }
 
 func (n *ThreadedNewsYAML) DeleteNewsItem(newsPath []string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	cats := n.ThreadedNews.Categories
-	delName := newsPath[len(newsPath)-1]
-	if len(newsPath) > 1 {
-		for _, fp := range newsPath[0 : len(newsPath)-1] {
-			cats = cats[fp].SubCats
-		}
+	cats, name, item, ok := n.feedCategoryLocked(newsPath)
+	if !ok {
+		return errNewsItemNotFound
 	}
-
-	oldVal := cats[delName]
-	delete(cats, delName)
+	delete(cats, name)
 
 	if err := n.writeFile(); err != nil {
-		cats[delName] = oldVal
+		cats[name] = item
 		return err
 	}
 

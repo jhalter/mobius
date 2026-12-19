@@ -1361,3 +1361,69 @@ func TestNewsPosterName(t *testing.T) {
 	macRoman := bytes.Repeat([]byte{0x8e}, 300)
 	assert.Equal(t, string(macRoman[:maxNewsStringBytes]), newsPosterName(macRoman))
 }
+
+func TestHandleNewNewsGrouping_RefusesWithoutChangingNews(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		path    []string
+		item    string
+		handler hotline.HandlerFunc
+		kind    hotline.TranType
+		access  int
+		field   hotline.FieldType
+		wantErr string
+	}{
+		{"category under a missing parent", []string{"Missing"}, "New", HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, ErrMsgCreateNewsCategory},
+		{"category inside a category", []string{"General"}, "New", HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, ErrMsgCreateNewsCategory},
+		{"category name over 255 bytes", nil, strings.Repeat("n", 256), HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, ErrMsgCreateNewsCategory},
+		{"folder under a missing parent", []string{"Missing", "Deeper"}, "New", HandleNewNewsFldr, hotline.TranNewNewsFldr, hotline.AccessNewsCreateFldr, hotline.FieldFileName, ErrMsgCreateNewsFolder},
+		{"folder with an empty name", []string{"Archive"}, "", HandleNewNewsFldr, hotline.TranNewNewsFldr, hotline.AccessNewsCreateFldr, hotline.FieldFileName, ErrMsgCreateNewsFolder},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tn := newTestThreadedNews(t)
+			before := readNewsFile(t, tn)
+			cc := newsHandlerConn(tn, "admin", tt.access)
+
+			tran := hotline.NewTransaction(tt.kind, [2]byte{0, 0},
+				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
+				hotline.NewField(tt.field, []byte(tt.item)),
+			)
+			assert.Equal(t, tt.wantErr, errReplyText(t, tt.handler(cc, &tran)))
+			assert.Equal(t, before, readNewsFile(t, tn))
+		})
+	}
+}
+
+func TestHandleDelNewsItem_MissingItems(t *testing.T) {
+	del := func(cc *hotline.ClientConn, path ...string) []hotline.Transaction {
+		tran := hotline.NewTransaction(hotline.TranDelNewsItem, [2]byte{0, 0},
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)))
+		return HandleDelNewsItem(cc, &tran)
+	}
+
+	t.Run("refused without rewriting the news file", func(t *testing.T) {
+		for _, path := range [][]string{{"Missing"}, {"Missing", "Deeper"}, {"Archive", "Missing"}} {
+			tn := newTestThreadedNews(t)
+			before := readNewsFile(t, tn)
+			cc := newsHandlerConn(tn, "admin", hotline.AccessNewsDeleteCat, hotline.AccessNewsDeleteFldr)
+			assert.Equal(t, ErrMsgDeleteNewsItem, errReplyText(t, del(cc, path...)), "%v", path)
+			assert.Equal(t, before, readNewsFile(t, tn))
+		}
+	})
+
+	t.Run("a client without delete access is refused before the lookup", func(t *testing.T) {
+		tn := newTestThreadedNews(t)
+		cc := newsHandlerConn(tn, "guest")
+		assert.Equal(t, ErrMsgNotAllowedDeleteNewsFolders, errReplyText(t, del(cc, "Missing")))
+	})
+
+	t.Run("an item saved without a type can still be deleted", func(t *testing.T) {
+		tn := newTestThreadedNews(t)
+		tn.ThreadedNews.Categories["Junk"] = hotline.NewsCategoryListData15{}
+		cc := newsHandlerConn(tn, "admin", hotline.AccessNewsDeleteFldr)
+		res := del(cc, "Junk")
+		require.Len(t, res, 1)
+		assert.Zero(t, res[0].ErrorCode)
+		assert.Zero(t, tn.NewsItem([]string{"Junk"}))
+	})
+}

@@ -537,3 +537,129 @@ func TestThreadedNewsYAML_DeleteArticleRefusesMissingTargets(t *testing.T) {
 		})
 	}
 }
+
+// newsSnapshot returns the news in memory and on disk, to show that a refused change touched neither.
+func newsSnapshot(t *testing.T, tn *ThreadedNewsYAML) (memory, disk []byte) {
+	t.Helper()
+	memory, err := yaml.Marshal(tn.ThreadedNews)
+	require.NoError(t, err)
+	return memory, readNewsFile(t, tn)
+}
+
+func TestThreadedNewsYAML_CreateGroupingRefusesBadParentsAndNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    []string
+		item    string
+		wantErr error
+	}{
+		{name: "missing parent", path: []string{"Missing"}, item: "New", wantErr: errNewsParentNotBundle},
+		{name: "missing parent in a missing bundle", path: []string{"Missing", "Deeper"}, item: "New", wantErr: errNewsParentNotBundle},
+		{name: "missing parent in a bundle", path: []string{"Archive", "Missing"}, item: "New", wantErr: errNewsParentNotBundle},
+		{name: "inside a category", path: []string{"General"}, item: "New", wantErr: errNewsParentNotBundle},
+		{name: "inside a category in a bundle", path: []string{"Archive", "Old News"}, item: "New", wantErr: errNewsParentNotBundle},
+		{name: "empty name", item: "", wantErr: errNewsItemName},
+		{name: "name over 255 bytes", path: []string{"Archive"}, item: strings.Repeat("n", maxNewsStringBytes+1), wantErr: errNewsItemName},
+	}
+	for _, tt := range tests {
+		for typeName, newType := range map[string][2]byte{"category": hotline.NewsCategory, "bundle": hotline.NewsBundle} {
+			t.Run(tt.name+"/"+typeName, func(t *testing.T) {
+				tn := newTestThreadedNews(t)
+				beforeMemory, beforeDisk := newsSnapshot(t, tn)
+
+				require.ErrorIs(t, tn.CreateGrouping(tt.path, tt.item, newType), tt.wantErr)
+
+				afterMemory, afterDisk := newsSnapshot(t, tn)
+				assert.Equal(t, beforeMemory, afterMemory)
+				assert.Equal(t, beforeDisk, afterDisk, "a refused create must not rewrite the news file")
+			})
+		}
+	}
+}
+
+func TestThreadedNewsYAML_CreateGroupingAllowed(t *testing.T) {
+	t.Run("name of exactly 255 bytes", func(t *testing.T) {
+		tn := newTestThreadedNews(t)
+		name := strings.Repeat("n", maxNewsStringBytes)
+		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, name, hotline.NewsCategory))
+		require.NoError(t, tn.Reload())
+		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"Archive", name}).Type)
+	})
+
+	t.Run("bundle inside a bundle, then a category inside that", func(t *testing.T) {
+		tn := newTestThreadedNews(t)
+		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, "Years", hotline.NewsBundle))
+		require.NoError(t, tn.CreateGrouping([]string{"Archive", "Years"}, "2026", hotline.NewsCategory))
+		require.NoError(t, tn.Reload())
+		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"Archive", "Years", "2026"}).Type)
+	})
+
+	t.Run("bundle saved without a SubCats map", func(t *testing.T) {
+		tn := newTestThreadedNews(t)
+		bundle := tn.ThreadedNews.Categories["Archive"]
+		bundle.SubCats = nil
+		tn.ThreadedNews.Categories["Archive"] = bundle
+		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, "Recent", hotline.NewsCategory))
+		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"Archive", "Recent"}).Type)
+	})
+
+	t.Run("top level of an empty news file", func(t *testing.T) {
+		fp := filepath.Join(t.TempDir(), "ThreadedNews.yaml")
+		require.NoError(t, os.WriteFile(fp, []byte("Categories:\n"), 0644))
+		tn, err := NewThreadedNewsYAML(fp)
+		require.NoError(t, err)
+		require.NoError(t, tn.CreateGrouping(nil, "First", hotline.NewsCategory))
+		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"First"}).Type)
+	})
+}
+
+func TestThreadedNewsYAML_DeleteNewsItemRefusesMissingItems(t *testing.T) {
+	for _, path := range [][]string{
+		{"Missing"},
+		{"Archive", "Missing"},
+		{"Missing", "Deeper"},
+		{"General", "Missing"},
+		{"Archive", "Missing", "Deeper"},
+	} {
+		t.Run(strings.Join(path, "/"), func(t *testing.T) {
+			tn := newTestThreadedNews(t)
+			beforeMemory, beforeDisk := newsSnapshot(t, tn)
+
+			require.ErrorIs(t, tn.DeleteNewsItem(path), errNewsItemNotFound)
+			assert.Zero(t, tn.NewsItem(path))
+
+			afterMemory, afterDisk := newsSnapshot(t, tn)
+			assert.Equal(t, beforeMemory, afterMemory)
+			assert.Equal(t, beforeDisk, afterDisk, "a refused delete must not rewrite the news file")
+		})
+	}
+}
+
+// When the news file cannot be written, a create or delete must leave the news in memory as it was.
+func TestThreadedNewsYAML_GroupingChangesRollBackWhenWriteFails(t *testing.T) {
+	unwritable := func(t *testing.T) *ThreadedNewsYAML {
+		tn := newTestThreadedNews(t)
+		tn.filePath = filepath.Join(t.TempDir(), "missing-dir", "ThreadedNews.yaml")
+		return tn
+	}
+
+	t.Run("delete a nested item", func(t *testing.T) {
+		tn := unwritable(t)
+		before, err := yaml.Marshal(tn.ThreadedNews)
+		require.NoError(t, err)
+		require.Error(t, tn.DeleteNewsItem([]string{"Archive", "Old News"}))
+		after, err := yaml.Marshal(tn.ThreadedNews)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
+
+	t.Run("create in a bundle", func(t *testing.T) {
+		tn := unwritable(t)
+		before, err := yaml.Marshal(tn.ThreadedNews)
+		require.NoError(t, err)
+		require.Error(t, tn.CreateGrouping([]string{"Archive"}, "Recent", hotline.NewsCategory))
+		after, err := yaml.Marshal(tn.ThreadedNews)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
+}

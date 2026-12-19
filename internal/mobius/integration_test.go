@@ -275,6 +275,7 @@ var dispatchTypes = [][2]byte{
 	hotline.TranGetMsgs, hotline.TranOldPostNews,
 	hotline.TranGetNewsCatNameList, hotline.TranGetNewsArtNameList,
 	hotline.TranGetNewsArtData, hotline.TranPostNewsArt, hotline.TranDelNewsArt,
+	hotline.TranNewNewsCat, hotline.TranNewNewsFldr, hotline.TranDelNewsItem,
 	hotline.TranGetFileNameList, hotline.TranDownloadFile, hotline.TranUploadFile, hotline.TranDownloadInfo,
 	hotline.TranSetFileInfo, hotline.TranMoveFile,
 	hotline.TranGetUser, hotline.TranNewUser, hotline.TranSetUser, hotline.TranDeleteUser,

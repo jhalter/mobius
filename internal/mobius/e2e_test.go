@@ -329,6 +329,64 @@ func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
 	assert.NotContains(t, string(readNews()), "JunkCat")
 }
 
+// Creating a news category or folder somewhere that is not a bundle, and deleting a news item that
+// does not exist, must get an error reply and leave the news file alone.
+func TestE2E_ThreadedNewsGroupingChecks(t *testing.T) {
+	s := startE2EServer(t)
+	newsFile := filepath.Join(s.cfgDir, "ThreadedNews.yaml")
+	readNews := func() []byte {
+		data, err := os.ReadFile(newsFile)
+		require.NoError(t, err)
+		return data
+	}
+	before := readNews()
+	admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+
+	for _, path := range [][]string{{"Missing"}, {"Missing", "Deeper"}, {"TestCat"}} {
+		reply := admin.roundTrip(newReq(hotline.TranNewNewsCat,
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
+			hotline.NewField(hotline.FieldNewsCatName, []byte("JunkCat")),
+		))
+		require.True(t, isError(reply), "creating a category in %v should be refused", path)
+		assert.Equal(t, ErrMsgCreateNewsCategory, string(reply.GetField(hotline.FieldError).Data))
+
+		reply = admin.roundTrip(newReq(hotline.TranNewNewsFldr,
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
+			hotline.NewField(hotline.FieldFileName, []byte("JunkFolder")),
+		))
+		require.True(t, isError(reply), "creating a folder in %v should be refused", path)
+		assert.Equal(t, ErrMsgCreateNewsFolder, string(reply.GetField(hotline.FieldError).Data))
+	}
+
+	reply := admin.roundTrip(newReq(hotline.TranNewNewsCat,
+		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestBundle")),
+		hotline.NewField(hotline.FieldNewsCatName, []byte(strings.Repeat("N", 300))),
+	))
+	require.True(t, isError(reply), "a 300-byte name should be refused")
+
+	for _, path := range [][]string{{"Missing"}, {"Missing", "Deeper"}, {"TestBundle", "Missing"}} {
+		reply := admin.roundTrip(newReq(hotline.TranDelNewsItem,
+			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
+		))
+		require.True(t, isError(reply), "deleting %v should be refused", path)
+		assert.Equal(t, ErrMsgDeleteNewsItem, string(reply.GetField(hotline.FieldError).Data))
+	}
+	assert.Equal(t, before, readNews(), "refused changes must not rewrite the news file")
+
+	reply = admin.roundTrip(newReq(hotline.TranNewNewsCat,
+		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestBundle")),
+		hotline.NewField(hotline.FieldNewsCatName, []byte("Fresh")),
+	))
+	require.False(t, isError(reply), string(reply.GetField(hotline.FieldError).Data))
+	assert.Contains(t, string(readNews()), "Fresh")
+	reply = admin.roundTrip(newReq(hotline.TranDelNewsItem,
+		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestBundle", "Fresh")),
+	))
+	require.False(t, isError(reply), string(reply.GetField(hotline.FieldError).Data))
+	assert.NotContains(t, string(readNews()), "Fresh")
+	assert.NotContains(t, string(readNews()), "Junk")
+}
+
 func TestE2E_FileList(t *testing.T) {
 	s := startE2EServer(t)
 	c := connectE2E(t, s.addr, "guest", "")
