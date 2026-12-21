@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"math/rand"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // Transaction is a Hotline transaction with the client it belongs to: the sender of a request,

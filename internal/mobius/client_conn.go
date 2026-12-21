@@ -15,7 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/text/encoding"
 )

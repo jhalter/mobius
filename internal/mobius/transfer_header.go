@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 type transfer struct {

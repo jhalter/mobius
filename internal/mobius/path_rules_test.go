@@ -3,7 +3,7 @@ package mobius
 import (
 	"testing"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 )

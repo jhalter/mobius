@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // HandleSetUser sets the information for a specific user in the server's list of allowed users.

@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"github.com/mmcdole/gofeed"
 	xhtml "golang.org/x/net/html"
 )

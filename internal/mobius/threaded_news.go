@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"gopkg.in/yaml.v3"
 )
 

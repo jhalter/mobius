@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // HandleChatSend sends a chat message to the chat.
@@ -40,19 +40,20 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// The ChatID field is used to identify messages as belonging to a private chat.
 	// All clients *except* Frogblast omit this field for public chat, but Frogblast sends a value of 00 00 00 00.
-	chatID := t.Field(hotline.FieldChatID).Data
-	if chatID != nil && !bytes.Equal([]byte{0, 0, 0, 0}, chatID) {
-		privChatID, ok := hotline.ChatIDFromBytes(chatID)
-		if !ok {
+	var privChatID hotline.ChatID
+	if chatID := t.Field(hotline.FieldChatID).Data; chatID != nil {
+		var ok bool
+		if privChatID, ok = hotline.ChatIDFromBytes(chatID); !ok {
 			return cc.NewErrReply(t, ErrMsgInvalidChatID)
 		}
-
+	}
+	if privChatID != 0 {
 		// send the message to all connected clients of the private chat
 		for _, c := range cc.Server.ChatMgr.Members(privChatID) {
 			res = append(res, NewTransaction(
 				hotline.TranChatMsg,
 				c.ID,
-				hotline.NewField(hotline.FieldChatID, chatID),
+				hotline.NewField(hotline.FieldChatID, privChatID.Bytes()),
 				hotline.NewField(hotline.FieldData, []byte(formattedMsg)),
 			))
 		}

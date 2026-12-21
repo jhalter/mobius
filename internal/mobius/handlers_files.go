@@ -7,7 +7,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // fileTypeFLDR is the type code of a folder.

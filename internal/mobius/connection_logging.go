@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // connectionLog is owned by the connection's reader goroutine. Its logger is also

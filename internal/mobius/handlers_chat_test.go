@@ -1,10 +1,13 @@
 package mobius
 
 import (
+	"encoding/binary"
 	"testing"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/charmap"
 )
 
@@ -1604,4 +1607,43 @@ func TestHandleInviteToChat(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A chat ID may come as 2 bytes as well as 4: a zero one means public chat, and another names a
+// private chat, which the message is echoed to with its ID in 4 bytes.
+func TestHandleChatSendReadsA2ByteChatID(t *testing.T) {
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessSendChat)
+	access.Set(hotline.AccessReadChat)
+	clients := NewMemClientMgr()
+	chats := NewMemChatManager()
+	sender := &ClientConn{Account: &Account{Access: access}, UserName: []byte("a")}
+	other := &ClientConn{Account: &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}}}
+	srv := &Server{
+		TextDecoder: charmap.Macintosh.NewDecoder(),
+		TextEncoder: charmap.Macintosh.NewEncoder(),
+		ClientMgr:   clients,
+		ChatMgr:     chats,
+	}
+	sender.Server, other.Server = srv, srv
+	clients.Add(sender)
+	clients.Add(other)
+	const chatID = hotline.ChatID(7) // small enough for 2 bytes
+	chats.chats[chatID] = &PrivateChat{ClientConn: map[hotline.ClientID]*ClientConn{sender.ID: sender}}
+
+	send := func(id []byte) []Transaction {
+		tr := NewTransaction(hotline.TranChatSend, 0,
+			hotline.NewField(hotline.FieldData, []byte("hi")),
+			hotline.NewField(hotline.FieldChatID, id),
+		)
+		return HandleChatSend(sender, &tr)
+	}
+
+	public := send([]byte{0, 0})
+	assert.Len(t, public, 2, "a zero 2-byte chat ID is public chat, to both users")
+
+	private := send(binary.BigEndian.AppendUint16(nil, uint16(chatID)))
+	require.Len(t, private, 1, "only the private chat's member")
+	assert.Equal(t, sender.ID, private[0].ClientID)
+	assert.Equal(t, chatID.Bytes(), private[0].Field(hotline.FieldChatID).Data)
 }

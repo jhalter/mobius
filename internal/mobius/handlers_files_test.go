@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding/charmap"
 )
 

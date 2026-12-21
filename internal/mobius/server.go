@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/time/rate"

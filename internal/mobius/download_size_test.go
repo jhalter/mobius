@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/charmap"
@@ -143,10 +143,10 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	f, err := NewFile(store, filepath.Join(root, "a.txt"), 0)
 	require.NoError(t, err, "the file can still be listed and managed")
 	f.prepareDownload(false)
-	_, err = f.Ffo.TransferSize(0)
+	_, err = f.Ffo.TransferSize()
 	require.Error(t, err, "but not downloaded with its size wrapped")
 	f.prepareDownload(true)
-	_, err = f.Ffo.TransferSize(0)
+	_, err = f.Ffo.TransferSize()
 	require.NoError(t, err, "a resume, which sends no resource fork, is not refused for it")
 
 	var access hotline.AccessBitmap

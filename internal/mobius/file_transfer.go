@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 type FileTransferID [4]byte
@@ -448,7 +448,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 		announced := binary.BigEndian.Uint32(fileTransfer.TransferSize)
 		size := hlFile.Ffo.FlatFileDataForkHeader.DataSize // a preview sends the data fork alone
 		if fileTransfer.Options == nil {
-			if size, err = hlFile.Ffo.TransferSize(0); err != nil {
+			if size, err = hlFile.Ffo.TransferSize(); err != nil {
 				return fmt.Errorf("transfer size: %w", err)
 			}
 		}
@@ -710,7 +710,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			// A resume sends the rest of the data fork only.
 			hlFile.Ffo.ForkCount = 2
 		}
-		transferSize, err := hlFile.Ffo.TransferSize(0)
+		transferSize, err := hlFile.Ffo.TransferSize()
 		if err != nil {
 			return err
 		}

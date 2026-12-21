@@ -146,14 +146,14 @@ To run Mobius as a systemd service, start from the sample unit file [`mobius-hot
 - [Cloudflare R2 file store](docs/r2-file-store.md): serve the file library from object storage
 - [Logging](docs/logging.md): output formats and connection diagnostics
 - [HTTP API](docs/http-api.md): administration endpoints and the optional Redis backend
-- [Hotline protocol](https://github.com/jhalter/go-hotline/blob/master/docs/PROTOCOL.md): the Hotline 1.9 protocol reference, kept with the go-hotline library
+- [Hotline protocol](https://github.com/jhalter/hotline/blob/master/docs/PROTOCOL.md): the Hotline 1.9 protocol reference, kept with the hotline library
 
 ## Go library
 
-Mobius is built on [go-hotline](https://github.com/jhalter/go-hotline), a separate library that implements the Hotline protocol and a client you can build your own tools on:
+Mobius is built on [hotline](https://github.com/jhalter/hotline), a separate library that implements the Hotline protocol and a client you can build your own tools on:
 
 ```bash
-go get github.com/jhalter/go-hotline
+go get github.com/jhalter/hotline
 ```
 
 [Mobius Hotline Client](https://github.com/jhalter/mobius-hotline-client) is a complete client built on it.

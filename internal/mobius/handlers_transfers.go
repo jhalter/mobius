@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // HandleDownloadFile downloads a file from the specified path on the server.
@@ -65,7 +65,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	hlFile.prepareDownload(resumeData != nil)
 
 	// The offset is already left out of the data fork's size.
-	xferSize, err := hlFile.Ffo.TransferSize(0)
+	xferSize, err := hlFile.Ffo.TransferSize()
 	if err != nil {
 		cc.Logger.Error("download file: transfer size", "err", err)
 		return cc.NewErrReply(t, ErrMsgDownloadFile)

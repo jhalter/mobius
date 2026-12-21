@@ -1,7 +1,7 @@
 package mobius
 
 import (
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // Assign functions to handle specific Hotline transaction types

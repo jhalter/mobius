@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding"
 )
 

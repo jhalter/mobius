@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 type PrivateChat struct {

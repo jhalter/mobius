@@ -9,7 +9,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 var errNewsArticleListTooLarge = errors.New("hotline news article list exceeds 65,535 bytes")

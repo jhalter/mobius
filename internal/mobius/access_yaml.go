@@ -3,7 +3,7 @@ package mobius
 import (
 	"fmt"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // yamlAccess stores an account's access bitmap in its YAML file as named boolean flags. It also

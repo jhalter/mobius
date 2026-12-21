@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 	"golang.org/x/sync/singleflight"
 	textencoding "golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"

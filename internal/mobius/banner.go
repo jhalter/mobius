@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // BannerReloader loads local banner images independently of the file library's

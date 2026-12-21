@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/jhalter/go-hotline"
+	"github.com/jhalter/hotline"
 )
 
 // The stored type of a news bundle and a news category: the protocol's item types as the two
