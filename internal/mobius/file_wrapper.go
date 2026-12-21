@@ -55,7 +55,8 @@ func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {
 	return &f, nil
 }
 
-// TotalSize returns the number of bytes left to send of the data and resource forks.
+// TotalSize returns the number of bytes left to send of the data and resource forks, for file
+// lists and file info. A size that does not fit in 32 bits is given as the largest that does.
 func (f *File) TotalSize() uint32 {
 	var s int64
 
@@ -69,22 +70,24 @@ func (f *File) TotalSize() uint32 {
 		s += info.Size()
 	}
 
-	return uint32(s)
+	return uint32(min(s, math.MaxUint32))
 }
 
-func (f *File) rsrcForkSize() uint32 {
+// rsrcForkSize returns the size of f's resource fork, 0 if it has none.
+func (f *File) rsrcForkSize() (uint32, error) {
 	info, err := f.fs.Stat(f.rsrcPath)
 	if err != nil {
-		return 0
+		return 0, nil
 	}
-	return uint32(info.Size())
+	if info.Size() > math.MaxUint32 {
+		return 0, fmt.Errorf("%w: resource fork of %d bytes", ErrForkTooLarge, info.Size())
+	}
+	return uint32(info.Size()), nil
 }
 
-func (f *File) rsrcForkHeader() hotline.FlatFileForkHeader {
-	return hotline.FlatFileForkHeader{
-		ForkType: hotline.ForkTypeMACR,
-		DataSize: f.rsrcForkSize(),
-	}
+func (f *File) rsrcForkHeader() (hotline.FlatFileForkHeader, error) {
+	size, err := f.rsrcForkSize()
+	return hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: size}, err
 }
 
 func (f *File) incompleteDataName() string {
@@ -126,7 +129,7 @@ func (f *File) incFileWriter() (io.WriteCloser, error) {
 	return file, nil
 }
 
-func (f *File) dataForkReader() (io.Reader, error) {
+func (f *File) dataForkReader() (io.ReadCloser, error) {
 	if _, err := f.fs.Stat(f.dataPath); err == nil {
 		return f.fs.Open(f.dataPath)
 	}
@@ -207,6 +210,9 @@ func (f *File) Delete() error {
 // ErrResumeOffset reports a resume offset outside the file being resumed.
 var ErrResumeOffset = errors.New("resume offset is outside the file")
 
+// ErrForkTooLarge reports a fork too large for the 32 bits a transfer gives its size.
+var ErrForkTooLarge = errors.New("fork is too large to send")
+
 // dataLeft returns how many bytes of a data fork of size bytes are left to send after f's data
 // offset.
 func (f *File) dataLeft(size int64) (uint32, error) {
@@ -214,7 +220,7 @@ func (f *File) dataLeft(size int64) (uint32, error) {
 		return 0, fmt.Errorf("%w: offset %d, data fork %d bytes", ErrResumeOffset, f.dataOffset, size)
 	}
 	if size-f.dataOffset > math.MaxUint32 {
-		return 0, fmt.Errorf("data fork of %d bytes is too large to send", size-f.dataOffset)
+		return 0, fmt.Errorf("%w: data fork of %d bytes", ErrForkTooLarge, size-f.dataOffset)
 	}
 	return uint32(size - f.dataOffset), nil
 }
@@ -295,7 +301,9 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		ForkType: hotline.ForkTypeDATA,
 		DataSize: dataSize,
 	}
-	f.Ffo.FlatFileResForkHeader = f.rsrcForkHeader()
+	if f.Ffo.FlatFileResForkHeader, err = f.rsrcForkHeader(); err != nil {
+		return nil, err
+	}
 
 	return f.Ffo, nil
 }

@@ -3,7 +3,9 @@ package mobius
 import (
 	"bytes"
 	"encoding/binary"
+	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -108,4 +110,63 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		assert.NotZero(t, res[0].ErrorCode)
 		assert.Equal(t, ErrMsgFileResumeData, string(res[0].Field(hotline.FieldError).Data))
 	})
+}
+
+// bigRsrcStore reports the resource fork at rsrc as 4 GiB and 7 bytes.
+type bigRsrcStore struct {
+	FileStore
+	rsrc string
+}
+
+type sizedInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (i sizedInfo) Size() int64 { return i.size }
+
+func (s bigRsrcStore) Stat(name string) (fs.FileInfo, error) {
+	info, err := s.FileStore.Stat(name)
+	if err == nil && name == s.rsrc {
+		return sizedInfo{info, 1<<32 + 7}, nil
+	}
+	return info, err
+}
+
+// A resource fork too large for its 32-bit size is refused, not announced with its size wrapped.
+func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("data"), 0o644))
+	require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("rsrc"), 0o644))
+	store := bigRsrcStore{FileStore: &OSFileStore{}, rsrc: rsrcPath(root, "a.txt")}
+
+	_, err := NewFile(store, filepath.Join(root, "a.txt"), 0)
+	require.ErrorIs(t, err, ErrForkTooLarge)
+
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessDownloadFile)
+	cc := &ClientConn{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Account:               &Account{Access: access},
+		Logger:                slog.New(slog.DiscardHandler),
+		Server: &Server{
+			TextDecoder:     charmap.Macintosh.NewDecoder(),
+			TextEncoder:     charmap.Macintosh.NewEncoder(),
+			FS:              store,
+			FileTransferMgr: NewMemFileTransferMgr(),
+			Config:          Config{FileRoot: root},
+		},
+	}
+	req := NewTransaction(hotline.TranDownloadFile, 1,
+		hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
+		hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
+	)
+	res := HandleDownloadFile(cc, &req)
+	require.Len(t, res, 1)
+	assert.NotZero(t, res[0].ErrorCode)
+	assert.Equal(t, ErrMsgDownloadFile, string(res[0].Field(hotline.FieldError).Data))
+
+	// A file list shows the largest size that fits rather than a wrapped one.
+	f := &File{fs: store, dataPath: filepath.Join(root, "a.txt"), rsrcPath: rsrcPath(root, "a.txt")}
+	assert.Equal(t, uint32(math.MaxUint32), f.TotalSize())
 }

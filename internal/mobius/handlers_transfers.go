@@ -58,6 +58,10 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("download file: resume", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileResumeData)
 	}
+	if errors.Is(err, ErrForkTooLarge) {
+		cc.Logger.Error("download file: open file", "err", err)
+		return cc.NewErrReply(t, ErrMsgDownloadFile)
+	}
 	if err != nil {
 		cc.Logger.Error("download file: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)

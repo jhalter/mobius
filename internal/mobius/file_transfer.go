@@ -456,13 +456,15 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	if err != nil {
 		return fmt.Errorf("open data fork reader: %v", err)
 	}
+	defer func() { _ = file.Close() }() // read-only: a close error loses nothing
 
 	br := bufio.NewReader(file)
 	if _, err := br.Discard(int(dataOffset)); err != nil {
 		return fmt.Errorf("seek to resume offsent: %v", err)
 	}
 
-	if _, err = io.Copy(w, io.TeeReader(br, fileTransfer.bytesSentCounter)); err != nil {
+	// Send the size announced, even if the file has changed since.
+	if _, err = io.CopyN(w, io.TeeReader(br, fileTransfer.bytesSentCounter), int64(hlFile.Ffo.FlatFileDataForkHeader.DataSize)); err != nil {
 		return fmt.Errorf("send data fork: %v", err)
 	}
 
@@ -470,17 +472,27 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	if fileTransfer.Options != nil || hlFile.Ffo.ForkCount != 3 {
 		return nil
 	}
-	if _, err := writeBinary(w, hlFile.rsrcForkHeader()); err != nil {
-		return fmt.Errorf("send resource fork header: %v", err)
-	}
+	return sendRsrcFork(w, hlFile, fileTransfer.bytesSentCounter)
+}
 
-	// The resource fork may legitimately not exist. rsrcForkFile returns a nil reader in that
-	// case; guard against it so backends that return an untyped-nil reader (rather than an
-	// os.File whose Read tolerates a nil receiver) don't panic.
-	if rFile, _ := hlFile.rsrcForkFile(); rFile != nil {
-		_, _ = io.Copy(w, io.TeeReader(rFile, fileTransfer.bytesSentCounter))
+// sendRsrcFork writes the resource fork header the flattened file object of hlFile gives, then
+// as many bytes of the resource fork as it announces.
+func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
+	header := hlFile.Ffo.FlatFileResForkHeader
+	if _, err := writeBinary(w, header); err != nil {
+		return fmt.Errorf("send resource fork header: %w", err)
 	}
-
+	if header.DataSize == 0 {
+		return nil
+	}
+	rFile, err := hlFile.rsrcForkFile()
+	if err != nil {
+		return fmt.Errorf("open resource fork: %w", err)
+	}
+	defer func() { _ = rFile.Close() }() // read-only: a close error loses nothing
+	if _, err := io.CopyN(w, io.TeeReader(rFile, counter), int64(header.DataSize)); err != nil {
+		return fmt.Errorf("send resource fork: %w", err)
+	}
 	return nil
 }
 
@@ -714,7 +726,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return fmt.Errorf("skip to the resume offset: %w", err)
 		}
 
-		if _, err = io.Copy(rwc, io.TeeReader(file, fileTransfer.bytesSentCounter)); err != nil {
+		if _, err = io.CopyN(rwc, io.TeeReader(file, fileTransfer.bytesSentCounter), int64(hlFile.Ffo.FlatFileDataForkHeader.DataSize)); err != nil {
 			_ = file.Close()
 			return fmt.Errorf("error sending file: %w", err)
 		}
@@ -723,21 +735,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		}
 
 		if hlFile.Ffo.ForkCount == 3 {
-			if _, err := writeBinary(rwc, hlFile.rsrcForkHeader()); err != nil {
-				return fmt.Errorf("error sending resource fork header: %w", err)
-			}
-
-			rFile, err := hlFile.rsrcForkFile()
-			if err != nil {
-				return fmt.Errorf("error opening resource fork: %w", err)
-			}
-
-			if _, err = io.Copy(rwc, io.TeeReader(rFile, fileTransfer.bytesSentCounter)); err != nil {
-				_ = rFile.Close()
-				return fmt.Errorf("error sending resource fork: %w", err)
-			}
-			if err := rFile.Close(); err != nil {
-				return fmt.Errorf("error closing resource fork: %w", err)
+			if err := sendRsrcFork(rwc, hlFile, fileTransfer.bytesSentCounter); err != nil {
+				return err
 			}
 		}
 
