@@ -442,6 +442,21 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	}
 	hlFile.prepareDownload(fileTransfer.FileResumeData != nil)
 
+	// The download reply announced the transfer size, and the download may have waited in the
+	// queue since: a file that changed meanwhile no longer matches what the client expects.
+	if len(fileTransfer.TransferSize) == 4 {
+		announced := binary.BigEndian.Uint32(fileTransfer.TransferSize)
+		size := hlFile.Ffo.FlatFileDataForkHeader.DataSize // a preview sends the data fork alone
+		if fileTransfer.Options == nil {
+			if size, err = hlFile.Ffo.TransferSize(0); err != nil {
+				return fmt.Errorf("transfer size: %w", err)
+			}
+		}
+		if size != announced {
+			return fmt.Errorf("%w: %d bytes announced, %d now", ErrFileChanged, announced, size)
+		}
+	}
+
 	rLogger.Info("Download file", "filePath", fullPath)
 
 	// If file transfer options are included, that means this is a "quick preview" request.  In this case skip sending

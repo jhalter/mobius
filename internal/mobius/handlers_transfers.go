@@ -79,6 +79,10 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
 	// The value will always be 2
 	options := t.Field(hotline.FieldFileTransferOptions).Data
+	if options != nil {
+		// A preview sends the data fork alone.
+		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize
+	}
 
 	// Configure the transfer before it is registered: its reference number is claimable as soon
 	// as it is, and a failure after that would leave an unused entry behind.
@@ -95,10 +99,6 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 			ft.Options = options
 		},
 	)
-
-	if options != nil {
-		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize
-	}
 
 	waiting, err := cc.QueueDownload(ft)
 	if err != nil {

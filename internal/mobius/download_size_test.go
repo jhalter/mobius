@@ -170,3 +170,90 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	f := &File{fs: store, dataPath: filepath.Join(root, "a.txt"), rsrcPath: rsrcPath(root, "a.txt")}
 	assert.Equal(t, uint32(math.MaxUint32), f.TotalSize())
 }
+
+// A file that changes between the download's request and its transfer, as it can while the
+// download waits in the queue, is not sent with a size other than the one announced.
+func TestDownloadStopsWhenTheFileChangedSinceTheRequest(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.txt")
+	require.NoError(t, os.WriteFile(path, []byte("before"), 0o644))
+
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessDownloadFile)
+	cc := &ClientConn{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Account:               &Account{Access: access},
+		Logger:                slog.New(slog.DiscardHandler),
+		Server: &Server{
+			TextDecoder:     charmap.Macintosh.NewDecoder(),
+			TextEncoder:     charmap.Macintosh.NewEncoder(),
+			FS:              &OSFileStore{},
+			FileTransferMgr: NewMemFileTransferMgr(),
+			Config:          Config{FileRoot: root},
+		},
+	}
+	req := NewTransaction(hotline.TranDownloadFile, 1,
+		hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
+		hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
+	)
+	res := HandleDownloadFile(cc, &req)
+	require.Len(t, res, 1)
+	require.Zero(t, res[0].ErrorCode)
+	var refNum FileTransferID
+	copy(refNum[:], res[0].Field(hotline.FieldRefNum).Data)
+	ft, err := cc.Server.FileTransferMgr.Claim(refNum)
+	require.NoError(t, err)
+	ft.bytesSentCounter = &WriteCounter{}
+
+	require.NoError(t, os.WriteFile(path, []byte("after, and longer"), 0o644))
+	var out bytes.Buffer
+	err = DownloadHandler(&out, path, ft, cc.Server.FS, cc.Logger, true)
+	require.ErrorIs(t, err, ErrFileChanged)
+	assert.Zero(t, out.Len(), "nothing is sent")
+}
+
+// A preview announces its data fork alone, so a change to the data fork stops it even when the
+// whole file keeps its size.
+func TestQueuedPreviewStopsWhenItsDataForkChanged(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a.txt")
+	require.NoError(t, os.WriteFile(path, []byte("123456"), 0o644))
+	require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("RSRC"), 0o644))
+
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessDownloadFile)
+	cc := &ClientConn{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Account:               &Account{Access: access},
+		Logger:                slog.New(slog.DiscardHandler),
+		Server: &Server{
+			TextDecoder:     charmap.Macintosh.NewDecoder(),
+			TextEncoder:     charmap.Macintosh.NewEncoder(),
+			FS:              &OSFileStore{},
+			FileTransferMgr: NewMemFileTransferMgr(),
+			Config:          Config{FileRoot: root},
+		},
+	}
+	req := NewTransaction(hotline.TranDownloadFile, 1,
+		hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
+		hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
+		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}),
+	)
+	res := HandleDownloadFile(cc, &req)
+	require.Len(t, res, 1)
+	require.Zero(t, res[0].ErrorCode)
+	assert.Equal(t, uint32(6), binary.BigEndian.Uint32(res[0].Field(hotline.FieldTransferSize).Data))
+	var refNum FileTransferID
+	copy(refNum[:], res[0].Field(hotline.FieldRefNum).Data)
+	ft, err := cc.Server.FileTransferMgr.Claim(refNum)
+	require.NoError(t, err)
+	ft.bytesSentCounter = &WriteCounter{}
+
+	// The data fork grows by as much as the resource fork shrinks.
+	require.NoError(t, os.WriteFile(path, []byte("12345678"), 0o644))
+	require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("RS"), 0o644))
+	var out bytes.Buffer
+	err = DownloadHandler(&out, path, ft, cc.Server.FS, cc.Logger, true)
+	require.ErrorIs(t, err, ErrFileChanged)
+	assert.Zero(t, out.Len(), "nothing is sent")
+}

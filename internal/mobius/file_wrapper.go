@@ -210,6 +210,9 @@ func (f *File) Delete() error {
 // ErrResumeOffset reports a resume offset outside the file being resumed.
 var ErrResumeOffset = errors.New("resume offset is outside the file")
 
+// ErrFileChanged reports a file that changed between a download's request and its transfer.
+var ErrFileChanged = errors.New("file changed since the download was requested")
+
 // ErrForkTooLarge reports a fork too large for the 32 bits a transfer gives its size.
 var ErrForkTooLarge = errors.New("fork is too large to send")
 
