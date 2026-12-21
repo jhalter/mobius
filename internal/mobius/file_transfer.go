@@ -240,12 +240,25 @@ func (ftm *MemFileTransferMgr) RemovePending(cc *ClientConn) {
 	releaseDownloads(dropped)
 }
 
+// FileTransferType says what a transfer on the file transfer port is for. It is the server's own
+// record: the values are not sent on the wire.
+type FileTransferType uint8
+
+// File transfer types.
+const (
+	FileDownload FileTransferType = iota
+	FileUpload
+	FolderDownload
+	FolderUpload
+	BannerDownload
+)
+
 type FileTransfer struct {
 	FileRoot         string
 	FileName         []byte
 	FilePath         []byte
 	RefNum           [4]byte
-	Type             hotline.FileTransferType
+	Type             FileTransferType
 	TransferSize     []byte
 	FolderItemCount  int
 	FileResumeData   *hotline.FileResumeData
@@ -278,16 +291,16 @@ func (wc *WriteCounter) Write(p []byte) (int, error) {
 
 // NewFileTransfer creates a transfer and registers it. Each configure function runs before
 // registration, so the transfer is complete before its reference number can be claimed.
-func (cc *ClientConn) NewFileTransfer(transferType hotline.FileTransferType, fileroot string, fileName, filePath, size []byte, configure ...func(*FileTransfer)) *FileTransfer {
+func (cc *ClientConn) NewFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, configure ...func(*FileTransfer)) *FileTransfer {
 	return cc.newFileTransfer(transferType, fileroot, fileName, filePath, size, 0, configure...)
 }
 
 // NewFolderUploadTransfer registers a folder upload with its validated item count.
 func (cc *ClientConn) NewFolderUploadTransfer(fileroot string, fileName, filePath, size []byte, itemCount int) *FileTransfer {
-	return cc.newFileTransfer(hotline.FolderUpload, fileroot, fileName, filePath, size, itemCount)
+	return cc.newFileTransfer(FolderUpload, fileroot, fileName, filePath, size, itemCount)
 }
 
-func (cc *ClientConn) newFileTransfer(transferType hotline.FileTransferType, fileroot string, fileName, filePath, size []byte, itemCount int, configure ...func(*FileTransfer)) *FileTransfer {
+func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, itemCount int, configure ...func(*FileTransfer)) *FileTransfer {
 	// Keep known sizes in canonical 32-bit form; nil means the size is unknown.
 	var transferSize []byte
 	if value, err := (&hotline.Field{Data: size}).DecodeUint32(); err == nil {
@@ -304,7 +317,7 @@ func (cc *ClientConn) newFileTransfer(transferType hotline.FileTransferType, fil
 		ClientConn:       cc,
 		bytesSentCounter: &WriteCounter{},
 	}
-	if transferType == hotline.BannerDownload {
+	if transferType == BannerDownload {
 		ft.bannerData = cc.Banner().Data
 		ft.TransferSize = make([]byte, 4)
 		binary.BigEndian.PutUint32(ft.TransferSize, uint32(len(ft.bannerData)))
@@ -517,7 +530,11 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 		forkClosers = append(forkClosers, iFork)
 	}
 
-	if err := hotline.ReceiveFile(rwc, file, rForkWriter, iForkWriter, fileTransfer.bytesSentCounter); err != nil {
+	if err := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+		Data: io.MultiWriter(file, fileTransfer.bytesSentCounter),
+		Rsrc: io.MultiWriter(rForkWriter, fileTransfer.bytesSentCounter),
+		Info: iForkWriter,
+	}); err != nil {
 		_ = file.Close() // Close on error
 		return fmt.Errorf("receive file: %v", err)
 	}
@@ -605,7 +622,10 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return err
 		}
 
-		fileHeader := hotline.NewFileHeader(subPath, info.IsDir())
+		fileHeader := hotline.FileHeader{
+			Path:     hotline.NewFilePath(strings.Split(filepath.ToSlash(subPath), "/")...),
+			IsFolder: info.IsDir(),
+		}
 		if _, err := writeBinary(rwc, fileHeader); err != nil {
 			return fmt.Errorf("error sending file header: %w", err)
 		}
@@ -617,8 +637,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 
 		var dataOffset int64
 
-		switch nextAction[1] {
-		case hotline.DlFldrActionResumeFile:
+		switch hotline.FolderAction(binary.BigEndian.Uint16(nextAction)) {
+		case hotline.FolderActionResumeFile:
 			// get size of resumeData
 			resumeDataByteLen := make([]byte, 2)
 			if _, err := io.ReadFull(rwc, resumeDataByteLen); err != nil {
@@ -638,7 +658,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			if len(frd.Forks) > 0 {
 				dataOffset = int64(frd.Forks[0].Offset)
 			}
-		case hotline.DlFldrActionNextFile:
+		case hotline.FolderActionNextFile:
 			// client asked to skip this file
 			return nil
 		}
@@ -721,7 +741,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 	}
 
 	// Begin the folder upload flow by sending the "next file action" to client
-	if _, err := rwc.Write([]byte{0, hotline.DlFldrActionNextFile}); err != nil {
+	if _, err := rwc.Write(hotline.FolderActionNextFile.Bytes()); err != nil {
 		return err
 	}
 
@@ -760,11 +780,11 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			}
 
 			// Tell client to send next file
-			if _, err := rwc.Write([]byte{0, hotline.DlFldrActionNextFile}); err != nil {
+			if _, err := rwc.Write(hotline.FolderActionNextFile.Bytes()); err != nil {
 				return err
 			}
 		} else {
-			nextAction := hotline.DlFldrActionSendFile
+			nextAction := hotline.FolderActionSendFile
 
 			// Check if we have the full file already.  If so, send dlFldrAction_NextFile to client to skip.
 			_, err := fileStore.Stat(itemPath)
@@ -772,7 +792,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 				return err
 			}
 			if err == nil {
-				nextAction = hotline.DlFldrActionNextFile
+				nextAction = hotline.FolderActionNextFile
 			}
 
 			//  Check if we have a partial file already.  If so, send dlFldrAction_ResumeFile to client to resume upload.
@@ -781,17 +801,17 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 				return err
 			}
 			if err == nil {
-				nextAction = hotline.DlFldrActionResumeFile
+				nextAction = hotline.FolderActionResumeFile
 			}
 
-			if _, err := rwc.Write([]byte{0, uint8(nextAction)}); err != nil {
+			if _, err := rwc.Write(nextAction.Bytes()); err != nil {
 				return err
 			}
 
 			switch nextAction {
-			case hotline.DlFldrActionNextFile:
+			case hotline.FolderActionNextFile:
 				continue
-			case hotline.DlFldrActionResumeFile:
+			case hotline.FolderActionResumeFile:
 				fileResumeData := hotline.FileResumeData{
 					Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(incompleteFile.Size())}},
 				}
@@ -816,7 +836,10 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					return err
 				}
 
-				receiveErr := hotline.ReceiveFile(rwc, file, io.Discard, io.Discard, fileTransfer.bytesSentCounter)
+				receiveErr := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+					Data: io.MultiWriter(file, fileTransfer.bytesSentCounter),
+					Rsrc: fileTransfer.bytesSentCounter,
+				})
 				// Close even after a failed receive to save resumable progress on stores
 				// that buffer writes. Only promote the file after both operations succeed.
 				closeErr := file.Close()
@@ -832,7 +855,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					return err
 				}
 
-			case hotline.DlFldrActionSendFile:
+			case hotline.FolderActionSendFile:
 				if _, err := io.ReadFull(rwc, fileSize); err != nil {
 					return err
 				}
@@ -868,7 +891,11 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					rForkWriter = rFork
 					forkClosers = append(forkClosers, rFork)
 				}
-				if err := hotline.ReceiveFile(rwc, incWriter, rForkWriter, iForkWriter, fileTransfer.bytesSentCounter); err != nil {
+				if err := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+					Data: io.MultiWriter(incWriter, fileTransfer.bytesSentCounter),
+					Rsrc: io.MultiWriter(rForkWriter, fileTransfer.bytesSentCounter),
+					Info: iForkWriter,
+				}); err != nil {
 					return err
 				}
 
@@ -891,7 +918,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			}
 
 			// Tell client to send next file
-			if _, err := rwc.Write([]byte{0, hotline.DlFldrActionNextFile}); err != nil {
+			if _, err := rwc.Write(hotline.FolderActionNextFile.Bytes()); err != nil {
 				return err
 			}
 		}

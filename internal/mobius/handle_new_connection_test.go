@@ -56,8 +56,8 @@ func loginInput(t *testing.T, login, password string, extraFields ...hotline.Fie
 	t.Helper()
 
 	fields := append([]hotline.Field{
-		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte(login))),
-		hotline.NewField(hotline.FieldUserPassword, hotline.EncodeString([]byte(password))),
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))),
+		hotline.NewField(hotline.FieldUserPassword, hotline.Obfuscate([]byte(password))),
 	}, extraFields...)
 
 	buf := bytes.NewBuffer([]byte(hotline.ClientHandshake))
@@ -83,10 +83,10 @@ func newLoginTestServer(accounts map[string]*Account) *Server {
 // accountWithPassword returns an account whose stored password verifies against the given
 // plaintext.  The server authenticates against the obfuscated bytes carried on the wire (login
 // never de-obfuscates FieldUserPassword), and account creation hashes those same obfuscated bytes,
-// so the stored hash must cover EncodeString(password), not the plaintext.
-func accountWithPassword(t *testing.T, login, password string, access ...int) *Account {
+// so the stored hash must cover Obfuscate(password), not the plaintext.
+func accountWithPassword(t *testing.T, login, password string, access ...hotline.Access) *Account {
 	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword(hotline.EncodeString([]byte(password)), bcrypt.MinCost)
+	hash, err := bcrypt.GenerateFromPassword(hotline.Obfuscate([]byte(password)), bcrypt.MinCost)
 	require.NoError(t, err)
 
 	acc := &Account{Login: login, Name: login, Password: string(hash)}

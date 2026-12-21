@@ -37,7 +37,7 @@ func newQueueTestClient(srv *Server) *ClientConn {
 // announcing it, and returns the waiting count for its reply.
 func requestDownloadTransfer(t *testing.T, cc *ClientConn, name string) (*FileTransfer, int) {
 	t.Helper()
-	ft := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte(name), nil, []byte{0, 0, 0, 1})
+	ft := cc.NewFileTransfer(FileDownload, "/root", []byte(name), nil, []byte{0, 0, 0, 1})
 	position, err := cc.QueueDownload(ft)
 	require.NoError(t, err)
 	return ft, position
@@ -139,9 +139,9 @@ func TestDownloadQueue_UnlimitedAndExempt(t *testing.T) {
 	limited := newQueueTestServer(1, 1)
 	lc := newQueueTestClient(limited)
 	queueDownload(t, lc, "takes the only slot")
-	preview := lc.NewFileTransfer(hotline.FileDownload, "/root", []byte("p"), nil, nil, func(ft *FileTransfer) { ft.Options = []byte{0, 2} })
-	banner := lc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
-	upload := lc.NewFileTransfer(hotline.FileUpload, "/root", []byte("u"), nil, nil)
+	preview := lc.NewFileTransfer(FileDownload, "/root", []byte("p"), nil, nil, func(ft *FileTransfer) { ft.Options = []byte{0, 2} })
+	banner := lc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
+	upload := lc.NewFileTransfer(FileUpload, "/root", []byte("u"), nil, nil)
 	for _, ft := range []*FileTransfer{preview, banner, upload} {
 		position, err := lc.QueueDownload(ft)
 		require.NoError(t, err)
@@ -149,18 +149,18 @@ func TestDownloadQueue_UnlimitedAndExempt(t *testing.T) {
 		assert.Nil(t, ft.queue, "type %d is not queued", ft.Type)
 		assert.NoError(t, limited.Downloads.Wait(context.Background(), ft))
 	}
-	folder := lc.NewFileTransfer(hotline.FolderDownload, "/root", []byte("d"), nil, nil)
+	folder := lc.NewFileTransfer(FolderDownload, "/root", []byte("d"), nil, nil)
 	position, err := lc.QueueDownload(folder)
 	require.NoError(t, err)
 	assert.Equal(t, 1, position, "folder downloads are queued")
 
 	// A download that is never queued is not limited.
-	unqueued := lc.NewFileTransfer(hotline.FileDownload, "/root", []byte("direct"), nil, nil)
+	unqueued := lc.NewFileTransfer(FileDownload, "/root", []byte("direct"), nil, nil)
 	assert.NoError(t, limited.Downloads.Wait(context.Background(), unqueued))
 
 	// Without a queue, as in Servers built by hand, nothing is limited.
 	plain := &ClientConn{Server: &Server{FileTransferMgr: NewMemFileTransferMgr()}, ClientFileTransferMgr: NewClientFileTransferMgr()}
-	ft := plain.NewFileTransfer(hotline.FileDownload, "/root", []byte("f"), nil, nil)
+	ft := plain.NewFileTransfer(FileDownload, "/root", []byte("f"), nil, nil)
 	position, err = plain.QueueDownload(ft)
 	assert.NoError(t, err)
 	assert.Zero(t, position)
@@ -181,7 +181,7 @@ func TestDownloadQueue_ReleaseIsIdempotent(t *testing.T) {
 	assert.False(t, isReady(c1), "releasing twice frees one slot")
 
 	// Releasing a transfer that was never queued does nothing.
-	srv.Downloads.Release(a.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil))
+	srv.Downloads.Release(a.NewFileTransfer(BannerDownload, "", nil, nil, nil))
 	assert.False(t, isReady(c1))
 }
 
@@ -266,7 +266,7 @@ func TestDownloadQueue_LastDownloadInfoIsCurrent(t *testing.T) {
 			}
 			cc := newQueueTestClient(srv)
 			for range 20 {
-				ft := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("churn"), nil, nil)
+				ft := cc.NewFileTransfer(FileDownload, "/root", []byte("churn"), nil, nil)
 				if _, err := cc.QueueDownload(ft); err != nil {
 					continue
 				}
@@ -298,7 +298,7 @@ func TestDownloadQueue_LastDownloadInfoIsCurrent(t *testing.T) {
 func TestDownloadQueue_OwnerGoneBeforeQueueing(t *testing.T) {
 	srv := newQueueTestServer(1, 0)
 	cc := newQueueTestClient(srv)
-	ft := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("f"), nil, nil)
+	ft := cc.NewFileTransfer(FileDownload, "/root", []byte("f"), nil, nil)
 	srv.ClientMgr.Delete(cc.ID) // Disconnect from another goroutine has begun
 
 	_, err := cc.QueueDownload(ft)
@@ -322,7 +322,7 @@ func TestDownloadQueue_WaitingCapPerClient(t *testing.T) {
 		queueDownload(t, b, "w")
 	}
 
-	ft := b.NewFileTransfer(hotline.FileDownload, "/root", []byte("one too many"), nil, nil)
+	ft := b.NewFileTransfer(FileDownload, "/root", []byte("one too many"), nil, nil)
 	_, err := b.QueueDownload(ft)
 
 	assert.ErrorIs(t, err, ErrDownloadQueueFull)
@@ -417,7 +417,7 @@ func (b *syncBuffer) Len() int {
 func startQueuedTransfer(t *testing.T, srv *Server, ctx context.Context, ft *FileTransfer) (*syncBuffer, <-chan error) {
 	t.Helper()
 	var header bytes.Buffer
-	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: hotline.HTXF, ReferenceNumber: ft.RefNum}))
+	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
 	payload := &syncBuffer{}
 	done := make(chan error, 1)
 	go func() { done <- srv.handleFileTransfer(ctx, readWriter{r: &header, w: payload}) }()
@@ -432,10 +432,10 @@ func TestHandleFileTransfer_QueuedDownloadWaitsForSlot(t *testing.T) {
 	require.NoError(t, err)
 	a, b := newQueueTestClient(srv), newQueueTestClient(srv)
 
-	first := a.NewFileTransfer(hotline.FileDownload, root, []byte("file.txt"), nil, nil)
+	first := a.NewFileTransfer(FileDownload, root, []byte("file.txt"), nil, nil)
 	_, err = a.QueueDownload(first)
 	require.NoError(t, err)
-	queued := b.NewFileTransfer(hotline.FileDownload, root, []byte("file.txt"), nil, nil)
+	queued := b.NewFileTransfer(FileDownload, root, []byte("file.txt"), nil, nil)
 	position, err := b.QueueDownload(queued)
 	require.NoError(t, err)
 	require.Equal(t, 1, position)
@@ -510,7 +510,7 @@ func TestDownloadQueue_UnclaimedSlotIsFreed(t *testing.T) {
 	require.Eventually(t, func() bool { return isReady(next) }, 2*time.Second, 5*time.Millisecond)
 	_, err := srv.FileTransferMgr.Claim(abandoned.RefNum)
 	assert.ErrorIs(t, err, ErrTransferUnknown, "the unclaimed reference number is withdrawn")
-	assert.Empty(t, a.ClientFileTransferMgr.Get(hotline.FileDownload))
+	assert.Empty(t, a.ClientFileTransferMgr.Get(FileDownload))
 	assert.Equal(t, map[FileTransferID][]int{next.RefNum: {0}}, sentPositions(t, b))
 
 	// A download claimed in time keeps its slot.
@@ -530,10 +530,10 @@ func TestMemFileTransferMgr_WithdrawChecksIdentity(t *testing.T) {
 	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
 	cc.Server = &Server{FileTransferMgr: ftm}
 
-	old := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("old"), nil, nil)
+	old := cc.NewFileTransfer(FileDownload, "/root", []byte("old"), nil, nil)
 	_, err := ftm.Claim(old.RefNum)
 	require.NoError(t, err)
-	reused := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("reused"), nil, nil)
+	reused := cc.NewFileTransfer(FileDownload, "/root", []byte("reused"), nil, nil)
 	require.Equal(t, old.RefNum, reused.RefNum)
 
 	assert.False(t, ftm.Withdraw(old))

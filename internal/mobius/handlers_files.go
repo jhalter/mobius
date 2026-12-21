@@ -10,7 +10,8 @@ import (
 	"github.com/jhalter/go-hotline"
 )
 
-var fileTypeFLDR = [4]byte{0x66, 0x6c, 0x64, 0x72}
+// fileTypeFLDR is the type code of a folder.
+const fileTypeFLDR hotline.FourCC = "fldr"
 
 // HandleGetFileInfo requests file information from the server.
 //
@@ -54,9 +55,9 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
-		hotline.NewField(hotline.FieldFileTypeString, fw.Ffo.FlatFileInformationFork.FriendlyType()),
-		hotline.NewField(hotline.FieldFileCreatorString, fw.Ffo.FlatFileInformationFork.FriendlyCreator()),
-		hotline.NewField(hotline.FieldFileType, fw.Ffo.FlatFileInformationFork.TypeSignature[:]),
+		hotline.NewField(hotline.FieldFileTypeString, []byte(fw.Ffo.FlatFileInformationFork.FriendlyType())),
+		hotline.NewField(hotline.FieldFileCreatorString, []byte(fw.Ffo.FlatFileInformationFork.FriendlyCreator())),
+		hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.FlatFileInformationFork.TypeSignature)),
 		hotline.NewField(hotline.FieldFileCreateDate, fw.Ffo.FlatFileInformationFork.CreateDate[:]),
 		hotline.NewField(hotline.FieldFileModifyDate, fw.Ffo.FlatFileInformationFork.ModifyDate[:]),
 	}

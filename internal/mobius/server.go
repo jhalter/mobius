@@ -839,7 +839,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	// cleared once the login transaction has been read.
 	setReadTimeout(rwc, s.loginTimeoutOrDefault())
 
-	if err := hotline.PerformHandshake(rwc); err != nil {
+	if err := hotline.AcceptHandshake(rwc); err != nil {
 		return fmt.Errorf("perform handshake: %w", err)
 	}
 	log.handshakeOK = true
@@ -1172,11 +1172,11 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 	}
 
 	switch fileTransfer.Type {
-	case hotline.BannerDownload:
+	case BannerDownload:
 		if _, err := io.Copy(rwc, bytes.NewReader(fileTransfer.bannerData)); err != nil {
 			return fmt.Errorf("banner download: %w", err)
 		}
-	case hotline.FileDownload:
+	case FileDownload:
 		s.Stats.Increment(StatDownloadCounter, StatDownloadsInProgress)
 		defer func() {
 			s.Stats.Decrement(StatDownloadsInProgress)
@@ -1187,7 +1187,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 			return fmt.Errorf("file download: %w", err)
 		}
 
-	case hotline.FileUpload:
+	case FileUpload:
 		s.Stats.Increment(StatUploadCounter, StatUploadsInProgress)
 		defer func() {
 			s.Stats.Decrement(StatUploadsInProgress)
@@ -1198,7 +1198,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 			return fmt.Errorf("file upload: %w", err)
 		}
 
-	case hotline.FolderDownload:
+	case FolderDownload:
 		s.Stats.Increment(StatDownloadCounter, StatDownloadsInProgress)
 		defer func() {
 			s.Stats.Decrement(StatDownloadsInProgress)
@@ -1209,7 +1209,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 			return fmt.Errorf("folder download: %w", err)
 		}
 
-	case hotline.FolderUpload:
+	case FolderUpload:
 		s.Stats.Increment(StatUploadCounter, StatUploadsInProgress)
 		defer func() {
 			s.Stats.Decrement(StatUploadsInProgress)

@@ -35,7 +35,7 @@ func (bits *yamlAccess) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	case map[string]interface{}:
 		// Mobius versions >= v0.17.0 store the user access bitmap as map[string]bool to provide a human-readable view of
 		// the account permissions.
-		accessMap := map[string]int{
+		accessMap := map[string]hotline.Access{
 			"DeleteFile":           hotline.AccessDeleteFile,
 			"UploadFile":           hotline.AccessUploadFile,
 			"DownloadFile":         hotline.AccessDownloadFile,

@@ -189,7 +189,7 @@ func TestClientConn_Authorize(t *testing.T) {
 	tests := []struct {
 		name    string
 		account *Account
-		access  int
+		access  hotline.Access
 		want    bool
 	}{
 		{

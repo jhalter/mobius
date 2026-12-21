@@ -16,16 +16,16 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 	s := startE2EServer(t)
 
 	var modAccess hotline.AccessBitmap
-	for _, bit := range []int{hotline.AccessModifyUser, hotline.AccessOpenUser, hotline.AccessNoAgreement} {
+	for _, bit := range []hotline.Access{hotline.AccessModifyUser, hotline.AccessOpenUser, hotline.AccessNoAgreement} {
 		modAccess.Set(bit)
 	}
-	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mod", "Moderator", string(hotline.EncodeString([]byte("mod-pw"))), modAccess)))
-	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("target", "Target", string(hotline.EncodeString([]byte("secret"))), hotline.AccessBitmap{})))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mod", "Moderator", string(hotline.Obfuscate([]byte("mod-pw"))), modAccess)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("target", "Target", string(hotline.Obfuscate([]byte("secret"))), hotline.AccessBitmap{})))
 	mod := connectE2E(t, s.addr, "mod", "mod-pw")
 
 	passwordIs := func(password string) bool {
 		hash := s.srv.AccountManager.Get("target").Password
-		return bcrypt.CompareHashAndPassword([]byte(hash), hotline.EncodeString([]byte(password))) == nil
+		return bcrypt.CompareHashAndPassword([]byte(hash), hotline.Obfuscate([]byte(password))) == nil
 	}
 
 	reply := mod.roundTrip(newReq(hotline.TranGetUser, hotline.NewField(hotline.FieldUserLogin, []byte("target"))))
@@ -35,7 +35,7 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 
 	t.Run("SetUser", func(t *testing.T) {
 		reply := mod.roundTrip(newReq(hotline.TranSetUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("target"))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("target"))),
 			hotline.NewField(hotline.FieldUserName, []byte("Renamed by SetUser")),
 			hotline.NewField(hotline.FieldUserPassword, placeholder),
 			hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
@@ -47,7 +47,7 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 
 	t.Run("UpdateUser", func(t *testing.T) {
 		fields := []hotline.Field{
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("target"))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("target"))),
 			hotline.NewField(hotline.FieldUserName, []byte("Renamed by UpdateUser")),
 			hotline.NewField(hotline.FieldUserPassword, placeholder),
 			hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
@@ -66,9 +66,9 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 
 	t.Run("a real new password still changes it", func(t *testing.T) {
 		reply := mod.roundTrip(newReq(hotline.TranSetUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("target"))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("target"))),
 			hotline.NewField(hotline.FieldUserName, []byte("Target")),
-			hotline.NewField(hotline.FieldUserPassword, hotline.EncodeString([]byte("new-secret"))),
+			hotline.NewField(hotline.FieldUserPassword, hotline.Obfuscate([]byte("new-secret"))),
 			hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 		))
 		require.False(t, isError(reply))

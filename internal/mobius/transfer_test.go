@@ -122,7 +122,7 @@ func Test_receiveFile(t *testing.T) {
 				conn: func() io.Reader {
 					testFile := hotline.FlattenedFileObject{
 						ForkCount:               2,
-						FlatFileInformationFork: hotline.NewFlatFileInformationFork("testfile.txt", hotline.Time{}, "TEXT", "TEXT"),
+						FlatFileInformationFork: hotline.NewFlatFileInformationFork("testfile.txt", hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
 						FlatFileDataForkHeader: hotline.FlatFileForkHeader{
 							ForkType: hotline.ForkTypeMACR,
 							DataSize: 3,
@@ -182,7 +182,7 @@ func Test_receiveFile(t *testing.T) {
 			targetFile := &bytes.Buffer{}
 			resForkFile := &bytes.Buffer{}
 			infoForkFile := &bytes.Buffer{}
-			err := hotline.ReceiveFile(tt.args.conn, targetFile, resForkFile, infoForkFile, io.Discard)
+			err := hotline.ReceiveFile(tt.args.conn, hotline.ForkWriters{Data: targetFile, Rsrc: resForkFile, Info: infoForkFile})
 			if !tt.wantErr(t, err, fmt.Sprintf("receiveFile(%v, %v, %v)", tt.args.conn, targetFile, resForkFile)) {
 				return
 			}

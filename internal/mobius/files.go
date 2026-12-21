@@ -41,8 +41,6 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			continue
 		}
 
-		fileCreator := make([]byte, 4)
-
 		fileInfo, err := file.Info()
 		if err != nil {
 			return fields, fmt.Errorf("error getting file info: %s: %w", file.Name(), err)
@@ -54,7 +52,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			target, err := fileStore.Stat(filepath.Join(path, file.Name()))
 			switch {
 			case errors.Is(err, errDropBoxDirectory):
-				copy(fnwi.Type[:], "fldr")
+				fnwi.Type = fileTypeFLDR
 			case errors.Is(err, os.ErrNotExist), errors.Is(err, ErrDropBoxAccess):
 				continue
 			case err != nil:
@@ -63,8 +61,8 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 				fileInfo = target
 			default:
 				fnwi.Size = uint32(target.Size())
-				copy(fnwi.Type[:], hotline.FileTypeFromFilename(target.Name()).TypeCode)
-				copy(fnwi.Creator[:], hotline.FileTypeFromFilename(target.Name()).CreatorCode)
+				ft := hotline.FileTypeFromFilename(target.Name())
+				fnwi.Type, fnwi.Creator = ft.TypeCode, ft.CreatorCode
 			}
 		}
 		if fileInfo.IsDir() {
@@ -82,8 +80,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			}
 
 			fnwi.Size = c
-			copy(fnwi.Type[:], "fldr")
-			copy(fnwi.Creator[:], fileCreator)
+			fnwi.Type = fileTypeFLDR // and no creator
 		} else if fileInfo.Mode()&os.ModeSymlink == 0 {
 			// the Hotline protocol does not support file sizes > 4GiB due to the 4 byte field size, so skip them
 			if fileInfo.Size() > maxFileSize {
@@ -96,8 +93,8 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			}
 
 			fnwi.Size = hlFile.TotalSize()
-			copy(fnwi.Type[:], hlFile.Ffo.FlatFileInformationFork.TypeSignature[:])
-			copy(fnwi.Creator[:], hlFile.Ffo.FlatFileInformationFork.CreatorSignature[:])
+			fnwi.Type = hlFile.Ffo.FlatFileInformationFork.TypeSignature
+			fnwi.Creator = hlFile.Ffo.FlatFileInformationFork.CreatorSignature
 		}
 
 		strippedName := strings.ReplaceAll(file.Name(), ".incomplete", "")

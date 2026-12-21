@@ -83,21 +83,10 @@ func TestE2E_Login(t *testing.T) {
 	})
 
 	t.Run("wrong password is rejected", func(t *testing.T) {
-		c := hotline.NewClient("baduser", NewTestLogger())
-		require.NoError(t, c.Connect(t.Context(), s.addr, e2eAdminLogin, "wrong-password"))
-		// The server replies to the login with an error, then closes the connection.
-		require.NoError(t, c.Conn().SetReadDeadline(time.Now().Add(3*time.Second)))
-		buf := make([]byte, 512)
-		n, err := c.Conn().Read(buf)
-		if err == nil {
-			// If a reply was delivered it must be an error reply.
-			var reply hotline.Transaction
-			werr := reply.UnmarshalBinary(buf[:n])
-			if werr == nil {
-				assert.True(t, isError(reply), "login with wrong password should return an error reply")
-			}
-		}
-		_ = c.Disconnect()
+		c, err := hotline.Dial(t.Context(), s.addr, hotline.Config{Login: e2eAdminLogin, Password: "wrong-password", Username: "baduser"})
+		assert.Nil(t, c)
+		var replyErr *hotline.ReplyError
+		require.ErrorAs(t, err, &replyErr, "the server replies to the login with an error")
 	})
 }
 
@@ -114,7 +103,7 @@ func TestE2E_Chat(t *testing.T) {
 	require.False(t, isError(alice.roundTrip(newReq(hotline.TranGetUserNameList))))
 	require.False(t, isError(bob.roundTrip(newReq(hotline.TranGetUserNameList))))
 
-	require.NoError(t, alice.client.Send(newReq(hotline.TranChatSend,
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranChatSend,
 		hotline.NewField(hotline.FieldData, []byte("hello from alice")),
 	)))
 
@@ -189,7 +178,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 	assert.Equal(t, chatID, joined.Field(hotline.FieldChatID).Data)
 
 	// Alice sets the subject; bob is notified.
-	require.NoError(t, alice.client.Send(newReq(hotline.TranSetChatSubject,
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranSetChatSubject,
 		hotline.NewField(hotline.FieldChatID, chatID),
 		hotline.NewField(hotline.FieldChatSubject, []byte("secret plans")),
 	)))
@@ -198,7 +187,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 
 	// A message sent with the chat ID goes to the room's members (including the sender's echo),
 	// tagged with the chat ID.
-	require.NoError(t, alice.client.Send(newReq(hotline.TranChatSend,
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranChatSend,
 		hotline.NewField(hotline.FieldChatID, chatID),
 		hotline.NewField(hotline.FieldData, []byte("psst")),
 	)))
@@ -209,7 +198,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 	assert.Contains(t, string(echo.Field(hotline.FieldData).Data), "psst")
 
 	// Bob leaves; alice is notified.
-	require.NoError(t, bob.client.Send(newReq(hotline.TranLeaveChat,
+	require.NoError(t, bob.client.Send(t.Context(), newReq(hotline.TranLeaveChat,
 		hotline.NewField(hotline.FieldChatID, chatID),
 	)))
 	left := alice.waitFor(hotline.TranNotifyChatDeleteUser)
@@ -221,7 +210,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 	))
 	require.False(t, isError(invite2))
 	inv2 := bob.waitFor(hotline.TranInviteToChat)
-	require.NoError(t, bob.client.Send(newReq(hotline.TranRejectChatInvite,
+	require.NoError(t, bob.client.Send(t.Context(), newReq(hotline.TranRejectChatInvite,
 		hotline.NewField(hotline.FieldChatID, inv2.Field(hotline.FieldChatID).Data),
 	)))
 	decline := alice.waitFor(hotline.TranChatMsg)
@@ -455,9 +444,9 @@ func TestE2E_AccountAdmin(t *testing.T) {
 		admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 
 		create := admin.roundTrip(newReq(hotline.TranNewUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("newbie"))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("newbie"))),
 			hotline.NewField(hotline.FieldUserName, []byte("New Bie")),
-			hotline.NewField(hotline.FieldUserPassword, hotline.EncodeString([]byte("pw"))),
+			hotline.NewField(hotline.FieldUserPassword, hotline.Obfuscate([]byte("pw"))),
 			hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 		))
 		require.False(t, isError(create), "admin should be allowed to create a user")
@@ -471,7 +460,7 @@ func TestE2E_AccountAdmin(t *testing.T) {
 		assert.Equal(t, "New Bie", string(name.Data))
 
 		del := admin.roundTrip(newReq(hotline.TranDeleteUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("newbie"))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("newbie"))),
 		))
 		assert.False(t, isError(del))
 	})
@@ -479,9 +468,9 @@ func TestE2E_AccountAdmin(t *testing.T) {
 	t.Run("guest cannot create a user", func(t *testing.T) {
 		guest := connectE2E(t, s.addr, "guest", "")
 		reply := guest.roundTrip(newReq(hotline.TranNewUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("sneaky"))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("sneaky"))),
 			hotline.NewField(hotline.FieldUserName, []byte("Sneaky")),
-			hotline.NewField(hotline.FieldUserPassword, hotline.EncodeString([]byte("pw"))),
+			hotline.NewField(hotline.FieldUserPassword, hotline.Obfuscate([]byte("pw"))),
 			hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 		))
 		assert.True(t, isError(reply), "guest lacks CreateUser access and must be rejected")
@@ -499,8 +488,7 @@ func TestE2E_DisconnectNotifiesPeers(t *testing.T) {
 	require.False(t, isError(alice.roundTrip(newReq(hotline.TranGetUserNameList))))
 	require.False(t, isError(bob.roundTrip(newReq(hotline.TranGetUserNameList))))
 
-	alice.cancel()
-	_ = alice.client.Disconnect()
+	_ = alice.client.Close()
 
 	del := bob.waitFor(hotline.TranNotifyDeleteUser)
 	assert.Equal(t, hotline.TranNotifyDeleteUser, hotline.TranType(del.Type))
@@ -536,7 +524,7 @@ func u32(v uint32) []byte {
 // layout hotline.FlattenedFileObject.ReadFrom expects, built by hand so the test checks the wire
 // format independently of the encoder.
 func buildUploadFFO(name string, content []byte) []byte {
-	infoFork := hotline.NewFlatFileInformationFork(name, [8]byte{}, "TEXT", "TTXT")
+	infoFork := hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TTXT"})
 	infoBody, _ := infoFork.MarshalBinary()
 
 	var buf bytes.Buffer
@@ -581,7 +569,7 @@ func TestE2E_RequestSizeLimit(t *testing.T) {
 
 	require.False(t, isError(alice.roundTrip(padded(maxRequestSize))), "a request at the limit is served")
 
-	require.NoError(t, alice.client.Send(padded(maxRequestSize+1)))
+	require.NoError(t, alice.client.Send(t.Context(), padded(maxRequestSize+1)))
 	left := bob.waitFor(hotline.TranNotifyDeleteUser)
 	assert.NotEmpty(t, left.Field(hotline.FieldUserID).Data, "the oversized request disconnects its sender")
 }

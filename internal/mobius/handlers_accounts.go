@@ -120,7 +120,7 @@ func HandleGetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// field back unchanged in SetUser would have the hash itself become the password.
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldUserName, []byte(account.Name)),
-		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString(t.Field(hotline.FieldUserLogin).Data)),
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate(t.Field(hotline.FieldUserLogin).Data)),
 	}
 	if account.HasPassword() {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte(passwordPlaceholder)))
@@ -272,7 +272,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		// If FieldData is included, this is a rename operation where FieldData contains the login of the existing
 		// account and FieldUserLogin contains the new login.
 		if findField(hotline.FieldData, subFields) != nil {
-			loginToRename = string(hotline.EncodeString(findField(hotline.FieldData, subFields).Data))
+			loginToRename = string(hotline.Obfuscate(findField(hotline.FieldData, subFields).Data))
 		}
 		userLogin := loginField.DecodeObfuscatedString()
 		if loginToRename != "" {

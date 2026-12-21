@@ -84,9 +84,9 @@ func TestFileTransferLogging(t *testing.T) {
 					srv.SetBanner([]byte("banner"))
 					cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
 					srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
-					ft := cc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
+					ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 					var header bytes.Buffer
-					require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: hotline.HTXF, ReferenceNumber: ft.RefNum}))
+					require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
 					payload = header.Bytes()
 				}
 				var conn net.Conn = &transferLogConn{reader: bytes.NewReader(payload), writeErr: tc.writeErr}

@@ -22,7 +22,7 @@ func fieldValidationClient(t *testing.T) *ClientConn {
 	cc := srv.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:1")
 	cc.Logger = srv.Logger
 	cc.Account = &Account{Login: "admin"}
-	for i := 0; i < 64; i++ {
+	for i := hotline.Access(0); i < 64; i++ {
 		cc.Account.Access.Set(i)
 	}
 	srv.ClientMgr.Add(cc)
@@ -72,7 +72,7 @@ func TestSetClientUserInfoShortOptions(t *testing.T) {
 }
 
 func TestUpdateUserOptionalFields(t *testing.T) {
-	login := hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("newuser")))
+	login := hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("newuser")))
 	optional := []hotline.Field{
 		hotline.NewField(hotline.FieldUserName, []byte("New User")),
 		hotline.NewField(hotline.FieldUserPassword, []byte("password")),
@@ -124,7 +124,7 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 			var access hotline.AccessBitmap
 			access.Set(hotline.AccessDownloadFile)
 			require.NoError(t, cc.Server.AccountManager.Create(*NewAccount("existing", "Keep this name", "original", access)))
-			fields := []hotline.Field{hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("existing")))}
+			fields := []hotline.Field{hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("existing")))}
 			if tc.data != nil {
 				fields = append(fields, hotline.NewField(hotline.FieldUserPassword, tc.data))
 			}
@@ -142,7 +142,7 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 }
 
 func TestUpdateUserRejectsMissingLoginAndMalformedAccess(t *testing.T) {
-	login := hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("existing")))
+	login := hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("existing")))
 	for _, tc := range []struct {
 		name   string
 		fields []hotline.Field
@@ -188,7 +188,7 @@ func TestUploadFolderValidatesItemCount(t *testing.T) {
 			}
 			replies := HandleUploadFolder(cc, &req)
 			require.Len(t, replies, 1)
-			transfers := cc.ClientFileTransferMgr.Get(hotline.FolderUpload)
+			transfers := cc.ClientFileTransferMgr.Get(FolderUpload)
 			if !tc.valid {
 				assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
 				assert.Empty(t, transfers)
@@ -212,9 +212,9 @@ func TestUploadsValidateTransferSize(t *testing.T) {
 			{"absent", nil, !folder}, {"empty", []byte{}, false}, {"one byte", []byte{1}, false},
 			{"three bytes", []byte{0, 0, 1}, false}, {"two bytes", []byte{0, 42}, true}, {"four bytes", []byte{0, 0, 0, 42}, true},
 		} {
-			kind, transferType, handler := hotline.TranUploadFile, hotline.FileUpload, HandleUploadFile
+			kind, transferType, handler := hotline.TranUploadFile, FileUpload, HandleUploadFile
 			if folder {
-				kind, transferType, handler = hotline.TranUploadFldr, hotline.FolderUpload, HandleUploadFolder
+				kind, transferType, handler = hotline.TranUploadFldr, FolderUpload, HandleUploadFolder
 			}
 			t.Run(fmt.Sprintf("folder=%t/%s", folder, tc.name), func(t *testing.T) {
 				cc := fieldValidationClient(t)
@@ -256,7 +256,7 @@ func TestResumeUploadKeepsOmittedSizeUnknown(t *testing.T) {
 	require.Len(t, replies, 1)
 	require.Equal(t, uint32(0), replies[0].ErrorCode)
 	assert.NotEmpty(t, replies[0].Field(hotline.FieldFileResumeData).Data)
-	transfers := cc.ClientFileTransferMgr.Get(hotline.FileUpload)
+	transfers := cc.ClientFileTransferMgr.Get(FileUpload)
 	require.Len(t, transfers, 1)
 	assert.Nil(t, transfers[0].TransferSize)
 	assert.Contains(t, transfers[0].String(), "?%")

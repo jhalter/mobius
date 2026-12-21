@@ -90,7 +90,7 @@ func TestE2E_TransferReferenceNumbers(t *testing.T) {
 	t.Run("disconnecting invalidates pending numbers", func(t *testing.T) {
 		c := connectE2ENamed(t, s.addr, "leaver", "guest", "")
 		refNum := requestDownload(t, c)
-		require.NoError(t, c.client.Disconnect())
+		require.NoError(t, c.client.Close())
 		waitForSessionEnd(t, s, "leaver")
 
 		assert.Empty(t, downloadOverTransferPort(t, s.xferAddr, refNum))
@@ -103,7 +103,7 @@ func TestE2E_TransferReferenceNumbers(t *testing.T) {
 		admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 		victimID := findUserID(t, admin.roundTrip(newReq(hotline.TranGetUserNameList)), "victim")
 		// The e2e dispatcher has no handler for this reply type, so send without waiting for it.
-		require.NoError(t, admin.client.Send(newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, victimID.Bytes()))))
+		require.NoError(t, admin.client.Send(t.Context(), newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, victimID.Bytes()))))
 		waitForSessionEnd(t, s, "victim")
 
 		assert.Empty(t, downloadOverTransferPort(t, s.xferAddr, refNum))

@@ -30,7 +30,7 @@ func fileSecurityClient(t *testing.T) (*ClientConn, *MemFileStore) {
 	require.NoError(t, store.Mkdir("Files/Public/Uploads", 0755))
 
 	account := &Account{Login: "user"}
-	for _, bit := range []int{
+	for _, bit := range []hotline.Access{
 		hotline.AccessDeleteFile, hotline.AccessUploadFile, hotline.AccessDownloadFile,
 		hotline.AccessRenameFile, hotline.AccessMoveFile, hotline.AccessCreateFolder,
 		hotline.AccessDeleteFolder, hotline.AccessRenameFolder, hotline.AccessMoveFolder,

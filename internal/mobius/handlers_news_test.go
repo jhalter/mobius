@@ -1206,7 +1206,7 @@ func encodeTestNewsPath(parts ...string) []byte {
 }
 
 // newsHandlerConn returns a session with the given access, backed by real threaded news.
-func newsHandlerConn(tn *ThreadedNewsYAML, userName string, access ...int) *ClientConn {
+func newsHandlerConn(tn *ThreadedNewsYAML, userName string, access ...hotline.Access) *ClientConn {
 	var bits hotline.AccessBitmap
 	for _, a := range access {
 		bits.Set(a)
@@ -1361,7 +1361,7 @@ func TestHandleNewNewsGrouping_RefusesWithoutChangingNews(t *testing.T) {
 		item    string
 		handler HandlerFunc
 		kind    hotline.TranType
-		access  int
+		access  hotline.Access
 		field   hotline.FieldType
 		wantErr string
 	}{

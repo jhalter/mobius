@@ -6,7 +6,7 @@ package mobius
 
 import (
 	"context"
-	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -75,14 +75,14 @@ func startE2EServerWith(t *testing.T, configure func(*Config)) *e2eServer {
 	require.NoError(t, err)
 
 	// Create an admin account with a known password so tests that need elevated rights can log in
-	// deterministically. The client obfuscates passwords with EncodeString and the server bcrypt-
+	// deterministically. The client obfuscates passwords with Obfuscate and the server bcrypt-
 	// compares that obfuscated form directly (see ClientConn.Authenticate), so the stored account
 	// must hash the obfuscated password — exactly what HandleNewUser does for real accounts.
 	var adminAccess hotline.AccessBitmap
-	for i := 0; i <= hotline.AccessSendPrivMsg; i++ {
+	for i := hotline.Access(0); i <= hotline.AccessSendPrivMsg; i++ {
 		adminAccess.Set(i)
 	}
-	obfuscatedPass := string(hotline.EncodeString([]byte(e2eAdminPass)))
+	obfuscatedPass := string(hotline.Obfuscate([]byte(e2eAdminPass)))
 	require.NoError(t, am.Create(*NewAccount(e2eAdminLogin, "e2e admin", obfuscatedPass, adminAccess)))
 
 	for attempt := 0; attempt < 5; attempt++ {
@@ -217,21 +217,20 @@ func copyDirRecursiveTest(t *testing.T, src, dst string) {
 
 // --- E2E client driver -----------------------------------------------------------------------
 
-// e2eClient wraps hotline.Client with request/reply correlation and collection of unsolicited
-// server-pushed transactions, so tests can drive the protocol synchronously.
+// e2eClient wraps hotline.Client with collection of unsolicited server-pushed transactions, so
+// tests can drive the protocol synchronously.
 type e2eClient struct {
 	t      *testing.T
 	client *hotline.Client
-	cancel context.CancelFunc
+	name   string
 
 	mu       sync.Mutex
-	waiters  map[uint32]chan hotline.Transaction // reply ID -> waiter
-	incoming []hotline.Transaction               // unsolicited (IsReply==0) transactions
-	incCh    chan hotline.Transaction            // signals a new unsolicited transaction
+	incoming []hotline.Transaction    // unsolicited (IsReply==0) transactions
+	incCh    chan hotline.Transaction // signals a new unsolicited transaction
 }
 
-// connectE2E performs handshake + login and starts the read loop. It auto-replies to the agreement
-// prompt so the session becomes fully established. The login doubles as the display name.
+// connectE2E logs in and starts the read loop. It auto-replies to the agreement prompt so the
+// session becomes fully established. The login doubles as the display name.
 func connectE2E(t *testing.T, addr, login, pass string) *e2eClient {
 	t.Helper()
 	return connectE2ENamed(t, addr, login, login, pass)
@@ -242,73 +241,54 @@ func connectE2E(t *testing.T, addr, login, pass string) *e2eClient {
 func connectE2ENamed(t *testing.T, addr, name, login, pass string) *e2eClient {
 	t.Helper()
 
-	c := hotline.NewClient(name, NewTestLogger())
+	c, err := hotline.Dial(t.Context(), addr, hotline.Config{
+		Login:    login,
+		Password: pass,
+		Username: name,
+		Logger:   NewTestLogger(),
+	})
+	require.NoError(t, err)
 	ec := &e2eClient{
-		t:       t,
-		client:  c,
-		waiters: map[uint32]chan hotline.Transaction{},
-		incCh:   make(chan hotline.Transaction, 64),
+		t:      t,
+		client: c,
+		name:   name,
+		incCh:  make(chan hotline.Transaction, 64),
 	}
-
-	// Register the same dispatcher for every transaction type the tests care about. Replies are
-	// re-typed to their request type by the client before dispatch, so one handler covers both
-	// request-reply and server-push flows.
-	for _, tt2 := range dispatchTypes {
-		c.HandleFunc(tt2, ec.dispatch)
+	for _, tranType := range pushedTypes {
+		c.HandleFunc(tranType, ec.dispatch)
 	}
-
-	require.NoError(t, c.Connect(t.Context(), addr, login, pass))
 
 	ctx, cancel := context.WithCancel(context.Background())
-	ec.cancel = cancel
-	go func() { _ = c.HandleTransactions(ctx) }()
-
+	go func() { _ = c.Serve(ctx) }()
 	t.Cleanup(func() {
 		cancel()
-		_ = c.Disconnect()
+		_ = c.Close()
 	})
 
 	return ec
 }
 
-// dispatchTypes is the set of transaction types the e2e dispatcher is registered for: every request
-// type the tests send (replies arrive re-typed to these) plus server-pushed types.
-var dispatchTypes = []hotline.TranType{
-	hotline.TranLogin, hotline.TranAgreed, hotline.TranShowAgreement,
-	hotline.TranChatSend, hotline.TranChatMsg,
-	hotline.TranGetMsgs, hotline.TranOldPostNews,
-	hotline.TranGetNewsCatNameList, hotline.TranGetNewsArtNameList,
-	hotline.TranGetNewsArtData, hotline.TranPostNewsArt, hotline.TranDelNewsArt,
-	hotline.TranNewNewsCat, hotline.TranNewNewsFldr, hotline.TranDelNewsItem,
-	hotline.TranGetFileNameList, hotline.TranDownloadFile, hotline.TranUploadFile, hotline.TranDownloadInfo,
-	hotline.TranGetFileInfo, hotline.TranSetFileInfo, hotline.TranMoveFile,
-	hotline.TranGetUser, hotline.TranNewUser, hotline.TranSetUser, hotline.TranDeleteUser,
-	hotline.TranListUsers, hotline.TranGetUserNameList, hotline.TranUpdateUser,
+// pushedTypes are the transactions the server sends on its own, which the tests collect.
+// Replies go to roundTrip instead.
+var pushedTypes = []hotline.TranType{
+	hotline.TranShowAgreement, hotline.TranChatMsg, hotline.TranServerMsg, hotline.TranNewMsg,
+	hotline.TranDisconnectMsg, hotline.TranDownloadInfo, hotline.TranUserAccess,
 	hotline.TranNotifyChangeUser, hotline.TranNotifyDeleteUser,
-	hotline.TranServerMsg, hotline.TranDisconnectMsg, hotline.TranUserAccess,
-	hotline.TranInviteNewChat, hotline.TranInviteToChat, hotline.TranJoinChat,
-	hotline.TranNotifyChatChangeUser, hotline.TranNotifyChatDeleteUser, hotline.TranNotifyChatSubject,
+	hotline.TranInviteToChat, hotline.TranNotifyChatChangeUser, hotline.TranNotifyChatDeleteUser,
+	hotline.TranNotifyChatSubject,
 }
 
 func (ec *e2eClient) dispatch(_ context.Context, _ *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
 	if t.IsReply {
-		ec.mu.Lock()
-		ch := ec.waiters[t.ID]
-		delete(ec.waiters, t.ID)
-		ec.mu.Unlock()
-		if ch != nil {
-			ch <- *t
-		}
-		return nil, nil
+		return nil, nil // a reply to a request sent without roundTrip
 	}
 
-	// Unsolicited server push.
 	if t.Type == hotline.TranShowAgreement {
 		// Accept the agreement so login completes.
 		return []hotline.Transaction{
 			hotline.NewTransaction(hotline.TranAgreed,
-				hotline.NewField(hotline.FieldUserName, []byte(ec.client.Username)),
-				hotline.NewField(hotline.FieldUserIconID, binary.BigEndian.AppendUint16(nil, ec.client.IconID)),
+				hotline.NewField(hotline.FieldUserName, []byte(ec.name)),
+				hotline.NewField(hotline.FieldUserIconID, []byte{0, 0}),
 				hotline.NewField(hotline.FieldOptions, []byte{0, 0}),
 			),
 		}, nil
@@ -324,24 +304,18 @@ func (ec *e2eClient) dispatch(_ context.Context, _ *hotline.Client, t *hotline.T
 	return nil, nil
 }
 
-// roundTrip sends a request and waits for the matching reply (correlated by transaction ID).
+// roundTrip sends a request and waits for its reply, which may be an error reply.
 func (ec *e2eClient) roundTrip(req hotline.Transaction) hotline.Transaction {
 	ec.t.Helper()
 
-	ch := make(chan hotline.Transaction, 1)
-	ec.mu.Lock()
-	ec.waiters[req.ID] = ch
-	ec.mu.Unlock()
-
-	require.NoError(ec.t, ec.client.Send(req))
-
-	select {
-	case reply := <-ch:
-		return reply
-	case <-time.After(15 * time.Second):
-		ec.t.Fatalf("timed out waiting for reply to %v", req.Type)
-		return hotline.Transaction{}
+	ctx, cancel := context.WithTimeout(ec.t.Context(), 15*time.Second)
+	defer cancel()
+	reply, err := ec.client.Do(ctx, req)
+	var replyErr *hotline.ReplyError
+	if err != nil && !errors.As(err, &replyErr) {
+		ec.t.Fatalf("no reply to %v: %v", req.Type, err)
 	}
+	return *reply
 }
 
 // waitFor blocks until an unsolicited transaction of the given type arrives, or the test fails.
@@ -388,7 +362,7 @@ func isError(t hotline.Transaction) bool {
 // htxfHeader builds the 16-byte HTXF transfer header (protocol + reference number + data size).
 func htxfHeader(refNum [4]byte, dataSize uint32) []byte {
 	b := make([]byte, 16)
-	copy(b[0:4], hotline.HTXF[:])
+	copy(b[0:4], hotline.HTXF)
 	copy(b[4:8], refNum[:])
 	b[8] = byte(dataSize >> 24)
 	b[9] = byte(dataSize >> 16)

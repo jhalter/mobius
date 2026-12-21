@@ -20,7 +20,7 @@ func (tf *transfer) Write(b []byte) (int, error) {
 		return 0, err
 	}
 
-	if tf.Protocol != hotline.HTXF {
+	if string(tf.Protocol[:]) != hotline.HTXF {
 		return 0, errors.New("invalid protocol")
 	}
 

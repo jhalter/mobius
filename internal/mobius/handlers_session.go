@@ -129,19 +129,19 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.Logger.Info("Agreement accepted", "name", string(cc.GetUserName()))
 
 	// the options field is only passed by the client versions > 1.2.3.
-	var opts uint16
+	var opts hotline.UserOptions
 	if options := t.Field(hotline.FieldOptions).Data; len(options) >= 2 {
-		opts = binary.BigEndian.Uint16(options)
+		opts = hotline.UserOptions(binary.BigEndian.Uint16(options))
 	}
 
 	// Check refuse private PM option
-	cc.SetFlag(hotline.UserFlagRefusePM, opts&hotline.UserOptRefusePM != 0)
+	cc.SetFlag(hotline.UserFlagRefusePM, opts.Has(hotline.UserOptRefusePM))
 
 	// Check refuse private chat option
-	cc.SetFlag(hotline.UserFlagRefusePChat, opts&hotline.UserOptRefuseChat != 0)
+	cc.SetFlag(hotline.UserFlagRefusePChat, opts.Has(hotline.UserOptRefuseChat))
 
 	// Check auto response
-	if opts&hotline.UserOptAutoResponse != 0 {
+	if opts.Has(hotline.UserOptAutoResponse) {
 		cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 	}
 
@@ -288,16 +288,16 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 	// the options field is only passed by the client versions > 1.2.3.
 	options := t.Field(hotline.FieldOptions).Data
 	if options != nil {
-		var opts uint16
+		var opts hotline.UserOptions
 		if len(options) >= 2 {
-			opts = binary.BigEndian.Uint16(options)
+			opts = hotline.UserOptions(binary.BigEndian.Uint16(options))
 		}
 
-		cc.SetFlag(hotline.UserFlagRefusePM, opts&hotline.UserOptRefusePM != 0)
-		cc.SetFlag(hotline.UserFlagRefusePChat, opts&hotline.UserOptRefuseChat != 0)
+		cc.SetFlag(hotline.UserFlagRefusePM, opts.Has(hotline.UserOptRefusePM))
+		cc.SetFlag(hotline.UserFlagRefusePChat, opts.Has(hotline.UserOptRefuseChat))
 
 		// Check auto response
-		if opts&hotline.UserOptAutoResponse != 0 {
+		if opts.Has(hotline.UserOptAutoResponse) {
 			cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 		} else {
 			cc.SetAutoReply([]byte{})

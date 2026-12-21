@@ -205,9 +205,9 @@ func (f *File) Delete() error {
 
 func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 	var dataSize uint32
-	var mTime hotline.Time
+	var mTime hotline.FileTime
 
-	ft := hotline.DefaultFileType
+	ft := hotline.FileTypeFromFilename("") // a text file, until the file is found
 
 	fileInfo, err := f.fs.Stat(f.dataPath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -219,12 +219,12 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 			return nil, err
 		}
 		if err == nil {
-			mTime = hotline.NewTime(fileInfo.ModTime())
+			mTime = hotline.NewFileTime(fileInfo.ModTime())
 			dataSize = uint32(fileInfo.Size() - f.dataOffset)
 			ft, _ = fileTypeFromInfo(fileInfo)
 		}
 	} else {
-		mTime = hotline.NewTime(fileInfo.ModTime())
+		mTime = hotline.NewFileTime(fileInfo.ModTime())
 		dataSize = uint32(fileInfo.Size() - f.dataOffset)
 		ft, _ = fileTypeFromInfo(fileInfo)
 	}
@@ -250,8 +250,8 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 	} else {
 		f.Ffo.FlatFileInformationFork = hotline.FlatFileInformationFork{
 			Platform:         hotline.PlatformAMAC, // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
-			TypeSignature:    [4]byte([]byte(ft.TypeCode)),
-			CreatorSignature: [4]byte([]byte(ft.CreatorCode)),
+			TypeSignature:    ft.TypeCode,
+			CreatorSignature: ft.CreatorCode,
 			PlatformFlags:    0x00000100, // TODO: What is this?
 			CreateDate:       mTime,      // some filesystems don't support createTime
 			ModifyDate:       mTime,

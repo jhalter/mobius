@@ -208,7 +208,7 @@ func writeMoveTestItem(t *testing.T, dir, name string, isDir bool, content strin
 		files[filepath.Join(dir, name)] = []byte(content)
 		files[filepath.Join(dir, name+IncompleteFileSuffix)] = []byte(content + " partial")
 		files[filepath.Join(dir, ".rsrc_"+name)] = []byte(content + " resource")
-		info := hotline.NewFlatFileInformationFork(name, [8]byte{}, "TEXT", "TEXT")
+		info := hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
 		require.NoError(t, info.SetComment([]byte(content)))
 		data, err := info.MarshalBinary()
 		require.NoError(t, err)

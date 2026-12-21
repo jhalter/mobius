@@ -3,7 +3,6 @@ package mobius
 import (
 	"testing"
 
-	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -45,7 +44,7 @@ func TestFileTransferProgressLargeSizes(t *testing.T) {
 				Server:                &Server{FileTransferMgr: NewMemFileTransferMgr()},
 				ClientFileTransferMgr: NewClientFileTransferMgr(),
 			}
-			ft := cc.NewFileTransfer(hotline.FileUpload, "", []byte("large"), nil, tc.size)
+			ft := cc.NewFileTransfer(FileUpload, "", []byte("large"), nil, tc.size)
 			ft.bytesSentCounter.Total = tc.total
 			assert.Equal(t, tc.size, ft.TransferSize)
 			assert.Equal(t, tc.progress, ft.percentComplete())

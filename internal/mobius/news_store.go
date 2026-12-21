@@ -55,7 +55,7 @@ type NewsFeedCategoryState struct {
 }
 
 // NewsArticle is a stored news article. Its byte arrays keep the stored YAML format: each ID is
-// four big-endian bytes, and Date is a hotline.Time.
+// four big-endian bytes, and Date is a hotline.NewsTime.
 type NewsArticle struct {
 	Title         string  `yaml:"Title"`
 	Poster        string  `yaml:"Poster"`

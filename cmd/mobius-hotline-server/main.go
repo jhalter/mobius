@@ -343,8 +343,8 @@ func warnDefaultAdminPassword(logger *slog.Logger, admin *mobius.Account) {
 	if admin == nil {
 		return
 	}
-	// Stored hashes are of the password as clients send it, obfuscated by EncodeString.
-	if bcrypt.CompareHashAndPassword([]byte(admin.Password), hotline.EncodeString([]byte(defaultAdminPassword))) == nil {
+	// Stored hashes are of the password as clients send it, obfuscated by Obfuscate.
+	if bcrypt.CompareHashAndPassword([]byte(admin.Password), hotline.Obfuscate([]byte(defaultAdminPassword))) == nil {
 		logger.Warn("The admin account still has the default password. Change it before exposing this server.", "login", admin.Login)
 	}
 }

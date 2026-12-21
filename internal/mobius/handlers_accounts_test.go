@@ -56,7 +56,7 @@ func TestHandleGetUser(t *testing.T) {
 					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserName, []byte("Guest")),
-						hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("guest"))),
+						hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("guest"))),
 						hotline.NewField(hotline.FieldUserPassword, []byte("x")),
 						hotline.NewField(hotline.FieldUserAccess, []byte{0, 0, 0, 0, 0, 0, 0, 0}),
 					},
@@ -99,7 +99,7 @@ func TestHandleGetUser(t *testing.T) {
 					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserName, []byte("Guest")),
-						hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("guest"))),
+						hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("guest"))),
 						hotline.NewField(hotline.FieldUserAccess, []byte{0, 0, 0, 0, 0, 0, 0, 0}),
 					},
 				},
@@ -221,7 +221,7 @@ func TestHandleDeleteUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranDeleteUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 				),
 			},
 			wantRes: []Transaction{
@@ -247,7 +247,7 @@ func TestHandleDeleteUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranDeleteUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 				),
 			},
 			wantRes: []Transaction{
@@ -303,7 +303,7 @@ func TestHandleDeleteUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranDeleteUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 				),
 			},
 			wantRes: []Transaction{
@@ -360,7 +360,7 @@ func TestHandleDeleteUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranDeleteUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 				),
 			},
 			wantRes: []Transaction{
@@ -443,7 +443,7 @@ func TestHandleNewUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranNewUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("userB"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("userB"))),
 					hotline.NewField(
 						hotline.FieldUserAccess,
 						func() []byte {
@@ -471,7 +471,7 @@ func TestHandleNewUser(t *testing.T) {
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
-							for i := 0; i < 64; i++ {
+							for i := hotline.Access(0); i < 64; i++ {
 								bits.Set(i)
 							}
 							return bits
@@ -490,7 +490,7 @@ func TestHandleNewUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranNewUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("userB"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("userB"))),
 					hotline.NewField(hotline.FieldUserName, []byte("User B")),
 					hotline.NewField(hotline.FieldUserPassword, []byte("pass")),
 					hotline.NewField(
@@ -532,7 +532,7 @@ func TestHandleNewUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranNewUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("userB"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("userB"))),
 					hotline.NewField(hotline.FieldUserName, []byte("User B")),
 					hotline.NewField(hotline.FieldUserPassword, []byte("pass")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
@@ -1037,7 +1037,7 @@ func TestHandleUpdateUser(t *testing.T) {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessCreateUser)
 							// Set all bits that the new account will have
-							for i := 0; i < 64; i++ {
+							for i := hotline.Access(0); i < 64; i++ {
 								bits.Set(i)
 							}
 							return bits
@@ -1151,7 +1151,7 @@ func TestHandleUpdateUser(t *testing.T) {
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							// Set all bits so privilege check passes
-							for i := 0; i < 64; i++ {
+							for i := hotline.Access(0); i < 64; i++ {
 								bits.Set(i)
 							}
 							return bits
@@ -1266,7 +1266,7 @@ func TestHandleSetUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranSetUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 					hotline.NewField(hotline.FieldUserName, []byte("Test User")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 				),
@@ -1311,7 +1311,7 @@ func TestHandleSetUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranSetUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 					hotline.NewField(hotline.FieldUserName, []byte("New Name")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 				),
@@ -1361,7 +1361,7 @@ func TestHandleSetUser(t *testing.T) {
 				},
 				t: NewTransaction(
 					hotline.TranSetUser, 1,
-					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
+					hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("testuser"))),
 					hotline.NewField(hotline.FieldUserName, []byte("New Name")),
 					hotline.NewField(hotline.FieldUserPassword, []byte("newpass")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),

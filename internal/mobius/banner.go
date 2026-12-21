@@ -103,7 +103,7 @@ func isBannerFilename(filename string) bool {
 // Data returned by ClientConn.Banner is shared and must not be modified.
 type BannerImage struct {
 	Data     []byte
-	TypeCode string
+	TypeCode hotline.FourCC
 }
 
 // SetBannerPool atomically replaces the images available to new directory-mode

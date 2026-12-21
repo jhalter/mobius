@@ -109,7 +109,7 @@ func NewDownloadQueue(maxTotal, maxPerClient int, stats Counter) *DownloadQueue 
 // queuedTransferType reports whether a transfer of this kind counts against the download limits.
 // Previews, which set the file transfer options, are left out so a quick look never waits.
 func queuedTransferType(ft *FileTransfer) bool {
-	return (ft.Type == hotline.FileDownload || ft.Type == hotline.FolderDownload) && ft.Options == nil
+	return (ft.Type == FileDownload || ft.Type == FolderDownload) && ft.Options == nil
 }
 
 // QueueDownload queues ft, a registered download, and returns its waiting count for the reply:

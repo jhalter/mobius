@@ -59,7 +59,7 @@ func (rw readWriter) Write(p []byte) (int, error) {
 func flatFileBytes(name string, data, rsrc []byte) []byte {
 	ffo := &hotline.FlattenedFileObject{
 		ForkCount:               2,
-		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.Time{}, "TEXT", "TEXT"),
+		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
 		FlatFileDataForkHeader: hotline.FlatFileForkHeader{
 			ForkType: hotline.ForkTypeDATA,
 			DataSize: uint32(len(data)),
@@ -87,7 +87,7 @@ func flatFileBytes(name string, data, rsrc []byte) []byte {
 // sent during a folder download.
 func writeInfoFork(t *testing.T, dir, name string) {
 	t.Helper()
-	info := hotline.NewFlatFileInformationFork(name, [8]byte{}, "TEXT", "TEXT")
+	info := hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
 	b, err := info.MarshalBinary()
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf(InfoForkNameTemplate, name)), b, 0644))
@@ -233,7 +233,7 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 	t.Helper()
 
 	// The server's first read is an unused pre-walk action.
-	_, err := conn.Write([]byte{0, hotline.DlFldrActionSendFile})
+	_, err := conn.Write(hotline.FolderActionSendFile.Bytes())
 	require.NoError(t, err)
 
 	var got []downloadedFile
@@ -242,14 +242,14 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 
 		if isDir {
 			// Tell the server to advance to the next item.
-			_, err = conn.Write([]byte{0, hotline.DlFldrActionNextFile})
+			_, err = conn.Write(hotline.FolderActionNextFile.Bytes())
 			require.NoError(t, err)
 			got = append(got, downloadedFile{name: name, dir: true})
 			continue
 		}
 
 		// Request the file.
-		_, err = conn.Write([]byte{0, hotline.DlFldrActionSendFile})
+		_, err = conn.Write(hotline.FolderActionSendFile.Bytes())
 		require.NoError(t, err)
 
 		// Server sends the 4-byte transfer size, then the flattened file
@@ -279,7 +279,7 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 		}
 
 		// Tell the server to advance to the next item.
-		_, err = conn.Write([]byte{0, hotline.DlFldrActionNextFile})
+		_, err = conn.Write(hotline.FolderActionNextFile.Bytes())
 		require.NoError(t, err)
 
 		got = append(got, downloadedFile{name: name, data: data, rsrc: rsrc})
@@ -415,7 +415,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 		}()
 
 		// Pre-walk action.
-		_, err := clientConn.Write([]byte{0, hotline.DlFldrActionSendFile})
+		_, err := clientConn.Write(hotline.FolderActionSendFile.Bytes())
 		require.NoError(t, err)
 
 		name, isDir := readFolderDownloadHeader(t, clientConn)
@@ -423,7 +423,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 		require.False(t, isDir)
 
 		// Ask to resume the file from offset 5.
-		_, err = clientConn.Write([]byte{0, hotline.DlFldrActionResumeFile})
+		_, err = clientConn.Write(hotline.FolderActionResumeFile.Bytes())
 		require.NoError(t, err)
 
 		frd := hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 5}}}
@@ -448,7 +448,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 		require.NoError(t, err)
 
 		// Advance past the (single) file so the walk completes.
-		_, err = clientConn.Write([]byte{0, hotline.DlFldrActionNextFile})
+		_, err = clientConn.Write(hotline.FolderActionNextFile.Bytes())
 		require.NoError(t, err)
 
 		require.NoError(t, <-errCh)
@@ -515,11 +515,11 @@ func runFolderUploadClient(t *testing.T, conn net.Conn, items []folderUploadItem
 			continue // server Mkdir'd and told us to advance
 		}
 
-		switch action[1] {
-		case hotline.DlFldrActionNextFile:
+		switch hotline.FolderAction(binary.BigEndian.Uint16(action)) {
+		case hotline.FolderActionNextFile:
 			// Server already has this file; nothing more to send.
 			continue
-		case hotline.DlFldrActionSendFile:
+		case hotline.FolderActionSendFile:
 			base := filepath.Base(item.relPath)
 			size := u32b(len(item.data))
 			_, err = conn.Write(size[:])
@@ -655,7 +655,7 @@ func TestUploadFolderHandler(t *testing.T) {
 		// Server detects the partial file and asks to resume.
 		_, err = io.ReadFull(clientConn, action)
 		require.NoError(t, err)
-		require.Equal(t, byte(hotline.DlFldrActionResumeFile), action[1])
+		require.Equal(t, byte(hotline.FolderActionResumeFile), action[1])
 
 		// Server sends resume data (2-byte length prefix + payload); consume it.
 		resumeLen := make([]byte, 2)
@@ -693,22 +693,22 @@ func TestMemFileTransferMgr_Lifecycle(t *testing.T) {
 	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
 	cc.Server = &Server{FileTransferMgr: NewMemFileTransferMgr()}
 
-	ft := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("f"), []byte("p"), []byte{0, 0, 0, 1})
+	ft := cc.NewFileTransfer(FileDownload, "/root", []byte("f"), []byte("p"), []byte{0, 0, 0, 1})
 	require.NotNil(t, ft)
 
 	// Add assigns a random reference number and registers the transfer.
-	assert.Len(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload), 1)
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1)
 
 	got, err := cc.Server.FileTransferMgr.Claim(ft.RefNum)
 	require.NoError(t, err)
 	assert.Equal(t, ft, got)
-	assert.Len(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload), 1, "a running transfer stays in Get Info")
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1, "a running transfer stays in Get Info")
 
 	_, err = cc.Server.FileTransferMgr.Claim(ft.RefNum)
 	assert.ErrorIs(t, err, ErrTransferUnknown, "a reference number can be claimed only once")
 
 	cc.Server.FileTransferMgr.Done(ft)
-	assert.Empty(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload))
+	assert.Empty(t, cc.ClientFileTransferMgr.Get(FileDownload))
 	assert.NotPanics(t, func() { cc.Server.FileTransferMgr.Done(ft) }, "Done is idempotent")
 }
 
@@ -721,7 +721,7 @@ func TestMemFileTransferMgr_ClaimUnknown(t *testing.T) {
 func TestMemFileTransferMgr_ConcurrentClaims(t *testing.T) {
 	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
 	cc.Server = &Server{FileTransferMgr: NewMemFileTransferMgr()}
-	ft := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("f"), []byte("p"), []byte{0, 0, 0, 1})
+	ft := cc.NewFileTransfer(FileDownload, "/root", []byte("f"), []byte("p"), []byte{0, 0, 0, 1})
 
 	const claimers = 16
 	var (
@@ -752,9 +752,9 @@ func TestMemFileTransferMgr_RemovePending(t *testing.T) {
 	leaver := &ClientConn{Server: srv, ClientFileTransferMgr: NewClientFileTransferMgr()}
 	stayer := &ClientConn{Server: srv, ClientFileTransferMgr: NewClientFileTransferMgr()}
 
-	pending := leaver.NewFileTransfer(hotline.FileDownload, "/root", []byte("a"), nil, nil)
-	running := leaver.NewFileTransfer(hotline.FileDownload, "/root", []byte("b"), nil, nil)
-	other := stayer.NewFileTransfer(hotline.FileDownload, "/root", []byte("c"), nil, nil)
+	pending := leaver.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	running := leaver.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
+	other := stayer.NewFileTransfer(FileDownload, "/root", []byte("c"), nil, nil)
 	_, err := srv.FileTransferMgr.Claim(running.RefNum)
 	require.NoError(t, err)
 
@@ -762,7 +762,7 @@ func TestMemFileTransferMgr_RemovePending(t *testing.T) {
 
 	_, err = srv.FileTransferMgr.Claim(pending.RefNum)
 	assert.ErrorIs(t, err, ErrTransferUnknown, "the leaver's pending transfer is gone")
-	assert.Len(t, leaver.ClientFileTransferMgr.Get(hotline.FileDownload), 1, "only the running transfer is still listed")
+	assert.Len(t, leaver.ClientFileTransferMgr.Get(FileDownload), 1, "only the running transfer is still listed")
 	got, err := srv.FileTransferMgr.Claim(other.RefNum)
 	require.NoError(t, err, "other sessions' transfers are untouched")
 	assert.Equal(t, other, got)
@@ -775,11 +775,11 @@ func TestHandleFileTransfer_OwnerGone(t *testing.T) {
 	srv.SetBanner([]byte("banner"))
 	cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
 	srv.ClientMgr.Add(cc)
-	ft := cc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
+	ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 	srv.ClientMgr.Delete(cc.ID) // the session ends without RemovePending having run yet
 
 	var header, payload bytes.Buffer
-	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: hotline.HTXF, ReferenceNumber: ft.RefNum}))
+	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Skip the legacy transfer-close delay.
 	err = srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload})
@@ -787,7 +787,7 @@ func TestHandleFileTransfer_OwnerGone(t *testing.T) {
 	assert.ErrorIs(t, err, errFileTransferReference)
 	assert.ErrorIs(t, err, ErrTransferOwnerGone)
 	assert.Empty(t, payload.Bytes())
-	assert.Empty(t, cc.ClientFileTransferMgr.Get(hotline.BannerDownload))
+	assert.Empty(t, cc.ClientFileTransferMgr.Get(BannerDownload))
 }
 
 // A reference number already pending is never reused: Add draws again.
@@ -801,8 +801,8 @@ func TestMemFileTransferMgr_AddRetriesCollisions(t *testing.T) {
 	cc := &ClientConn{ClientFileTransferMgr: NewClientFileTransferMgr()}
 	cc.Server = &Server{FileTransferMgr: ftm}
 
-	first := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("a"), nil, nil)
-	second := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("b"), nil, nil)
+	first := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	second := cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
 
 	assert.Equal(t, [4]byte{1, 1, 1, 1}, first.RefNum)
 	assert.Equal(t, [4]byte{2, 2, 2, 2}, second.RefNum)
@@ -829,8 +829,8 @@ func newExpiryTestMgr() (*MemFileTransferMgr, *fakeClock, *ClientConn) {
 func TestMemFileTransferMgr_ExpiresAfterFiveMinutes(t *testing.T) {
 	ftm, clock, cc := newExpiryTestMgr()
 
-	prompt := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("a"), nil, nil)
-	late := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("b"), nil, nil)
+	prompt := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
+	late := cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
 
 	clock.advance(5*time.Minute - time.Second)
 	got, err := ftm.Claim(prompt.RefNum)
@@ -840,7 +840,7 @@ func TestMemFileTransferMgr_ExpiresAfterFiveMinutes(t *testing.T) {
 	clock.advance(time.Second)
 	_, err = ftm.Claim(late.RefNum)
 	assert.ErrorIs(t, err, ErrTransferExpired)
-	assert.Len(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload), 1, "the expired transfer left Get Info; the claimed one stays until Done")
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1, "the expired transfer left Get Info; the claimed one stays until Done")
 
 	_, err = ftm.Claim(late.RefNum)
 	assert.ErrorIs(t, err, ErrTransferUnknown, "an expired number is gone")
@@ -851,31 +851,31 @@ func TestMemFileTransferMgr_SweepsExpired(t *testing.T) {
 	ftm, clock, cc := newExpiryTestMgr()
 	ftm.ttl = 10 * time.Second
 
-	abandoned := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("a"), nil, nil)
+	abandoned := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
 
 	// Expired, but less than the sweep interval after the last sweep: still present.
 	clock.advance(30 * time.Second)
-	cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("b"), nil, nil)
+	cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil)
 	assert.Contains(t, ftm.fileTransfers, FileTransferID(abandoned.RefNum), "sweeps run at most once a minute")
 
 	clock.advance(31 * time.Second)
-	cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("c"), nil, nil)
+	cc.NewFileTransfer(FileDownload, "/root", []byte("c"), nil, nil)
 	assert.NotContains(t, ftm.fileTransfers, FileTransferID(abandoned.RefNum))
 	assert.Len(t, ftm.fileTransfers, 1, "only the newest transfer is still pending")
-	assert.Len(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload), 1, "swept transfers leave Get Info")
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 1, "swept transfers leave Get Info")
 }
 
 // A transfer in progress is not cut off by expiry: only the wait for the connection is timed.
 func TestMemFileTransferMgr_ClaimedTransfersDoNotExpire(t *testing.T) {
 	ftm, clock, cc := newExpiryTestMgr()
 
-	running := cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("a"), nil, nil)
+	running := cc.NewFileTransfer(FileDownload, "/root", []byte("a"), nil, nil)
 	_, err := ftm.Claim(running.RefNum)
 	require.NoError(t, err)
 
 	clock.advance(time.Hour)
-	cc.NewFileTransfer(hotline.FileDownload, "/root", []byte("b"), nil, nil) // triggers a sweep
-	assert.Len(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload), 2, "the running transfer is still listed")
+	cc.NewFileTransfer(FileDownload, "/root", []byte("b"), nil, nil) // triggers a sweep
+	assert.Len(t, cc.ClientFileTransferMgr.Get(FileDownload), 2, "the running transfer is still listed")
 }
 
 // The transfer port refuses an expired number.
@@ -889,11 +889,11 @@ func TestHandleFileTransfer_Expired(t *testing.T) {
 	srv.FileTransferMgr = ftm
 	cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
 	srv.ClientMgr.Add(cc)
-	ft := cc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
+	ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 	clock.advance(defaultPendingTransferTTL)
 
 	var header, payload bytes.Buffer
-	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: hotline.HTXF, ReferenceNumber: ft.RefNum}))
+	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
 	err = srv.handleFileTransfer(context.Background(), readWriter{r: &header, w: &payload})
 
 	assert.ErrorIs(t, err, errFileTransferReference)

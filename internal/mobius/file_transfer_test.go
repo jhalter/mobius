@@ -13,7 +13,7 @@ func TestFileTransfer_String(t *testing.T) {
 		FileName         []byte
 		FilePath         []byte
 		refNum           [4]byte
-		Type             hotline.FileTransferType
+		Type             FileTransferType
 		TransferSize     []byte
 		FolderItemCount  int
 		fileResumeData   *hotline.FileResumeData

@@ -116,7 +116,7 @@ func TestServer_handleFileTransfer(t *testing.T) {
 					fileTransfers: map[FileTransferID]pendingTransfer{
 						{0, 0, 0, 5}: {expires: time.Now().Add(time.Hour), ft: &FileTransfer{
 							RefNum:   [4]byte{0, 0, 0, 5},
-							Type:     hotline.FileDownload,
+							Type:     FileDownload,
 							FileName: []byte("testfile-8b"),
 							FilePath: []byte{},
 							FileRoot: func() string {
@@ -128,8 +128,8 @@ func TestServer_handleFileTransfer(t *testing.T) {
 									Login: "foo",
 								},
 								ClientFileTransferMgr: ClientFileTransferMgr{
-									transfers: map[hotline.FileTransferType]map[FileTransferID]*FileTransfer{
-										hotline.FileDownload: {
+									transfers: map[FileTransferType]map[FileTransferID]*FileTransfer{
+										FileDownload: {
 											[4]byte{0, 0, 0, 5}: &FileTransfer{},
 										},
 									},

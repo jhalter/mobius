@@ -69,7 +69,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// Configure the transfer before it is registered: its reference number is claimable as soon
 	// as it is, and a failure after that would leave an unused entry behind.
 	ft := cc.NewFileTransfer(
-		hotline.FileDownload,
+		FileDownload,
 		cc.FileRoot(),
 		fileName,
 		filePath,
@@ -140,7 +140,7 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgDownloadFolder)
 	}
 
-	fileTransfer := cc.NewFileTransfer(hotline.FolderDownload, cc.FileRoot(), t.Field(hotline.FieldFileName).Data, t.Field(hotline.FieldFilePath).Data, transferSize)
+	fileTransfer := cc.NewFileTransfer(FolderDownload, cc.FileRoot(), t.Field(hotline.FieldFileName).Data, t.Field(hotline.FieldFilePath).Data, transferSize)
 
 	waiting, err := cc.QueueDownload(fileTransfer)
 	if err != nil {
@@ -277,7 +277,7 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgFileUploadConflictTemplate, string(fileName)))
 	}
 
-	ft := cc.NewFileTransfer(hotline.FileUpload, cc.FileRoot(), fileName, filePath, transferSize)
+	ft := cc.NewFileTransfer(FileUpload, cc.FileRoot(), fileName, filePath, transferSize)
 
 	replyT := cc.NewReply(t, hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]))
 
@@ -313,7 +313,7 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 //   - 107 Reference number  Used later for transfer
 //   - 108 Transfer size     Size of data to be downloaded
 func HandleDownloadBanner(cc *ClientConn, t *Transaction) (res []Transaction) {
-	ft := cc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
+	ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 
 	return append(res, cc.NewReply(t,
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),

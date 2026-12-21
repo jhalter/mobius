@@ -176,7 +176,7 @@ func TestConnectionLoggingSession(t *testing.T) {
 			assert.Equal(t, float64(2), closed["requests_handled"])
 			assert.Equal(t, "truncated_transaction", closed["reason"])
 			assert.NotContains(t, string(output.written()), "secret-password")
-			assert.NotContains(t, string(output.written()), string(hotline.EncodeString([]byte("secret-password"))))
+			assert.NotContains(t, string(output.written()), string(hotline.Obfuscate([]byte("secret-password"))))
 		})
 	}
 }

@@ -24,11 +24,11 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 	require.NoError(t, os.Symlink(box, filepath.Join(files, "Shortcuts", "box")))
 
 	var access hotline.AccessBitmap
-	for _, bit := range []int{hotline.AccessDownloadFile, hotline.AccessRenameFolder, hotline.AccessRenameFile,
+	for _, bit := range []hotline.Access{hotline.AccessDownloadFile, hotline.AccessRenameFolder, hotline.AccessRenameFile,
 		hotline.AccessMoveFile, hotline.AccessMoveFolder, hotline.AccessNoAgreement} {
 		access.Set(bit)
 	}
-	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("organiser", "Organiser", string(hotline.EncodeString([]byte("pw"))), access)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("organiser", "Organiser", string(hotline.Obfuscate([]byte("pw"))), access)))
 	c := connectE2E(t, s.addr, "organiser", "pw")
 
 	refused := func(t *testing.T, reply hotline.Transaction) {

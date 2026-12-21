@@ -117,7 +117,7 @@ func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 	assert.Contains(t, root.Data, "Download: https://morphing.cloud/afterglow/Afterglow-v1.0rc4.zip")
 	assert.NotContains(t, root.Data, "<h3>")
 	expectedTime := time.Date(2026, time.August, 22, 18, 9, 55, 0, time.FixedZone("appcast", -7*60*60))
-	assert.True(t, hotline.Time(root.Date).NewsTime().Equal(expectedTime))
+	assert.True(t, hotline.NewsTime(root.Date).Time().Equal(expectedTime))
 
 	// Imported roots are completely ordinary: local roots, replies, and deletion
 	// all use the conventional manager.

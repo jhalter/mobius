@@ -73,8 +73,8 @@ func TestDropBoxReadPermissions(t *testing.T) {
 			require.NotZero(t, reply[0].ErrorCode)
 			require.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply[0].Field(hotline.FieldError).Data))
 			require.Empty(t, reply[0].Field(hotline.FieldRefNum).Data)
-			require.Empty(t, cc.ClientFileTransferMgr.Get(hotline.FileDownload))
-			require.Empty(t, cc.ClientFileTransferMgr.Get(hotline.FolderDownload))
+			require.Empty(t, cc.ClientFileTransferMgr.Get(FileDownload))
+			require.Empty(t, cc.ClientFileTransferMgr.Get(FolderDownload))
 
 			cc.Account.Access.Set(hotline.AccessViewDropBoxes)
 			reply = tc.handler(cc, &tr)
@@ -121,7 +121,7 @@ func TestDropBoxParentAndUploads(t *testing.T) {
 func dropBoxManager(t *testing.T) *ClientConn {
 	t.Helper()
 	cc := dropBoxClient(t)
-	for _, bit := range []int{
+	for _, bit := range []hotline.Access{
 		hotline.AccessRenameFile, hotline.AccessRenameFolder, hotline.AccessMoveFile, hotline.AccessMoveFolder,
 		hotline.AccessDeleteFile, hotline.AccessDeleteFolder, hotline.AccessMakeAlias,
 		hotline.AccessSetFileComment, hotline.AccessSetFolderComment,
@@ -248,8 +248,8 @@ func TestDropBoxPermissionRevokedBeforeTransfer(t *testing.T) {
 	cc.Account.Access.Set(hotline.AccessDownloadFolder)
 	downloadOnly := cc.Account.Access
 	cc.Account.Access.Set(hotline.AccessViewDropBoxes)
-	file := cc.NewFileTransfer(hotline.FileDownload, "share", []byte("doc"), encodeFilePath("Drop Box"), nil)
-	folder := cc.NewFileTransfer(hotline.FolderDownload, "share", []byte("Drop Box"), nil, nil)
+	file := cc.NewFileTransfer(FileDownload, "share", []byte("doc"), encodeFilePath("Drop Box"), nil)
+	folder := cc.NewFileTransfer(FolderDownload, "share", []byte("Drop Box"), nil, nil)
 	cc.SetAccountAccess(downloadOnly)
 	var out bytes.Buffer
 	err := DownloadHandler(&out, "share/Drop Box/doc", file, store, slog.Default(), true)

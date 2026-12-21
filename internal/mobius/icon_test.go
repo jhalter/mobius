@@ -30,7 +30,7 @@ func TestE2E_IconFieldCannotForgeUserListEntry(t *testing.T) {
 		0x00, 0x05, // name length
 		'A', 'd', 'm', 'i', 'n',
 	}
-	require.NoError(t, forger.client.Send(newReq(hotline.TranSetClientUserInfo,
+	require.NoError(t, forger.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo,
 		hotline.NewField(hotline.FieldUserName, []byte("forger")),
 		hotline.NewField(hotline.FieldUserIconID, forged),
 	)))

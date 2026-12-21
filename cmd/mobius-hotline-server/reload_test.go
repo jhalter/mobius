@@ -184,7 +184,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte(hotline.ServerHandshake), reply)
 	reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranLogin,
-		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("guest"))),
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("guest"))),
 		hotline.NewField(hotline.FieldUserPassword, nil)))
 	checkSession := func() {
 		t.Helper()
@@ -202,7 +202,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	}
 	clients := srv.ClientMgr.List()
 	require.Len(t, clients, 1)
-	transfer := clients[0].NewFileTransfer(hotline.FolderDownload, fileRoot, []byte("batch"), nil, []byte{0, 0, 0, 0})
+	transfer := clients[0].NewFileTransfer(mobius.FolderDownload, fileRoot, []byte("batch"), nil, []byte{0, 0, 0, 0})
 	xfer, err := dialReloadTLS(addresses[1], "127.0.0.1", roots)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = xfer.Close() })
@@ -215,7 +215,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	downloadNext := func(index int) {
 		t.Helper()
 		require.NoError(t, xfer.SetDeadline(time.Now().Add(5*time.Second)))
-		_, err := xfer.Write([]byte{0, hotline.DlFldrActionNextFile})
+		_, err := xfer.Write(hotline.FolderActionNextFile.Bytes())
 		require.NoError(t, err)
 		var headerSize [2]byte
 		_, err = io.ReadFull(xfer, headerSize[:])
@@ -223,7 +223,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 		header := make([]byte, binary.BigEndian.Uint16(headerSize[:]))
 		_, err = io.ReadFull(xfer, header)
 		require.NoError(t, err)
-		_, err = xfer.Write([]byte{0, hotline.DlFldrActionSendFile})
+		_, err = xfer.Write(hotline.FolderActionSendFile.Bytes())
 		require.NoError(t, err)
 		var size [4]byte
 		_, err = io.ReadFull(xfer, size[:])
@@ -276,7 +276,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	checkReloadCertificate(t, addresses, roots, third.cert)
 	checkSession()
 	downloadNext(4)
-	_, err = xfer.Write([]byte{0, hotline.DlFldrActionNextFile})
+	_, err = xfer.Write(hotline.FolderActionNextFile.Bytes())
 	require.NoError(t, err)
 	assert.Equal(t, 4, otherReloads, "a failed certificate reload must not skip other reloaders")
 	assert.Equal(t, first.cert.Raw, session.ConnectionState().PeerCertificates[0].Raw)

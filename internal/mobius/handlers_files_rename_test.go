@@ -88,7 +88,7 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 					files[oldName] = "data fork"
 					files[oldName+IncompleteFileSuffix] = "partial data"
 					files[".rsrc_"+oldName] = "resource fork"
-					info := hotline.NewFlatFileInformationFork(oldName, [8]byte{}, "TEXT", "TEXT")
+					info := hotline.NewFlatFileInformationFork(oldName, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
 					data, err := info.MarshalBinary()
 					require.NoError(t, err)
 					files[".info_"+oldName] = string(data)
@@ -137,7 +137,7 @@ func newRenameTestClient(t *testing.T, root, encoding string) *ClientConn {
 	cc := srv.NewClientConn(nil, "127.0.0.1:1")
 	cc.Logger = srv.Logger
 	cc.Account = &Account{FileRoot: root}
-	for _, access := range []int{hotline.AccessRenameFile, hotline.AccessRenameFolder, hotline.AccessSetFileComment, hotline.AccessSetFolderComment} {
+	for _, access := range []hotline.Access{hotline.AccessRenameFile, hotline.AccessRenameFolder, hotline.AccessSetFileComment, hotline.AccessSetFolderComment} {
 		cc.Account.Access.Set(access)
 	}
 	return cc

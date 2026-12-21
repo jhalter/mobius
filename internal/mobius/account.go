@@ -73,7 +73,7 @@ func (a *Account) HasPassword() bool {
 func (a *Account) Read(p []byte) (int, error) {
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldUserName, []byte(a.Name)),
-		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte(a.Login))),
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(a.Login))),
 		hotline.NewField(hotline.FieldUserAccess, a.Access[:]),
 	}
 

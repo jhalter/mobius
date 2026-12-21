@@ -29,11 +29,11 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 	s := startE2EServer(t)
 
 	var modAccess hotline.AccessBitmap
-	for _, bit := range []int{hotline.AccessModifyUser, hotline.AccessDeleteUser, hotline.AccessCreateUser, hotline.AccessOpenUser, hotline.AccessNoAgreement} {
+	for _, bit := range []hotline.Access{hotline.AccessModifyUser, hotline.AccessDeleteUser, hotline.AccessCreateUser, hotline.AccessOpenUser, hotline.AccessNoAgreement} {
 		modAccess.Set(bit)
 	}
 	modPass := "mod-pw"
-	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mod", "Moderator", string(hotline.EncodeString([]byte(modPass))), modAccess)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mod", "Moderator", string(hotline.Obfuscate([]byte(modPass))), modAccess)))
 	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("weak", "Weak", "", hotline.AccessBitmap{})))
 
 	adminFile := filepath.Join(s.cfgDir, "Users", e2eAdminLogin+".yaml")
@@ -46,12 +46,12 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 	mod := connectE2E(t, s.addr, "mod", modPass)
 
 	var everything hotline.AccessBitmap
-	for i := 0; i <= hotline.AccessSendPrivMsg; i++ {
+	for i := hotline.Access(0); i <= hotline.AccessSendPrivMsg; i++ {
 		everything.Set(i)
 	}
 	setUser := func(login string, access hotline.AccessBitmap, password []byte) hotline.Transaction {
 		return mod.roundTrip(newReq(hotline.TranSetUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte(login))),
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))),
 			hotline.NewField(hotline.FieldUserName, []byte(login)),
 			hotline.NewField(hotline.FieldUserPassword, password),
 			hotline.NewField(hotline.FieldUserAccess, access[:]),
@@ -92,11 +92,11 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 
 	t.Run("cannot delete a more privileged account", func(t *testing.T) {
 		reply := mod.roundTrip(newReq(hotline.TranDeleteUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte(e2eAdminLogin)))))
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(e2eAdminLogin)))))
 		assert.True(t, isError(reply))
 
 		deleteBlock := []byte{0x00, 0x01, 0x00, 0x65}
-		encoded := hotline.EncodeString([]byte(e2eAdminLogin))
+		encoded := hotline.Obfuscate([]byte(e2eAdminLogin))
 		deleteBlock = append(deleteBlock, 0x00, byte(len(encoded)))
 		deleteBlock = append(deleteBlock, encoded...)
 		reply = mod.roundTrip(newReq(hotline.TranUpdateUser, hotline.NewField(hotline.FieldData, deleteBlock)))
@@ -121,7 +121,7 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 		for _, target := range []string{"../config", `..\config`, "a/b"} {
 			assert.True(t, isError(updateUser("weak", target, hotline.AccessBitmap{})), target)
 			reply := mod.roundTrip(newReq(hotline.TranNewUser,
-				hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte(target))),
+				hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(target))),
 				hotline.NewField(hotline.FieldUserName, []byte("x")),
 				hotline.NewField(hotline.FieldUserPassword, []byte("x")),
 				hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
@@ -145,7 +145,7 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 		assert.NotNil(t, s.srv.AccountManager.Get("Weak"))
 
 		reply := mod.roundTrip(newReq(hotline.TranDeleteUser,
-			hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("Weak")))))
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("Weak")))))
 		assert.False(t, isError(reply))
 		assert.Nil(t, s.srv.AccountManager.Get("Weak"))
 	})

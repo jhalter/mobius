@@ -248,12 +248,12 @@ func TestBannerTransferSnapshot(t *testing.T) {
 			}
 			cc := &ClientConn{Server: srv, Account: &Account{Login: "guest"}, ClientFileTransferMgr: NewClientFileTransferMgr()}
 			srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
-			ft := cc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
+			ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 			srv.SetBanner(replacement)
 			srv.SetBannerPool([]BannerImage{{Data: replacement, TypeCode: "JPEG"}})
 
 			var header, payload bytes.Buffer
-			require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: hotline.HTXF, ReferenceNumber: ft.RefNum}))
+			require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // Skip the legacy transfer-close delay.
 			require.NoError(t, srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload}))

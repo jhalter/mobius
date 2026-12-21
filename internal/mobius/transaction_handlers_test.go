@@ -10,7 +10,7 @@ import (
 // Malformed client-supplied ID fields (wrong length) must produce an error reply
 // rather than panicking the handler goroutine.
 func TestHandlers_malformedIDFieldsReturnErrorReply(t *testing.T) {
-	accessWith := func(bit int) hotline.AccessBitmap {
+	accessWith := func(bit hotline.Access) hotline.AccessBitmap {
 		var bits hotline.AccessBitmap
 		bits.Set(bit)
 		return bits

@@ -356,31 +356,31 @@ func (cc *ClientConn) IP() string {
 }
 
 type ClientFileTransferMgr struct {
-	transfers map[hotline.FileTransferType]map[FileTransferID]*FileTransfer
+	transfers map[FileTransferType]map[FileTransferID]*FileTransfer
 
 	mu sync.RWMutex
 }
 
 func NewClientFileTransferMgr() ClientFileTransferMgr {
 	return ClientFileTransferMgr{
-		transfers: map[hotline.FileTransferType]map[FileTransferID]*FileTransfer{
-			hotline.FileDownload:   {},
-			hotline.FileUpload:     {},
-			hotline.FolderDownload: {},
-			hotline.FolderUpload:   {},
-			hotline.BannerDownload: {},
+		transfers: map[FileTransferType]map[FileTransferID]*FileTransfer{
+			FileDownload:   {},
+			FileUpload:     {},
+			FolderDownload: {},
+			FolderUpload:   {},
+			BannerDownload: {},
 		},
 	}
 }
 
-func (cftm *ClientFileTransferMgr) Add(ftType hotline.FileTransferType, ft *FileTransfer) {
+func (cftm *ClientFileTransferMgr) Add(ftType FileTransferType, ft *FileTransfer) {
 	cftm.mu.Lock()
 	defer cftm.mu.Unlock()
 
 	cftm.transfers[ftType][ft.RefNum] = ft
 }
 
-func (cftm *ClientFileTransferMgr) Get(ftType hotline.FileTransferType) []FileTransfer {
+func (cftm *ClientFileTransferMgr) Get(ftType FileTransferType) []FileTransfer {
 	cftm.mu.Lock()
 	defer cftm.mu.Unlock()
 
@@ -394,7 +394,7 @@ func (cftm *ClientFileTransferMgr) Get(ftType hotline.FileTransferType) []FileTr
 	return transfers
 }
 
-func (cftm *ClientFileTransferMgr) Delete(ftType hotline.FileTransferType, id FileTransferID) {
+func (cftm *ClientFileTransferMgr) Delete(ftType FileTransferType, id FileTransferID) {
 	cftm.mu.Lock()
 	defer cftm.mu.Unlock()
 
@@ -462,7 +462,7 @@ func (cc *ClientConn) Authenticate(login string, password []byte) bool {
 }
 
 // Authorize checks if the user account has the specified permission
-func (cc *ClientConn) Authorize(access int) bool {
+func (cc *ClientConn) Authorize(access hotline.Access) bool {
 	cc.mu.RLock()
 	defer cc.mu.RUnlock()
 
@@ -585,10 +585,10 @@ func (cc *ClientConn) String() string {
 		account.Name,
 		account.Login,
 		cc.RemoteAddr,
-		formatDownloadList(started(cc.ClientFileTransferMgr.Get(hotline.FileDownload))),
-		formatDownloadList(started(cc.ClientFileTransferMgr.Get(hotline.FolderDownload))),
-		formatDownloadList(cc.ClientFileTransferMgr.Get(hotline.FileUpload)),
-		formatDownloadList(cc.ClientFileTransferMgr.Get(hotline.FolderUpload)),
+		formatDownloadList(started(cc.ClientFileTransferMgr.Get(FileDownload))),
+		formatDownloadList(started(cc.ClientFileTransferMgr.Get(FolderDownload))),
+		formatDownloadList(cc.ClientFileTransferMgr.Get(FileUpload)),
+		formatDownloadList(cc.ClientFileTransferMgr.Get(FolderUpload)),
 		formatDownloadList(waiting),
 	)
 

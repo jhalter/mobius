@@ -13,13 +13,13 @@ import (
 func accountUpdateField(t *testing.T, oldLogin, newLogin string, access hotline.AccessBitmap) hotline.Field {
 	t.Helper()
 	fields := []hotline.Field{
-		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte(newLogin))),
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(newLogin))),
 		hotline.NewField(hotline.FieldUserName, []byte("Updated account")),
 		hotline.NewField(hotline.FieldUserPassword, []byte{0}),
 		hotline.NewField(hotline.FieldUserAccess, access[:]),
 	}
 	if oldLogin != newLogin {
-		fields = append(fields, hotline.NewField(hotline.FieldData, hotline.EncodeString([]byte(oldLogin))))
+		fields = append(fields, hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte(oldLogin))))
 	}
 	block := make([]byte, 2)
 	binary.BigEndian.PutUint16(block, uint16(len(fields)))
