@@ -23,7 +23,10 @@ func TestCopyDir(t *testing.T) {
 	err := copyDir("mobius/config", dstDir)
 	require.NoError(t, err)
 
-	// Verify some expected files exist (based on the embedded config)
+	cfg, err := mobius.LoadConfig(filepath.Join(dstDir, "config.yaml"))
+	require.NoError(t, err)
+
+	// Check the banner referenced by the generated server configuration.
 	expectedFiles := []string{
 		"config.yaml",
 		"Agreement.txt",
@@ -31,7 +34,7 @@ func TestCopyDir(t *testing.T) {
 		"ThreadedNews.yaml",
 		"Users/admin.yaml",
 		"Users/guest.yaml",
-		"banner.jpg",
+		cfg.BannerFile,
 	}
 
 	for _, expectedFile := range expectedFiles {
