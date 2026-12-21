@@ -247,3 +247,25 @@ func TestLoadConfig_NegativeLimitsRejected(t *testing.T) {
 		})
 	}
 }
+
+func writeTestConfig(t *testing.T, extra string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("Name: Test\nDescription: Test\nFileRoot: files\n"+extra), 0644))
+	return path
+}
+
+func TestLoadConfig_BannerURL(t *testing.T) {
+	for _, ok := range []string{"", "https://example.com/", "http://example.com/a?b=c%20d"} {
+		config, err := LoadConfig(writeTestConfig(t, "BannerURL: \""+ok+"\"\n"))
+		require.NoError(t, err, ok)
+		assert.Equal(t, ok, config.BannerURL)
+	}
+	for _, bad := range []string{
+		"example.com", "/page", "ftp://example.com/", "javascript:alert(1)", "https://example.com/a b",
+		"https://example.com/é", "https://example.com/" + strings.Repeat("a", 255),
+	} {
+		_, err := LoadConfig(writeTestConfig(t, "BannerURL: \""+bad+"\"\n"))
+		assert.ErrorContains(t, err, "BannerURL", bad)
+	}
+}

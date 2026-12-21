@@ -20,6 +20,10 @@ BannerFile: "banner.gif"
 # keep their image. Restart after changing these config settings.
 # BannerDirectory: "banners"
 
+# Optional web page that clicking the banner opens in Hotline clients that support it.
+# An absolute http or https URL of at most 255 ASCII characters; "" for no link.
+BannerURL: "https://morphing.cloud/mobius"
+
 # Path to the Files directory, by default in a subdirectory of the config root named Files
 FileRoot: Files
 

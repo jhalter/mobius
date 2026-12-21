@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -32,6 +33,9 @@ func LoadConfig(path string) (*Config, error) {
 	if err := normalizeNewsFeedConfig(&config); err != nil {
 		return nil, err
 	}
+	if err := validateBannerURL(config.BannerURL); err != nil {
+		return nil, err
+	}
 
 	validate := validator.New()
 	if err = validate.RegisterValidation("bannerext", func(fl validator.FieldLevel) bool {
@@ -58,6 +62,28 @@ func LoadConfig(path string) (*Config, error) {
 	// FileRoot is returned verbatim: it is a path within the selected file store's namespace, so
 	// only the caller knows how to resolve it (e.g. against the config dir for the OS backend).
 	return &config, nil
+}
+
+// maxBannerURLLength is the longest string that classic clients, which use Pascal strings, can hold.
+const maxBannerURLLength = 255
+
+// validateBannerURL accepts an empty URL, or an absolute HTTP or HTTPS one that needs no text
+// encoding to send to clients.
+func validateBannerURL(s string) error {
+	if s == "" {
+		return nil
+	}
+	if len(s) > maxBannerURLLength {
+		return fmt.Errorf("BannerURL must be at most %d characters", maxBannerURLLength)
+	}
+	if strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
+		return errors.New("BannerURL must contain only printable ASCII characters, without spaces; percent-encode others")
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("BannerURL must be an absolute HTTP or HTTPS URL")
+	}
+	return nil
 }
 
 func normalizeNewsFeedConfig(config *Config) error {
@@ -114,6 +140,7 @@ type Config struct {
 	Description               string           `yaml:"Description" validate:"required,max=200"`            // Description used for Tracker registration
 	BannerFile                string           `yaml:"BannerFile" validate:"omitempty,bannerext"`          // Path to Banner jpg or gif
 	BannerDirectory           string           `yaml:"BannerDirectory"`                                    // Optional local directory of banners, selected per session
+	BannerURL                 string           `yaml:"BannerURL"`                                          // Optional web page that clicking the banner opens
 	FileRoot                  string           `yaml:"FileRoot" validate:"required"`                       // Path to Files
 	EnableTrackerRegistration bool             `yaml:"EnableTrackerRegistration"`                          // Toggle Tracker Registration
 	Trackers                  []string         `yaml:"Trackers" validate:"dive,hostname_port"`             // List of trackers that the server should register with

@@ -41,6 +41,22 @@ If the directory is missing, unreadable, or contains no usable images, the serve
 and uses `BannerFile`. `BannerFile` can be omitted in directory mode if no fallback is wanted. If
 neither source can be loaded, startup fails.
 
+## Linking the banner to a web page
+
+To have the banner open a web page when a user clicks it, set `BannerURL`:
+
+```yaml
+BannerURL: "https://example.com/"
+```
+
+A new configuration directory links to the Mobius home page, `https://morphing.cloud/mobius`.
+Change it to your own page, or set it to `""` for no link. A configuration without the setting has
+no link.
+
+The URL must be an absolute `http` or `https` URL of at most 255 ASCII characters. Percent-encode any
+others. The link applies to every banner, in both modes, and is sent only when there is a banner
+to show. What a client does with it is up to the client.
+
 ## Changing banners on a running server
 
 After adding, removing, or replacing images, send `SIGHUP` or use
@@ -51,5 +67,5 @@ After adding, removing, or replacing images, send `SIGHUP` or use
 - Single-file mode uses the refreshed banner for later download requests.
 - Downloads already requested always finish with the bytes and size captured for that transfer.
 
-Restart the server after changing `BannerDirectory` or `BannerFile` in `config.yaml`. There is no
+Restart the server after changing `BannerDirectory`, `BannerFile`, or `BannerURL` in `config.yaml`. There is no
 automatic directory watching or timed rotation.

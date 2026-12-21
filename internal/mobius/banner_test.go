@@ -268,3 +268,24 @@ func TestBannerTransferSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleTranAgreed_BannerURL(t *testing.T) {
+	const link = "https://example.com/"
+	bannerFields := func(config Config) []hotline.Field {
+		srv := &Server{Config: config, ClientMgr: NewMemClientMgr(), Logger: NewTestLogger()}
+		cc := &ClientConn{Server: srv, Account: &Account{}, Logger: NewTestLogger()}
+		req := NewTransaction(hotline.TranAgreed, 0)
+		for _, tran := range HandleTranAgreed(cc, &req) {
+			if tran.Type == hotline.TranServerBanner {
+				return tran.Fields
+			}
+		}
+		return nil
+	}
+
+	assert.Equal(t, []hotline.Field{
+		hotline.NewField(hotline.FieldBannerType, []byte("JPEG")),
+		hotline.NewField(hotline.FieldBannerURL, []byte(link)),
+	}, bannerFields(Config{BannerFile: "banner.jpg", BannerURL: link}))
+	assert.Empty(t, bannerFields(Config{BannerURL: link}), "a link needs a banner")
+}
