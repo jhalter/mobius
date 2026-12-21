@@ -27,36 +27,6 @@ BannerDirectory: banners
 	}
 }
 
-func TestLoadConfig_InvalidBannerFileExtension(t *testing.T) {
-	// Create a temporary directory for test files
-	tmpDir := t.TempDir()
-
-	// Create a test config file with an invalid banner file extension
-	configContent := `
-Name: "Test Server"
-Description: "Test Description"
-BannerFile: "banner.png"
-FileRoot: "files"
-`
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
-		t.Fatalf("Failed to write config file: %v", err)
-	}
-
-	// Attempt to load the config
-	_, err := LoadConfig(configPath)
-
-	// Verify that we get the improved error message
-	if err == nil {
-		t.Fatal("Expected error for invalid banner file extension, got nil")
-	}
-
-	expectedMsg := "BannerFile must have a .jpg, .jpeg, or .gif extension (got: banner.png)"
-	if !strings.Contains(err.Error(), expectedMsg) {
-		t.Errorf("Expected error message to contain %q, got: %v", expectedMsg, err)
-	}
-}
-
 // TestLoadConfig_FileRootKeptVerbatim guards against LoadConfig resolving FileRoot to a host
 // filesystem path.  FileRoot is a path within the selected file store's namespace; rewriting it to
 // a local absolute path here would leak the host's directory layout into object-store keys.

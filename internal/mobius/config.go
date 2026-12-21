@@ -38,25 +38,7 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	validate := validator.New()
-	if err = validate.RegisterValidation("bannerext", func(fl validator.FieldLevel) bool {
-		filename := fl.Field().String()
-		if filename == "" {
-			return true // Allow empty since BannerFile is optional
-		}
-		return isBannerFilename(filename)
-	}); err != nil {
-		return nil, fmt.Errorf("register validation: %v", err)
-	}
-	if err = validate.Struct(config); err != nil {
-		// Check if this is a BannerFile validation error and provide a better message
-		if validationErrs, ok := err.(validator.ValidationErrors); ok {
-			for _, fieldErr := range validationErrs {
-				if fieldErr.Field() == "BannerFile" && fieldErr.Tag() == "bannerext" {
-					return nil, fmt.Errorf("BannerFile must have a .jpg, .jpeg, or .gif extension (got: %s)", config.BannerFile)
-				}
-			}
-		}
+	if err := validator.New().Struct(config); err != nil {
 		return nil, fmt.Errorf("validate config: %v", err)
 	}
 
@@ -139,7 +121,7 @@ func (c *NewsFeedConfig) UnmarshalYAML(value *yaml.Node) error {
 type Config struct {
 	Name                      string           `yaml:"Name" validate:"required,max=50"`                    // Name used for Tracker registration
 	Description               string           `yaml:"Description" validate:"required,max=200"`            // Description used for Tracker registration
-	BannerFile                string           `yaml:"BannerFile" validate:"omitempty,bannerext"`          // Path to Banner jpg or gif
+	BannerFile                string           `yaml:"BannerFile"`                                         // Path to Banner jpg or gif
 	BannerDirectory           string           `yaml:"BannerDirectory"`                                    // Optional local directory of banners, selected per session
 	BannerURL                 string           `yaml:"BannerURL"`                                          // Optional web page that clicking the banner opens
 	FileRoot                  string           `yaml:"FileRoot" validate:"required"`                       // Path to Files

@@ -3,6 +3,7 @@ package mobius
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -36,34 +37,62 @@ func (r *BannerReloader) Reload() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.bannerDirectory == "" {
-		data, err := os.ReadFile(path.Join(r.configDir, r.bannerFile))
-		if err != nil {
-			return err
+	if r.bannerDirectory != "" {
+		dir := r.bannerDirectory
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(r.configDir, dir)
 		}
-		r.server.SetBanner(data)
-		return nil
-	}
-
-	dir := r.bannerDirectory
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(r.configDir, dir)
-	}
-	images, err := r.loadDirectory(dir)
-	if err != nil {
-		r.server.Logger.Warn("Unable to load banner directory", "directory", dir, "err", err, "fallback", r.bannerFile)
+		images, err := r.loadDirectory(dir)
+		if err == nil {
+			r.server.SetBannerPool(images)
+			return nil
+		}
 		if r.bannerFile == "" {
 			return fmt.Errorf("load banner directory: %w; BannerFile fallback is not configured", err)
 		}
-		// Keep the existing BannerFile path semantics, including for fallback.
-		data, fallbackErr := os.ReadFile(path.Join(r.configDir, r.bannerFile))
-		if fallbackErr != nil {
-			return fmt.Errorf("load banner directory: %w; BannerFile fallback: %w", err, fallbackErr)
-		}
-		images = []BannerImage{{Data: data, TypeCode: hotline.FileTypeFromFilename(r.bannerFile).TypeCode}}
+		r.server.Logger.Warn("Unable to load banner directory", "directory", dir, "err", err, "fallback", r.bannerFile)
 	}
-	r.server.SetBannerPool(images)
+
+	if r.bannerFile == "" {
+		return fmt.Errorf("no banner configured")
+	}
+	if !isBannerFilename(r.bannerFile) {
+		return fmt.Errorf("BannerFile must have a .jpg, .jpeg, or .gif extension (got: %s)", r.bannerFile)
+	}
+	image, err := readBannerFile(path.Join(r.configDir, r.bannerFile))
+	if err != nil {
+		return err
+	}
+	r.SetBanner(image)
 	return nil
+}
+
+// SetBanner publishes a single image in the configured mode. Directory-mode
+// sessions keep their selection even when the directory becomes available.
+func (r *BannerReloader) SetBanner(image BannerImage) {
+	if r.bannerDirectory != "" {
+		r.server.SetBannerPool([]BannerImage{image})
+	} else {
+		r.server.setBannerImage(image)
+	}
+}
+
+const maxBannerSize = 262_140
+
+func readBannerFile(filename string) (BannerImage, error) {
+	file, err := os.Open(filename)
+	if err != nil {
+		return BannerImage{}, err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxBannerSize+1))
+	if err != nil {
+		return BannerImage{}, err
+	}
+	if len(data) == 0 || len(data) > maxBannerSize {
+		return BannerImage{}, fmt.Errorf("%s must contain 1 to %d bytes", filename, maxBannerSize)
+	}
+	return BannerImage{Data: data, TypeCode: hotline.FileTypeFromFilename(filename).TypeCode}, nil
 }
 
 func (r *BannerReloader) loadDirectory(dir string) ([]BannerImage, error) {
@@ -77,16 +106,12 @@ func (r *BannerReloader) loadDirectory(dir string) ([]BannerImage, error) {
 			continue
 		}
 		filename := filepath.Join(dir, entry.Name())
-		data, err := os.ReadFile(filename)
+		image, err := readBannerFile(filename)
 		if err != nil {
-			r.server.Logger.Warn("Skipping unreadable banner", "file", filename, "err", err)
+			r.server.Logger.Warn("Skipping unusable banner", "file", filename, "err", err)
 			continue
 		}
-		if len(data) == 0 {
-			r.server.Logger.Warn("Skipping empty banner", "file", filename)
-			continue
-		}
-		images = append(images, BannerImage{Data: data, TypeCode: hotline.FileTypeFromFilename(entry.Name()).TypeCode})
+		images = append(images, image)
 	}
 	if len(images) == 0 {
 		return nil, fmt.Errorf("no usable .jpg, .jpeg, or .gif images in %s", dir)
@@ -129,10 +154,9 @@ func (cc *ClientConn) Banner() BannerImage {
 // selectBanner takes an index chooser so selection can be tested deterministically.
 func (cc *ClientConn) selectBanner(intN func(int) int) BannerImage {
 	if cc.Server.Config.BannerDirectory == "" {
-		return BannerImage{
-			Data:     cc.Server.Banner(),
-			TypeCode: hotline.FileTypeFromFilename(cc.Server.Config.BannerFile).TypeCode,
-		}
+		cc.Server.bannerMu.RLock()
+		defer cc.Server.bannerMu.RUnlock()
+		return cc.Server.banner
 	}
 
 	cc.mu.Lock()

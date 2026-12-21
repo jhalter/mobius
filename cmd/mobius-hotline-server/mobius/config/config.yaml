@@ -9,6 +9,8 @@ Description: A default configured Hotline server running Mobius
 #  * The standard size for a banner is 468 pixels wide and 60 pixels tall.
 #  * The banner must be saved in the same folder this file.
 #  * The banner must be a jpg or gif
+# If neither the directory nor this file provides a usable banner at startup,
+# Mobius logs a warning and serves its built-in banner.gif.
 BannerFile: "banner.gif"
 
 # Optional local directory of banners. Relative paths start at the config directory;

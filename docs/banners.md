@@ -15,6 +15,12 @@ BannerFile: "banner.gif"
 ```
 
 A new configuration directory includes an animated `banner.gif` to start from.
+If no usable banner is configured at startup, Mobius logs a warning and serves the copy
+embedded in the server. This works even when an older `config.yaml` names a missing
+`banner.jpg`. Mobius leaves the configuration directory unchanged.
+
+Banner files must be readable, nonempty, within the size limit, and have a `.jpg`, `.jpeg`,
+or `.gif` extension (case-insensitive).
 
 ## A random banner for each session
 
@@ -29,8 +35,8 @@ Create the directory and place JPEG or GIF banners inside it. Absolute directory
 accepted. Banners are always read from the local filesystem, whatever file storage backend serves
 the file library.
 
-The server loads readable, nonempty `.jpg`, `.jpeg`, and `.gif` files (case-insensitively) from
-the directory's immediate contents. Hidden files, subdirectories, and symlinks are skipped.
+The server loads banner files directly inside the directory. It skips hidden files,
+subdirectories, and symlinks.
 
 When `BannerDirectory` is set, it takes precedence over `BannerFile`. Each session gets an equally
 likely choice and keeps that image for repeat downloads. Different sessions can receive the same
@@ -38,8 +44,8 @@ image, and JPEG and GIF banners can be mixed. Images are cached in memory, so th
 determines the pool's memory use.
 
 If the directory is missing, unreadable, or contains no usable images, the server logs a warning
-and uses `BannerFile`. `BannerFile` can be omitted in directory mode if no fallback is wanted. If
-neither source can be loaded, startup fails.
+and tries `BannerFile`. If that setting is omitted or the file is unusable at startup, the server
+uses the embedded banner.
 
 ## Linking the banner to a web page
 

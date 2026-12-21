@@ -608,6 +608,7 @@ func TestHandleTranAgreed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.args.cc.Server.SetBanner([]byte("banner"))
 			gotRes := HandleTranAgreed(tt.args.cc, &tt.args.t)
 			TranAssertEqual(t, tt.wantRes, gotRes)
 		})

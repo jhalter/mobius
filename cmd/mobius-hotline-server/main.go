@@ -241,12 +241,7 @@ func main() {
 	srv.Agreement = agreement
 	reloaders = append(reloaders, namedReloader{"agreement", agreement})
 
-	reloadBanner := mobius.NewBannerReloader(*configDir, srv)
-	if err := reloadBanner.Reload(); err != nil {
-		slogger.Error("Error loading banner", "err", err)
-		os.Exit(1)
-	}
-	reloaders = append(reloaders, namedReloader{"banner", reloadBanner})
+	reloaders = append(reloaders, namedReloader{"banner", loadBanners(*configDir, srv)})
 
 	reloadFunc := newReloadFunc(reloaders, slogger)
 
@@ -320,6 +315,22 @@ func newReloadFunc(reloaders []namedReloader, logger *slog.Logger) func() {
 			}
 		}
 	}
+}
+
+// loadBanners uses the embedded GIF on startup if an upgraded configuration
+// points to a missing banner. Keep retrying the configured paths on reload.
+func loadBanners(configDir string, srv *mobius.Server) *mobius.BannerReloader {
+	loader := mobius.NewBannerReloader(configDir, srv)
+	if err := loader.Reload(); err != nil {
+		srv.Logger.Warn("Unable to load configured banner, using default banner.gif", "err", err)
+		data, err := cfgTemplate.ReadFile("mobius/config/banner.gif")
+		if err != nil {
+			srv.Logger.Warn("Unable to load embedded banner", "err", err)
+			return loader
+		}
+		loader.SetBanner(mobius.BannerImage{Data: data, TypeCode: "GIFf"})
+	}
+	return loader
 }
 
 // warnAbsoluteFileRoot flags an absolute FileRoot when an object-store backend is selected: the

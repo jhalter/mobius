@@ -39,7 +39,7 @@ func TestLoadBannerDirectory(t *testing.T) {
 		{Data: []byte("also jpeg"), TypeCode: "JPEG"},
 		{Data: []byte("gif"), TypeCode: "GIFf"},
 	}, images)
-	assert.Contains(t, logs.String(), "Skipping empty banner")
+	assert.Contains(t, logs.String(), "empty.gif")
 
 	unreadable := filepath.Join(dir, "unreadable.jpg")
 	require.NoError(t, os.WriteFile(unreadable, []byte("unreadable"), 0000))
@@ -48,7 +48,7 @@ func TestLoadBannerDirectory(t *testing.T) {
 		images, err = r.loadDirectory(dir)
 		require.NoError(t, err)
 		assert.Len(t, images, 3)
-		assert.Contains(t, logs.String(), "Skipping unreadable banner")
+		assert.Contains(t, logs.String(), "unreadable.jpg")
 	}
 
 	t.Run("skips symlinks", func(t *testing.T) {
@@ -84,7 +84,7 @@ func TestBannerReloaderFallbackAndRecovery(t *testing.T) {
 			}
 			r := NewBannerReloader(configDir, srv)
 			newSession := func() *ClientConn { return &ClientConn{Server: srv} }
-			require.ErrorContains(t, r.Reload(), "BannerFile fallback")
+			require.ErrorContains(t, r.Reload(), "fallback.gif")
 			writeTestBanner(t, configDir, "fallback.gif", "fallback")
 			require.NoError(t, r.Reload(), "missing directory uses fallback")
 			fallbackSession := newSession()
@@ -146,7 +146,7 @@ func TestBannerReloaderSingleFile(t *testing.T) {
 	r := NewBannerReloader(dir, srv)
 	require.Error(t, r.Reload())
 	cc := &ClientConn{Server: srv}
-	for _, data := range []string{"first", "replacement with different size", ""} {
+	for _, data := range []string{"first", "replacement with different size"} {
 		writeTestBanner(t, dir, "banner.jpg", data)
 		require.NoError(t, r.Reload())
 		assert.Equal(t, data, string(srv.Banner()))
@@ -154,6 +154,9 @@ func TestBannerReloaderSingleFile(t *testing.T) {
 	}
 	writeTestBanner(t, dir, "banner.jpg", "last working banner")
 	require.NoError(t, r.Reload())
+	writeTestBanner(t, dir, "banner.jpg", "")
+	require.Error(t, r.Reload())
+	assert.Equal(t, "last working banner", string(srv.Banner()))
 	require.NoError(t, os.Remove(filepath.Join(dir, "banner.jpg")))
 	require.Error(t, r.Reload())
 	assert.Equal(t, "last working banner", string(srv.Banner()))
@@ -273,6 +276,9 @@ func TestHandleTranAgreed_BannerURL(t *testing.T) {
 	const link = "https://example.com/"
 	bannerFields := func(config Config) []hotline.Field {
 		srv := &Server{Config: config, ClientMgr: NewMemClientMgr(), Logger: NewTestLogger()}
+		if config.BannerFile != "" {
+			srv.SetBanner([]byte("banner"))
+		}
 		cc := &ClientConn{Server: srv, Account: &Account{}, Logger: NewTestLogger()}
 		req := NewTransaction(hotline.TranAgreed, 0)
 		for _, tran := range HandleTranAgreed(cc, &req) {

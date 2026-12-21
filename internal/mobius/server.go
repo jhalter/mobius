@@ -58,7 +58,7 @@ type Server struct {
 
 	Agreement io.ReadSeeker
 
-	banner     []byte // server banner image; guarded by bannerMu as it is replaced on config reload
+	banner     BannerImage // data and type change together on reload, guarded by bannerMu
 	bannerMu   sync.RWMutex
 	bannerPool []BannerImage // immutable image snapshots; also guarded by bannerMu
 
@@ -205,11 +205,17 @@ func (s *Server) Banner() []byte {
 	s.bannerMu.RLock()
 	defer s.bannerMu.RUnlock()
 
-	return s.banner
+	return s.banner.Data
 }
 
 // SetBanner replaces the server banner image.
 func (s *Server) SetBanner(banner []byte) {
+	s.setBannerImage(BannerImage{Data: banner, TypeCode: hotline.FileTypeFromFilename(s.Config.BannerFile).TypeCode})
+}
+
+// setBannerImage replaces the single-file banner, whose type may differ from
+// the configured filename when serving the embedded default.
+func (s *Server) setBannerImage(banner BannerImage) {
 	s.bannerMu.Lock()
 	defer s.bannerMu.Unlock()
 

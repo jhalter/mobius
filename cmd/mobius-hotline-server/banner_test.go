@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"io"
@@ -19,6 +20,60 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestStartupBannerFallback(t *testing.T) {
+	want, err := cfgTemplate.ReadFile("mobius/config/banner.gif")
+	require.NoError(t, err)
+	require.True(t, bytes.HasPrefix(want, []byte("GIF")))
+
+	for _, tt := range []struct {
+		name     string
+		settings string
+	}{
+		{"legacy JPEG", "BannerFile: banner.jpg"},
+		{"no banner setting", ""},
+		{"empty file", "BannerFile: empty.gif"},
+		{"unsupported extension", "BannerFile: banner.png"},
+		{"oversized file", "BannerFile: large.jpg"},
+		{"missing directory", "BannerDirectory: banners"},
+		{"no usable directory or file", "BannerDirectory: banners\nBannerFile: empty.gif"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, "config.yaml")
+			require.NoError(t, os.WriteFile(configPath, []byte("Name: Test\nDescription: Test\nFileRoot: files\n"+tt.settings), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "empty.gif"), nil, 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "banner.png"), []byte("png"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "large.jpg"), make([]byte, 262141), 0600))
+			cfg, err := mobius.LoadConfig(configPath)
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			srv, err := mobius.NewServer(mobius.WithConfig(*cfg), mobius.WithLogger(logger))
+			require.NoError(t, err)
+			loader := loadBanners(dir, srv)
+			assert.Contains(t, logs.String(), "level=WARN")
+			assert.Contains(t, logs.String(), "using default banner.gif")
+			assert.NoFileExists(t, filepath.Join(dir, "banner.gif"))
+
+			cc := &mobius.ClientConn{Server: srv, Account: &mobius.Account{}, Logger: logger}
+			request := mobius.NewTransaction(hotline.TranAgreed, cc.ID)
+			var types []string
+			for _, response := range mobius.HandleTranAgreed(cc, &request) {
+				if response.Type == hotline.TranServerBanner {
+					types = append(types, string(response.Field(hotline.FieldBannerType).Data))
+				}
+			}
+			assert.Equal(t, []string{"GIFf"}, types)
+			assert.Equal(t, want, cc.Banner().Data)
+			if cfg.BannerFile == "banner.jpg" {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "banner.jpg"), []byte("restored"), 0600))
+				require.NoError(t, loader.Reload())
+				assert.Equal(t, mobius.BannerImage{Data: []byte("restored"), TypeCode: "JPEG"}, cc.Banner())
+			}
+		})
+	}
+}
+
 // Exercise production announcements, reload callbacks, download requests, and
 // transfer sockets together, with both image formats alive across pool changes.
 func TestBannerSessionReloadAndTransfer(t *testing.T) {
@@ -31,8 +86,7 @@ func TestBannerSessionReloadAndTransfer(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv, err := mobius.NewServer(mobius.WithConfig(mobius.Config{BannerDirectory: "banners"}), mobius.WithLogger(logger))
 	require.NoError(t, err)
-	loader := mobius.NewBannerReloader(dir, srv)
-	require.NoError(t, loader.Reload())
+	loader := loadBanners(dir, srv)
 	reload := newReloadFunc([]namedReloader{{"banner", loader}}, logger)
 	api := mobius.NewAPIServer(srv, nil, reload, logger, "")
 
