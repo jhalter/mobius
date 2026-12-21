@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jhalter/go-hotline"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 )
@@ -117,7 +118,8 @@ func startE2EServerWith(t *testing.T, configure func(*Config)) *e2eServer {
 		t.Cleanup(func() {
 			cancel()
 			select {
-			case <-serveErr:
+			case err := <-serveErr:
+				assert.ErrorIs(t, err, context.Canceled)
 			case <-time.After(10 * time.Second):
 				t.Error("server did not shut down within 10s")
 			}
@@ -151,7 +153,8 @@ func waitForListener(t *testing.T, addr string, serveErr <-chan error) bool {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
-		case <-serveErr:
+		case err := <-serveErr:
+			t.Logf("server on %s did not start: %v", addr, err)
 			return false
 		default:
 		}
@@ -159,7 +162,8 @@ func waitForListener(t *testing.T, addr string, serveErr <-chan error) bool {
 		if err == nil {
 			_ = conn.Close()
 			select {
-			case <-serveErr:
+			case err := <-serveErr:
+				t.Logf("server on %s did not start: %v", addr, err)
 				return false
 			case <-time.After(20 * time.Millisecond):
 				return true

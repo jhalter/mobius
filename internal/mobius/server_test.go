@@ -1042,7 +1042,8 @@ func TestServer_ListenAndServe_closesActiveConnsOnCancel(t *testing.T) {
 	cancel()
 
 	select {
-	case <-errCh:
+	case err := <-errCh:
+		assert.ErrorIs(t, err, context.Canceled)
 	case <-time.After(2 * time.Second):
 		t.Fatal("ListenAndServe did not return after context cancellation with active connections")
 	}

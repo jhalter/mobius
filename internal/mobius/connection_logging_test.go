@@ -228,7 +228,7 @@ func TestConnectionLoggingServe(t *testing.T) {
 	t.Cleanup(func() {
 		cancel()
 		_ = ln.Close()
-		<-done
+		assert.ErrorIs(t, <-done, context.Canceled)
 		srv.connWG.Wait()
 	})
 	var remoteAddrs []string

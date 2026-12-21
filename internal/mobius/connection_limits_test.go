@@ -207,7 +207,10 @@ func TestLoginTimeout(t *testing.T) {
 
 		require.NoError(t, client.Close())
 		select {
-		case <-done:
+		case err := <-done:
+			// The session ends with whatever the closed connection reports: a reset or EOF,
+			// depending on the platform.
+			t.Logf("session ended: %v", err)
 		case <-time.After(5 * time.Second):
 			t.Fatal("session did not end after the client closed")
 		}
