@@ -17,7 +17,7 @@ Run a server with the sample configuration in Docker:
 docker run --rm -t -p 5500:5500 -p 5501:5501 ghcr.io/jhalter/mobius-hotline-server:latest
 ```
 
-Then connect a Hotline client to `localhost:5500`, either as a guest or as `admin` with the password `admin`. Changes are lost when the container stops; see [Docker](#docker) to keep them.
+Then connect a Hotline client to `localhost:5500`, either as a guest or as `admin` with the password `admin`. Changes are lost when the container stops; see Docker under [Install](#install) to keep them.
 
 > [!IMPORTANT]
 > Change the `admin` password before you open the server to anyone else. The server logs a warning at startup while the default password is still set.
@@ -44,14 +44,14 @@ Mobius works with Hotline clients from the classic Mac era through current ones,
 
 Mobius is a single binary.
 
-**Homebrew (macOS)**
+**Homebrew (macOS and Linux)**
 
 ```bash
 brew install jhalter/mobius-hotline-server/mobius-hotline-server
 brew services start mobius-hotline-server
 ```
 
-Homebrew builds the binary on your Mac, which avoids Gatekeeper warnings for downloaded binaries. The configuration directory is created at `$HOMEBREW_PREFIX/var/mobius/config`.
+Homebrew builds the binary from source, which on macOS avoids Gatekeeper warnings for downloaded binaries. The configuration directory is created at `$HOMEBREW_PREFIX/var/mobius/config`, and the service logs to `$HOMEBREW_PREFIX/var/log/mobius-hotline-server.log`.
 
 **Prebuilt binaries**
 
@@ -65,7 +65,7 @@ cd mobius
 make server
 ```
 
-### Docker
+**Docker**
 
 To keep configuration changes and serve your own files, mount a host directory as the configuration directory. Start with `-init` so an empty directory is filled with the default configuration:
 
@@ -95,7 +95,7 @@ mobius-hotline-server -init -config ./config
 |------|---------|----------|
 | `config.yaml` | Server name, description, trackers, limits, and other settings | Yes |
 | `Agreement.txt` | Agreement shown to users when they connect | Yes |
-| `banner.gif` | Server banner, 468 × 60 pixels ([details](docs/banners.md)) | Yes |
+| `banner.gif` | Server banner, 468 × 60 pixels ([details](docs/banners.md)) | Replace it |
 | `Files/` | The file library users browse | Yes |
 | `Users/` | One YAML file per account | Use a Hotline client |
 | `MessageBoard.txt` | Message board posts | Use a Hotline client |
@@ -115,7 +115,7 @@ Restart the server after editing `config.yaml`. See the [server administration g
 
 ## Running the server
 
-By default `mobius-hotline-server` listens on ports 5500 and 5501 on all interfaces and logs to stdout.
+By default `mobius-hotline-server` listens on ports 5500 and 5501 on all interfaces and logs to stdout. For users outside your network to connect, open or forward both ports in your firewall and router, and ports 5600 and 5601 too if you enable TLS.
 
 | Flag | Default | Description |
 |------|---------|-------------|
