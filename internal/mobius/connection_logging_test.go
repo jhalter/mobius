@@ -48,8 +48,8 @@ func (c *failingReadConn) Read(p []byte) (int, error) {
 }
 
 func TestConnectionLoggingBeforeLogin(t *testing.T) {
-	oversized := make([]byte, bufio.MaxScanTokenSize)
-	binary.BigEndian.PutUint32(oversized[12:16], bufio.MaxScanTokenSize)
+	oversized := make([]byte, maxRequestSize)
+	binary.BigEndian.PutUint32(oversized[12:16], maxRequestSize)
 	for _, tc := range []struct {
 		name     string
 		payload  []byte

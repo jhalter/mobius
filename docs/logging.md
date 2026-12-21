@@ -29,6 +29,10 @@ msg="Connection closed" remote_addr=192.0.2.1:52256 stage=login handshake_ok=tru
 
 Truncated transactions are WARN events with `buffered_bytes` and `expected_bytes`. Oversized or
 malformed transactions have distinct reasons; resets and timeouts keep the underlying error.
+
+The server reads client requests of up to 64 KiB (65,536 bytes, header included). A client that
+sends a larger one is disconnected, and the event has `reason=transaction_too_large`. The limit
+does not apply to file transfers, which use their own connection.
 Payloads and passwords are not included in these diagnostics.
 
 ### Authentication and agreement

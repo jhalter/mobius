@@ -559,3 +559,28 @@ func buildUploadFFO(name string, content []byte) []byte {
 
 	return buf.Bytes()
 }
+
+// A request of exactly maxRequestSize bytes is served, and one byte more ends the session.
+func TestE2E_RequestSizeLimit(t *testing.T) {
+	s := startE2EServer(t)
+
+	alice := connectE2E(t, s.addr, "guest", "")
+	bob := connectE2E(t, s.addr, "guest", "")
+	require.False(t, isError(bob.roundTrip(newReq(hotline.TranGetUserNameList))))
+
+	// A request is a 20 byte header, a 2 byte field count, and a 4 byte header for each field.
+	const overhead = 20 + 2 + 4
+	padded := func(size int) hotline.Transaction {
+		req := newReq(hotline.TranGetUserNameList, hotline.NewField(hotline.FieldData, make([]byte, size-overhead)))
+		b, err := req.MarshalBinary()
+		require.NoError(t, err)
+		require.Len(t, b, size)
+		return req
+	}
+
+	require.False(t, isError(alice.roundTrip(padded(maxRequestSize))), "a request at the limit is served")
+
+	require.NoError(t, alice.client.Send(padded(maxRequestSize+1)))
+	left := bob.waitFor(hotline.TranNotifyDeleteUser)
+	assert.NotEmpty(t, left.Field(hotline.FieldUserID).Data, "the oversized request disconnects its sender")
+}
