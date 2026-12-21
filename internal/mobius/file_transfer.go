@@ -434,10 +434,13 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	}
 
 	fs = fileTransfer.ClientConn.storeForReads(fs, fileTransfer.FileRoot)
-	hlFile, err := NewFile(fs, fullPath, 0)
+	// The flattened file object gives the size of the data left to send, as the transfer size in
+	// the download reply counts it.
+	hlFile, err := NewFile(fs, fullPath, dataOffset)
 	if err != nil {
 		return fmt.Errorf("reading file header: %w", err)
 	}
+	hlFile.prepareDownload(fileTransfer.FileResumeData != nil)
 
 	rLogger.Info("Download file", "filePath", fullPath)
 
@@ -463,11 +466,12 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 		return fmt.Errorf("send data fork: %v", err)
 	}
 
-	// If the client requested to resume transfer, do not send the resource fork header.
-	if fileTransfer.FileResumeData == nil {
-		if _, err := writeBinary(w, hlFile.rsrcForkHeader()); err != nil {
-			return fmt.Errorf("send resource fork header: %v", err)
-		}
+	// A preview is the data fork alone, and a resume announces only the data fork.
+	if fileTransfer.Options != nil || hlFile.Ffo.ForkCount != 3 {
+		return nil
+	}
+	if _, err := writeBinary(w, hlFile.rsrcForkHeader()); err != nil {
+		return fmt.Errorf("send resource fork header: %v", err)
 	}
 
 	// The resource fork may legitimately not exist. rsrcForkFile returns a nil reader in that
@@ -636,9 +640,11 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		}
 
 		var dataOffset int64
+		resume := false
 
 		switch hotline.FolderAction(binary.BigEndian.Uint16(nextAction)) {
 		case hotline.FolderActionResumeFile:
+			resume = true
 			// get size of resumeData
 			resumeDataByteLen := make([]byte, 2)
 			if _, err := io.ReadFull(rwc, resumeDataByteLen); err != nil {
@@ -667,13 +673,28 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return nil
 		}
 
+		if dataOffset > 0 {
+			// The flattened file object gives the size of the data left to send.
+			if hlFile, err = NewFile(fileStore, walkPath, dataOffset); err != nil {
+				return err
+			}
+		}
+		if resume {
+			// A resume sends the rest of the data fork only.
+			hlFile.Ffo.ForkCount = 2
+		}
+		transferSize, err := hlFile.Ffo.TransferSize(0)
+		if err != nil {
+			return err
+		}
+
 		rLogger.Info("File download started",
 			"fileName", info.Name(),
-			"TransferSize", fmt.Sprintf("%08x", hlFile.Ffo.TransferSize(dataOffset)),
+			"TransferSize", fmt.Sprintf("%08x", transferSize),
 		)
 
 		// Send file size to client
-		if _, err := rwc.Write(binary.BigEndian.AppendUint32(nil, hlFile.Ffo.TransferSize(dataOffset))); err != nil {
+		if _, err := rwc.Write(binary.BigEndian.AppendUint32(nil, transferSize)); err != nil {
 			rLogger.Error("Error sending file size", "err", err)
 			return fmt.Errorf("error sending file size: %w", err)
 		}
@@ -688,6 +709,10 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		if err != nil {
 			return fmt.Errorf("error opening file: %w", err)
 		}
+		if _, err := io.CopyN(io.Discard, file, dataOffset); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("skip to the resume offset: %w", err)
+		}
 
 		if _, err = io.Copy(rwc, io.TeeReader(file, fileTransfer.bytesSentCounter)); err != nil {
 			_ = file.Close()
@@ -697,7 +722,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return fmt.Errorf("error closing file: %w", err)
 		}
 
-		if nextAction[1] != 2 && hlFile.Ffo.ForkCount == 3 {
+		if hlFile.Ffo.ForkCount == 3 {
 			if _, err := writeBinary(rwc, hlFile.rsrcForkHeader()); err != nil {
 				return fmt.Errorf("error sending resource fork header: %w", err)
 			}

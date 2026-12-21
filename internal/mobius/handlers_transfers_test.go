@@ -221,7 +221,8 @@ func TestHandleDownloadFile(t *testing.T) {
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldRefNum, []byte{0x52, 0xfd, 0xfc, 0x07}),
 						hotline.NewField(hotline.FieldWaitingCount, []byte{0x00, 0x00}),
-						hotline.NewField(hotline.FieldTransferSize, []byte{0x00, 0x00, 0x00, 0xa5}),
+						// 24 file header, 16 + 86 information fork, 16 + 23 data fork, 16 resource fork header
+						hotline.NewField(hotline.FieldTransferSize, []byte{0x00, 0x00, 0x00, 0xb5}),
 						hotline.NewField(hotline.FieldFileSize, []byte{0x00, 0x00, 0x00, 0x17}),
 					},
 				},

@@ -85,6 +85,7 @@ const (
 	ErrMsgDeleteFile         = "Error deleting file."
 	ErrMsgMoveFile           = "Error moving file."
 	ErrMsgCreateFolder       = "Error creating folder."
+	ErrMsgDownloadFile       = "Error downloading file."
 	ErrMsgDownloadFolder     = "Error downloading folder."
 	ErrMsgDownloadQueueFull  = "Too many of your downloads are waiting in the queue. Wait for one to start, then try again."
 	ErrMsgUploadFile         = "Error uploading file."

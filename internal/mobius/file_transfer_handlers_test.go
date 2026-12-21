@@ -435,24 +435,26 @@ func TestDownloadFolderHandler(t *testing.T) {
 		require.NoError(t, err)
 
 		// Server replies with the transfer size, the flattened file object, and
-		// the data fork.
+		// the rest of the data fork.
 		var xferSize [4]byte
 		_, err = io.ReadFull(clientConn, xferSize[:])
 		require.NoError(t, err)
 
 		var ffo hotline.FlattenedFileObject
-		_, err = ffo.ReadFrom(clientConn)
+		n, err := ffo.ReadFrom(clientConn)
 		require.NoError(t, err)
+		assert.Equal(t, uint16(2), ffo.ForkCount, "a resume sends the data fork only")
 		data := make([]byte, ffo.FlatFileDataForkHeader.DataSize)
 		_, err = io.ReadFull(clientConn, data)
 		require.NoError(t, err)
+		assert.Equal(t, uint32(n)+uint32(len(data)), binary.BigEndian.Uint32(xferSize[:]), "the transfer size counts what is sent")
 
 		// Advance past the (single) file so the walk completes.
 		_, err = clientConn.Write(hotline.FolderActionNextFile.Bytes())
 		require.NoError(t, err)
 
 		require.NoError(t, <-errCh)
-		assert.Equal(t, fileData, data)
+		assert.Equal(t, fileData[5:], data)
 	})
 }
 

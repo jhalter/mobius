@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -203,6 +204,32 @@ func (f *File) Delete() error {
 	return nil
 }
 
+// ErrResumeOffset reports a resume offset outside the file being resumed.
+var ErrResumeOffset = errors.New("resume offset is outside the file")
+
+// dataLeft returns how many bytes of a data fork of size bytes are left to send after f's data
+// offset.
+func (f *File) dataLeft(size int64) (uint32, error) {
+	if f.dataOffset < 0 || f.dataOffset > size {
+		return 0, fmt.Errorf("%w: offset %d, data fork %d bytes", ErrResumeOffset, f.dataOffset, size)
+	}
+	if size-f.dataOffset > math.MaxUint32 {
+		return 0, fmt.Errorf("data fork of %d bytes is too large to send", size-f.dataOffset)
+	}
+	return uint32(size - f.dataOffset), nil
+}
+
+// prepareDownload sets the fork count a download of f announces. A fresh download sends the
+// resource fork header and resource fork after the data fork, as Hotline Server 1.9 does, so it
+// announces 3 forks. A resume sends the rest of the data fork only, so it announces 2.
+func (f *File) prepareDownload(resume bool) {
+	if resume {
+		f.Ffo.ForkCount = 2
+	} else {
+		f.Ffo.ForkCount = 3
+	}
+}
+
 func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 	var dataSize uint32
 	var mTime hotline.FileTime
@@ -220,12 +247,16 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 		if err == nil {
 			mTime = hotline.NewFileTime(fileInfo.ModTime())
-			dataSize = uint32(fileInfo.Size() - f.dataOffset)
+			if dataSize, err = f.dataLeft(fileInfo.Size()); err != nil {
+				return nil, err
+			}
 			ft, _ = fileTypeFromInfo(fileInfo)
 		}
 	} else {
 		mTime = hotline.NewFileTime(fileInfo.ModTime())
-		dataSize = uint32(fileInfo.Size() - f.dataOffset)
+		if dataSize, err = f.dataLeft(fileInfo.Size()); err != nil {
+			return nil, err
+		}
 		ft, _ = fileTypeFromInfo(fileInfo)
 	}
 

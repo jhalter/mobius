@@ -54,12 +54,22 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
+	if errors.Is(err, ErrResumeOffset) {
+		cc.Logger.Error("download file: resume", "err", err)
+		return cc.NewErrReply(t, ErrMsgFileResumeData)
+	}
 	if err != nil {
 		cc.Logger.Error("download file: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
+	hlFile.prepareDownload(resumeData != nil)
 
-	xferSize := hlFile.Ffo.TransferSize(0)
+	// The offset is already left out of the data fork's size.
+	xferSize, err := hlFile.Ffo.TransferSize(0)
+	if err != nil {
+		cc.Logger.Error("download file: transfer size", "err", err)
+		return cc.NewErrReply(t, ErrMsgDownloadFile)
+	}
 
 	// Optional field for when a client requests file preview
 	// Used only for TEXT, JPEG, GIFF, BMP or PICT files

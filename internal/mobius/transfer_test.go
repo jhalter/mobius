@@ -124,7 +124,7 @@ func Test_receiveFile(t *testing.T) {
 						ForkCount:               2,
 						FlatFileInformationFork: hotline.NewFlatFileInformationFork("testfile.txt", hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
 						FlatFileDataForkHeader: hotline.FlatFileForkHeader{
-							ForkType: hotline.ForkTypeMACR,
+							ForkType: hotline.ForkTypeDATA,
 							DataSize: 3,
 						},
 					}
