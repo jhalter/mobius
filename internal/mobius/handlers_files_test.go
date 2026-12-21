@@ -440,8 +440,8 @@ func TestHandleMakeAlias(t *testing.T) {
 				t: NewTransaction(
 					hotline.TranMakeFileAlias, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
-					hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath(strings.Join([]string{"foo"}, "/"))),
-					hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath(strings.Join([]string{"bar"}, "/"))),
+					hotline.NewField(hotline.FieldFilePath, encodeFilePath(strings.Join([]string{"foo"}, "/"))),
+					hotline.NewField(hotline.FieldFileNewPath, encodeFilePath(strings.Join([]string{"bar"}, "/"))),
 				),
 			},
 			wantRes: []Transaction{
@@ -488,8 +488,8 @@ func TestHandleMakeAlias(t *testing.T) {
 				t: NewTransaction(
 					hotline.TranMakeFileAlias, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
-					hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath(strings.Join([]string{"foo"}, "/"))),
-					hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath(strings.Join([]string{"bar"}, "/"))),
+					hotline.NewField(hotline.FieldFilePath, encodeFilePath(strings.Join([]string{"foo"}, "/"))),
+					hotline.NewField(hotline.FieldFileNewPath, encodeFilePath(strings.Join([]string{"bar"}, "/"))),
 				),
 			},
 			wantRes: []Transaction{
@@ -775,10 +775,10 @@ func TestHandleGetFileNameList(t *testing.T) {
 							hotline.FieldFileNameWithInfo,
 							func() []byte {
 								fnwi := hotline.FileNameWithInfo{
-									Type:     [4]byte{0x54, 0x45, 0x58, 0x54},
-									Creator:  [4]byte{0x54, 0x54, 0x58, 0x54},
-									FileSize: [4]byte{0, 0, 0x04, 0},
-									Name:     []byte("testfile-1k"),
+									Type:    [4]byte{0x54, 0x45, 0x58, 0x54},
+									Creator: [4]byte{0x54, 0x54, 0x58, 0x54},
+									Size:    0x400,
+									Name:    []byte("testfile-1k"),
 								}
 								b, _ := fnwi.MarshalBinary()
 								return b

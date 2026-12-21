@@ -320,8 +320,8 @@ func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
 	var nald hotline.NewsArtListData
 	err := nald.UnmarshalBinary(list.Field(hotline.FieldNewsArtListData).Data)
 	require.NoError(t, err)
-	assert.Equal(t, 4, nald.Count, "the fixture's three articles plus the new post")
-	assert.Contains(t, string(nald.NewsArtList), "Hello from e2e")
+	require.Len(t, nald.Articles, 4, "the fixture's three articles plus the new post")
+	assert.Equal(t, "Hello from e2e", nald.Articles[3].Title, "the newest article is listed last")
 	assert.NotContains(t, string(readNews()), "JunkCat")
 }
 

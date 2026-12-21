@@ -645,11 +645,7 @@ func TestHandleGetNewsArtNameList(t *testing.T) {
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						ThreadedNewsMgr: func() *MockThreadNewsMgr {
 							m := MockThreadNewsMgr{}
-							m.On("ListArticles", []string{"Example Category"}).Return(hotline.NewsArtListData{
-								Name:        []byte{},
-								Description: []byte{},
-								NewsArtList: []byte{},
-							}, nil)
+							m.On("ListArticles", []string{"Example Category"}).Return(hotline.NewsArtListData{}, nil)
 							return &m
 						}(),
 					},
@@ -1312,7 +1308,7 @@ func TestHandlePostNewsArt_PostsAndReplies(t *testing.T) {
 
 	list, err := tn.ListArticles([]string{"Archive", "Old News"})
 	require.NoError(t, err)
-	assert.Equal(t, 3, list.Count)
+	assert.Equal(t, 3, len(list.Articles))
 }
 
 func TestHandleDelNewsArt_RefusesWithoutChangingNews(t *testing.T) {

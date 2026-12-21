@@ -1154,3 +1154,29 @@ func TestRedactTrackerAddr(t *testing.T) {
 	assert.Equal(t, "host:5499:<redacted>", redactTrackerAddr("host:5499:pw"))
 	assert.Equal(t, "host:5499:<redacted>", redactTrackerAddr("host:5499:p:w"))
 }
+
+// A tracker configured with a password is dialled at its host and port alone: the password
+// travels in the registration, not the address.
+func TestUDPTrackerRegistrar_trackerWithPassword(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = pc.Close() }()
+
+	tracker := pc.LocalAddr().String() + ":se:cret"
+	reg := &hotline.TrackerRegistration{Port: 5500, Name: "Server", Password: parseTrackerPassword(tracker)}
+	require.NoError(t, udpTrackerRegistrar{}.Register(tracker, reg))
+
+	require.NoError(t, pc.SetReadDeadline(time.Now().Add(5*time.Second)))
+	buf := make([]byte, 1024)
+	n, _, err := pc.ReadFrom(buf)
+	require.NoError(t, err)
+	want, err := reg.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, want, buf[:n])
+}
+
+func TestTrackerDialAddr(t *testing.T) {
+	assert.Equal(t, "tracker.example.com:5499", trackerDialAddr("tracker.example.com:5499"))
+	assert.Equal(t, "tracker.example.com:5499", trackerDialAddr("tracker.example.com:5499:secret"))
+	assert.Equal(t, "tracker.example.com:5499", trackerDialAddr("tracker.example.com:5499:se:cret"))
+}

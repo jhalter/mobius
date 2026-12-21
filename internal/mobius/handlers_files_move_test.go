@@ -138,8 +138,8 @@ func TestHandleMoveFileDestination(t *testing.T) {
 			require.NoError(t, err)
 			req := NewTransaction(hotline.TranMoveFile, cc.ID,
 				hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
-				hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("source")),
-				hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath(filepath.Base(destinationDir))),
+				hotline.NewField(hotline.FieldFilePath, encodeFilePath("source")),
+				hotline.NewField(hotline.FieldFileNewPath, encodeFilePath(filepath.Base(destinationDir))),
 			)
 
 			replies := HandleMoveFile(cc, &req)

@@ -403,8 +403,8 @@ func (fu *folderUpload) FormattedPath() (string, error) {
 			segLen := int(segmentData[2])
 			if len(segmentData) >= 3+segLen {
 				segment := string(segmentData[3 : 3+segLen])
-				if !hotline.ValidPathComponent(segment) {
-					return "", fmt.Errorf("%w: folder upload item %q", hotline.ErrInvalidPath, segment)
+				if !ValidPathComponent(segment) {
+					return "", fmt.Errorf("%w: folder upload item %q", ErrInvalidPath, segment)
 				}
 				pathSegments = append(pathSegments, segment)
 			}
@@ -416,8 +416,8 @@ func (fu *folderUpload) FormattedPath() (string, error) {
 
 func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, fs FileStore, rLogger *slog.Logger, preserveForks bool) error {
 	var dataOffset int64
-	if fileTransfer.FileResumeData != nil && len(fileTransfer.FileResumeData.ForkInfoList) > 0 {
-		dataOffset = int64(binary.BigEndian.Uint32(fileTransfer.FileResumeData.ForkInfoList[0].DataSize[:]))
+	if fileTransfer.FileResumeData != nil && len(fileTransfer.FileResumeData.Forks) > 0 {
+		dataOffset = int64(fileTransfer.FileResumeData.Forks[0].Offset)
 	}
 
 	fs = fileTransfer.ClientConn.storeForReads(fs, fileTransfer.FileRoot)
@@ -452,8 +452,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 
 	// If the client requested to resume transfer, do not send the resource fork header.
 	if fileTransfer.FileResumeData == nil {
-		err = binary.Write(w, binary.BigEndian, hlFile.rsrcForkHeader())
-		if err != nil {
+		if _, err := writeBinary(w, hlFile.rsrcForkHeader()); err != nil {
 			return fmt.Errorf("send resource fork header: %v", err)
 		}
 	}
@@ -636,8 +635,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			if err := frd.UnmarshalBinary(resumeDataBytes); err != nil {
 				return err
 			}
-			if len(frd.ForkInfoList) > 0 {
-				dataOffset = int64(binary.BigEndian.Uint32(frd.ForkInfoList[0].DataSize[:]))
+			if len(frd.Forks) > 0 {
+				dataOffset = int64(frd.Forks[0].Offset)
 			}
 		case hotline.DlFldrActionNextFile:
 			// client asked to skip this file
@@ -650,11 +649,11 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 
 		rLogger.Info("File download started",
 			"fileName", info.Name(),
-			"TransferSize", fmt.Sprintf("%x", hlFile.Ffo.TransferSize(dataOffset)),
+			"TransferSize", fmt.Sprintf("%08x", hlFile.Ffo.TransferSize(dataOffset)),
 		)
 
 		// Send file size to client
-		if _, err := rwc.Write(hlFile.Ffo.TransferSize(dataOffset)); err != nil {
+		if _, err := rwc.Write(binary.BigEndian.AppendUint32(nil, hlFile.Ffo.TransferSize(dataOffset))); err != nil {
 			rLogger.Error("Error sending file size", "err", err)
 			return fmt.Errorf("error sending file size: %w", err)
 		}
@@ -678,9 +677,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return fmt.Errorf("error closing file: %w", err)
 		}
 
-		if nextAction[1] != 2 && hlFile.Ffo.FlatFileHeader.ForkCount[1] == 3 {
-			err = binary.Write(rwc, binary.BigEndian, hlFile.rsrcForkHeader())
-			if err != nil {
+		if nextAction[1] != 2 && hlFile.Ffo.ForkCount == 3 {
+			if _, err := writeBinary(rwc, hlFile.rsrcForkHeader()); err != nil {
 				return fmt.Errorf("error sending resource fork header: %w", err)
 			}
 
@@ -794,12 +792,13 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			case hotline.DlFldrActionNextFile:
 				continue
 			case hotline.DlFldrActionResumeFile:
-				offset := make([]byte, 4)
-				binary.BigEndian.PutUint32(offset, uint32(incompleteFile.Size()))
-
-				fileResumeData := hotline.NewFileResumeData([]hotline.ForkInfoList{*hotline.NewForkInfoList(offset)})
-
-				b, _ := fileResumeData.BinaryMarshal()
+				fileResumeData := hotline.FileResumeData{
+					Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(incompleteFile.Size())}},
+				}
+				b, err := fileResumeData.MarshalBinary()
+				if err != nil {
+					return err
+				}
 
 				bs := make([]byte, 2)
 				binary.BigEndian.PutUint16(bs, uint16(len(b)))

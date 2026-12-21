@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jhalter/go-hotline"
@@ -13,6 +14,15 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 )
+
+// encodeFilePath encodes a "/"-separated path as a client sends it in a FieldFilePath.
+func encodeFilePath(p string) []byte {
+	b, err := hotline.NewFilePath(strings.Split(p, "/")...).MarshalBinary()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
 
 func TestEncodeFilePath(t *testing.T) {
 	var tests = []struct {
@@ -43,7 +53,7 @@ func TestEncodeFilePath(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		got := hotline.EncodeFilePath(test.filePath)
+		got := encodeFilePath(test.filePath)
 		if !bytes.Equal(got, test.want) {
 			t.Errorf("field mismatch:  want: %#v got: %#v", test.want, got)
 		}

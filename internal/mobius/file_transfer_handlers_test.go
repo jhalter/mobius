@@ -58,19 +58,15 @@ func (rw readWriter) Write(p []byte) (int, error) {
 // mirrors exactly what ReceiveFile consumes.
 func flatFileBytes(name string, data, rsrc []byte) []byte {
 	ffo := &hotline.FlattenedFileObject{
-		FlatFileHeader: hotline.FlatFileHeader{
-			Format:    hotline.FormatFILP,
-			Version:   [2]byte{0, 1},
-			ForkCount: [2]byte{0, 2},
-		},
-		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, [8]byte{}, "TEXT", "TEXT"),
+		ForkCount:               2,
+		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.Time{}, "TEXT", "TEXT"),
 		FlatFileDataForkHeader: hotline.FlatFileForkHeader{
 			ForkType: hotline.ForkTypeDATA,
-			DataSize: u32b(len(data)),
+			DataSize: uint32(len(data)),
 		},
 	}
 	if rsrc != nil {
-		ffo.FlatFileHeader.ForkCount = [2]byte{0, 3}
+		ffo.ForkCount = 3
 	}
 
 	// FlattenedFileObject.Read emits everything through the data fork header
@@ -79,9 +75,8 @@ func flatFileBytes(name string, data, rsrc []byte) []byte {
 	b = append(b, data...)
 
 	if rsrc != nil {
-		var hdr bytes.Buffer
-		_ = binary.Write(&hdr, binary.BigEndian, hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: u32b(len(rsrc))})
-		b = append(b, hdr.Bytes()...)
+		hdr, _ := hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: uint32(len(rsrc))}.MarshalBinary()
+		b = append(b, hdr...)
 		b = append(b, rsrc...)
 	}
 	return b
@@ -267,15 +262,18 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 		_, err = ffo.ReadFrom(conn)
 		require.NoError(t, err)
 
-		data := make([]byte, binary.BigEndian.Uint32(ffo.FlatFileDataForkHeader.DataSize[:]))
+		data := make([]byte, ffo.FlatFileDataForkHeader.DataSize)
 		_, err = io.ReadFull(conn, data)
 		require.NoError(t, err)
 
 		var rsrc []byte
-		if ffo.FlatFileHeader.ForkCount[1] == 3 {
+		if ffo.ForkCount == 3 {
+			rhBytes := make([]byte, 16)
+			_, err = io.ReadFull(conn, rhBytes)
+			require.NoError(t, err)
 			var rh hotline.FlatFileForkHeader
-			require.NoError(t, binary.Read(conn, binary.BigEndian, &rh))
-			rsrc = make([]byte, binary.BigEndian.Uint32(rh.DataSize[:]))
+			require.NoError(t, rh.UnmarshalBinary(rhBytes))
+			rsrc = make([]byte, rh.DataSize)
 			_, err = io.ReadFull(conn, rsrc)
 			require.NoError(t, err)
 		}
@@ -428,9 +426,8 @@ func TestDownloadFolderHandler(t *testing.T) {
 		_, err = clientConn.Write([]byte{0, hotline.DlFldrActionResumeFile})
 		require.NoError(t, err)
 
-		offset := u32b(5)
-		frd := hotline.NewFileResumeData([]hotline.ForkInfoList{*hotline.NewForkInfoList(offset[:])})
-		resumeBytes, err := frd.BinaryMarshal()
+		frd := hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 5}}}
+		resumeBytes, err := frd.MarshalBinary()
 		require.NoError(t, err)
 		lenBuf := make([]byte, 2)
 		binary.BigEndian.PutUint16(lenBuf, uint16(len(resumeBytes)))
@@ -446,7 +443,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 		var ffo hotline.FlattenedFileObject
 		_, err = ffo.ReadFrom(clientConn)
 		require.NoError(t, err)
-		data := make([]byte, binary.BigEndian.Uint32(ffo.FlatFileDataForkHeader.DataSize[:]))
+		data := make([]byte, ffo.FlatFileDataForkHeader.DataSize)
 		_, err = io.ReadFull(clientConn, data)
 		require.NoError(t, err)
 

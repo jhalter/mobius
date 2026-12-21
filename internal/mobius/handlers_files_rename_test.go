@@ -100,7 +100,7 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 				require.NoError(t, err)
 				req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 					hotline.NewField(hotline.FieldFileName, []byte(oldName)),
-					hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("nested")),
+					hotline.NewField(hotline.FieldFilePath, encodeFilePath("nested")),
 					hotline.NewField(hotline.FieldFileNewName, []byte(encodedName)),
 				)
 

@@ -40,14 +40,14 @@ func dropBoxClient(t *testing.T) *ClientConn {
 }
 
 func TestDropBoxReadPermissions(t *testing.T) {
-	resume, err := hotline.NewFileResumeData([]hotline.ForkInfoList{
-		*hotline.NewForkInfoList([]byte{0, 0, 0, 1}),
-	}).BinaryMarshal()
+	resume, err := hotline.FileResumeData{
+		Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 1}},
+	}.MarshalBinary()
 	require.NoError(t, err)
 
-	parent := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public"))
-	box := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX"))
-	nested := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX/private"))
+	parent := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public"))
+	box := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public/Team DROP BOX"))
+	nested := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public/Team DROP BOX/private"))
 	doc := hotline.NewField(hotline.FieldFileName, []byte("doc.txt"))
 	for _, tc := range []struct {
 		name    string
@@ -87,7 +87,7 @@ func TestDropBoxReadPermissions(t *testing.T) {
 
 func TestDropBoxParentAndUploads(t *testing.T) {
 	cc := dropBoxClient(t)
-	parent := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public"))
+	parent := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public"))
 	list := NewTransaction(hotline.TranGetFileNameList, cc.ID, parent)
 	reply := HandleGetFileNameList(cc, &list)
 	require.Len(t, reply[0].Fields, 2)
@@ -95,7 +95,7 @@ func TestDropBoxParentAndUploads(t *testing.T) {
 	err := box.UnmarshalBinary(reply[0].Fields[1].Data)
 	require.NoError(t, err)
 	require.Equal(t, "Team DROP BOX", string(box.Name))
-	require.Zero(t, box.FileSize, "the parent listing must not disclose the item count")
+	require.Zero(t, box.Size, "the parent listing must not disclose the item count")
 
 	file := NewTransaction(hotline.TranDownloadFile, cc.ID, parent,
 		hotline.NewField(hotline.FieldFileName, []byte("Drop Box instructions.txt")))
@@ -107,7 +107,7 @@ func TestDropBoxParentAndUploads(t *testing.T) {
 	require.Equal(t, []byte{0, 1}, reply[0].Field(hotline.FieldFolderItemCount).Data)
 	require.Equal(t, []byte{0, 0, 0, 2}, reply[0].Field(hotline.FieldTransferSize).Data)
 
-	dest := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX"))
+	dest := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public/Team DROP BOX"))
 	name := hotline.NewField(hotline.FieldFileName, []byte("deposit"))
 	size := hotline.NewField(hotline.FieldTransferSize, []byte{0, 0, 0, 1})
 	upload := NewTransaction(hotline.TranUploadFile, cc.ID, dest, name, size)
@@ -135,13 +135,13 @@ func dropBoxManager(t *testing.T) *ClientConn {
 // name, and moving a file out puts it in a readable folder. Clients that cannot view Drop Boxes
 // must not change what is in one.
 func TestDropBoxChangesRequireViewPermission(t *testing.T) {
-	public := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public"))
-	box := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX"))
-	nested := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public/Team DROP BOX/private"))
+	public := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public"))
+	box := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public/Team DROP BOX"))
+	nested := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public/Team DROP BOX/private"))
 	boxName := hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX"))
 	doc := hotline.NewField(hotline.FieldFileName, []byte("doc.txt"))
 	newName := hotline.NewField(hotline.FieldFileNewName, []byte("Open"))
-	toPublic := hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath("Public"))
+	toPublic := hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("Public"))
 	comment := hotline.NewField(hotline.FieldFileComment, []byte("hi"))
 
 	for _, tc := range []struct {
@@ -185,7 +185,7 @@ func TestDropBoxChangesRequireViewPermission(t *testing.T) {
 // Clients without View Drop Boxes can still manage public items, including ones whose names
 // merely mention a Drop Box, and can move files into a Drop Box, which is a deposit.
 func TestDropBoxChangesStillAllowed(t *testing.T) {
-	public := hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Public"))
+	public := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public"))
 	instructions := hotline.NewField(hotline.FieldFileName, []byte("Drop Box instructions.txt"))
 
 	t.Run("rename a public file that mentions a Drop Box", func(t *testing.T) {
@@ -200,7 +200,7 @@ func TestDropBoxChangesStillAllowed(t *testing.T) {
 	t.Run("move a public file into the Drop Box", func(t *testing.T) {
 		cc := dropBoxManager(t)
 		tr := NewTransaction(hotline.TranMoveFile, cc.ID, public, instructions,
-			hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath("Public/Team DROP BOX")))
+			hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("Public/Team DROP BOX")))
 		require.Zero(t, HandleMoveFile(cc, &tr)[0].ErrorCode)
 		_, err := cc.Server.FS.Stat("Files/Public/Team DROP BOX/Drop Box instructions.txt")
 		require.NoError(t, err)
@@ -248,7 +248,7 @@ func TestDropBoxPermissionRevokedBeforeTransfer(t *testing.T) {
 	cc.Account.Access.Set(hotline.AccessDownloadFolder)
 	downloadOnly := cc.Account.Access
 	cc.Account.Access.Set(hotline.AccessViewDropBoxes)
-	file := cc.NewFileTransfer(hotline.FileDownload, "share", []byte("doc"), hotline.EncodeFilePath("Drop Box"), nil)
+	file := cc.NewFileTransfer(hotline.FileDownload, "share", []byte("doc"), encodeFilePath("Drop Box"), nil)
 	folder := cc.NewFileTransfer(hotline.FolderDownload, "share", []byte("Drop Box"), nil, nil)
 	cc.SetAccountAccess(downloadOnly)
 	var out bytes.Buffer
@@ -378,7 +378,7 @@ func TestDropBoxAliasListing(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, name, string(item.Name))
 		require.Equal(t, "fldr", string(item.Type[:]))
-		require.Zero(t, item.FileSize)
+		require.Zero(t, item.Size)
 		alias := filepath.Join(root, name)
 		_, err = store.ReadDir(alias)
 		require.ErrorIs(t, err, ErrDropBoxAccess)

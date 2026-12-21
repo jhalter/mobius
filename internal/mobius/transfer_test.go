@@ -121,16 +121,11 @@ func Test_receiveFile(t *testing.T) {
 			args: args{
 				conn: func() io.Reader {
 					testFile := hotline.FlattenedFileObject{
-						FlatFileHeader: hotline.FlatFileHeader{
-							Format:    hotline.FormatFILP,
-							Version:   [2]byte{0, 1},
-							ForkCount: [2]byte{0, 2},
-						},
-						FlatFileInformationForkHeader: hotline.FlatFileForkHeader{},
-						FlatFileInformationFork:       hotline.NewFlatFileInformationFork("testfile.txt", [8]byte{}, "TEXT", "TEXT"),
+						ForkCount:               2,
+						FlatFileInformationFork: hotline.NewFlatFileInformationFork("testfile.txt", hotline.Time{}, "TEXT", "TEXT"),
 						FlatFileDataForkHeader: hotline.FlatFileForkHeader{
 							ForkType: hotline.ForkTypeMACR,
-							DataSize: [4]byte{0x00, 0x00, 0x00, 0x03},
+							DataSize: 3,
 						},
 					}
 					fakeFileData := []byte{1, 2, 3}

@@ -1,6 +1,8 @@
 package mobius
 
 import (
+	"math"
+	"strings"
 	"testing"
 
 	"github.com/jhalter/go-hotline"
@@ -12,8 +14,7 @@ func TestNewsGrouping_ArticleList(t *testing.T) {
 	t.Run("empty category", func(t *testing.T) {
 		got, err := NewsGrouping{Type: newsCategory, Articles: map[uint32]*NewsArticle{}}.articleList()
 		require.NoError(t, err)
-		assert.Equal(t, 0, got.Count)
-		assert.Empty(t, got.NewsArtList)
+		assert.Equal(t, hotline.NewsArtListData{Articles: []hotline.NewsArtList{}}, got)
 	})
 
 	t.Run("articles are listed in ID order", func(t *testing.T) {
@@ -26,18 +27,10 @@ func TestNewsGrouping_ArticleList(t *testing.T) {
 		}
 		got, err := g.articleList()
 		require.NoError(t, err)
-		assert.Equal(t, 2, got.Count)
-
-		var want []byte
-		for _, a := range []hotline.NewsArtList{
-			{ID: [4]byte{0, 0, 0, 1}, TimeStamp: g.Articles[1].Date, Title: []byte("First"), Poster: []byte("A"), ArticleSize: [2]byte{0, 4}},
-			{ID: [4]byte{0, 0, 0, 2}, TimeStamp: g.Articles[2].Date, ParentID: [4]byte{0, 0, 0, 1}, Title: []byte("Second"), Poster: []byte("B"), ArticleSize: [2]byte{0, 3}},
-		} {
-			b, err := a.MarshalBinary()
-			require.NoError(t, err)
-			want = append(want, b...)
-		}
-		assert.Equal(t, want, got.NewsArtList)
+		assert.Equal(t, []hotline.NewsArtList{
+			{ID: 1, TimeStamp: g.Articles[1].Date, Title: "First", Poster: "A", ArticleSize: 4},
+			{ID: 2, TimeStamp: g.Articles[2].Date, ParentID: 1, Title: "Second", Poster: "B", ArticleSize: 3},
+		}, got.Articles)
 	})
 }
 
@@ -54,10 +47,15 @@ func TestNewsGrouping_ListEntry(t *testing.T) {
 	assert.Equal(t, hotline.NewsCategoryListData15{Type: hotline.NewsBundle, Count: 1, Name: "Bundle"}, b.listEntry())
 }
 
-func TestNewsArticle_ConvertsToNewsArtData(t *testing.T) {
-	art := NewsArticle{Title: "T", Poster: "P", Data: "body", FirstChildArt: [4]byte{0, 0, 0, 9}}
-	got := hotline.NewsArtData(art)
-	assert.Equal(t, "T", got.Title)
-	assert.Equal(t, [4]byte{0, 0, 0, 9}, got.FirstChildArt)
-	assert.Equal(t, [2]byte{0, 4}, got.DataSize())
+// An article's listed size is its length in bytes, held at the most a 2-byte size can say.
+func TestNewsGrouping_ArticleList_size(t *testing.T) {
+	g := NewsGrouping{Type: newsCategory, Articles: map[uint32]*NewsArticle{
+		1: {Data: "héllo"},
+		2: {Data: strings.Repeat("x", 70000)},
+	}}
+	got, err := g.articleList()
+	require.NoError(t, err)
+	require.Len(t, got.Articles, 2)
+	assert.Equal(t, uint16(6), got.Articles[0].ArticleSize)
+	assert.Equal(t, uint16(math.MaxUint16), got.Articles[1].ArticleSize)
 }

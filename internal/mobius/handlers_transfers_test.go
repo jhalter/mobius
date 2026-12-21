@@ -277,19 +277,12 @@ func TestHandleDownloadFile(t *testing.T) {
 						hotline.FieldFileResumeData,
 						func() []byte {
 							frd := hotline.FileResumeData{
-								ForkCount: [2]byte{0, 2},
-								ForkInfoList: []hotline.ForkInfoList{
-									{
-										Fork:     hotline.ForkTypeDATA,
-										DataSize: [4]byte{0, 0, 0x01, 0x00}, // request offset 256
-									},
-									{
-										Fork:     hotline.ForkTypeMACR,
-										DataSize: [4]byte{0, 0, 0, 0},
-									},
+								Forks: []hotline.ForkInfo{
+									{Fork: hotline.ForkTypeDATA, Offset: 256},
+									{Fork: hotline.ForkTypeMACR},
 								},
 							}
-							b, _ := frd.BinaryMarshal()
+							b, _ := frd.MarshalBinary()
 							return b
 						}(),
 					),

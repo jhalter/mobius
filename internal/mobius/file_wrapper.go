@@ -1,7 +1,6 @@
 package mobius
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -55,9 +54,9 @@ func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {
 	return &f, nil
 }
 
-func (f *File) TotalSize() []byte {
+// TotalSize returns the number of bytes left to send of the data and resource forks.
+func (f *File) TotalSize() uint32 {
 	var s int64
-	size := make([]byte, 4)
 
 	info, err := f.fs.Stat(f.dataPath)
 	if err == nil {
@@ -69,19 +68,15 @@ func (f *File) TotalSize() []byte {
 		s += info.Size()
 	}
 
-	binary.BigEndian.PutUint32(size, uint32(s))
-
-	return size
+	return uint32(s)
 }
 
-func (f *File) rsrcForkSize() (s [4]byte) {
+func (f *File) rsrcForkSize() uint32 {
 	info, err := f.fs.Stat(f.rsrcPath)
 	if err != nil {
-		return s
+		return 0
 	}
-
-	binary.BigEndian.PutUint32(s[:], uint32(info.Size()))
-	return s
+	return uint32(info.Size())
 }
 
 func (f *File) rsrcForkHeader() hotline.FlatFileForkHeader {
@@ -209,7 +204,7 @@ func (f *File) Delete() error {
 }
 
 func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
-	dataSize := make([]byte, 4)
+	var dataSize uint32
 	var mTime hotline.Time
 
 	ft := hotline.DefaultFileType
@@ -225,20 +220,16 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 		if err == nil {
 			mTime = hotline.NewTime(fileInfo.ModTime())
-			binary.BigEndian.PutUint32(dataSize, uint32(fileInfo.Size()-f.dataOffset))
+			dataSize = uint32(fileInfo.Size() - f.dataOffset)
 			ft, _ = fileTypeFromInfo(fileInfo)
 		}
 	} else {
 		mTime = hotline.NewTime(fileInfo.ModTime())
-		binary.BigEndian.PutUint32(dataSize, uint32(fileInfo.Size()-f.dataOffset))
+		dataSize = uint32(fileInfo.Size() - f.dataOffset)
 		ft, _ = fileTypeFromInfo(fileInfo)
 	}
 
-	f.Ffo.FlatFileHeader = hotline.FlatFileHeader{
-		Format:    hotline.FormatFILP,
-		Version:   [2]byte{0, 1},
-		ForkCount: [2]byte{0, 2},
-	}
+	f.Ffo.ForkCount = 2
 
 	// An empty info fork file counts as none: an upload that stops before its info fork arrives
 	// leaves one behind, and the file must stay listable and retryable.
@@ -250,7 +241,7 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 	}
 	if len(infoFork) > 0 {
-		f.Ffo.FlatFileHeader.ForkCount[1] = 3
+		f.Ffo.ForkCount = 3
 
 		err = f.Ffo.FlatFileInformationFork.UnmarshalBinary(infoFork)
 		if err != nil {
@@ -261,26 +252,17 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 			Platform:         hotline.PlatformAMAC, // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
 			TypeSignature:    [4]byte([]byte(ft.TypeCode)),
 			CreatorSignature: [4]byte([]byte(ft.CreatorCode)),
-			PlatformFlags:    [4]byte{0, 0, 1, 0}, // TODO: What is this?
-			CreateDate:       mTime,               // some filesystems don't support createTime
+			PlatformFlags:    0x00000100, // TODO: What is this?
+			CreateDate:       mTime,      // some filesystems don't support createTime
 			ModifyDate:       mTime,
 			Name:             []byte(f.Name),
 			Comment:          []byte{},
 		}
-
-		ns := make([]byte, 2)
-		binary.BigEndian.PutUint16(ns, uint16(len(f.Name)))
-		f.Ffo.FlatFileInformationFork.NameSize = [2]byte(ns[:])
-	}
-
-	f.Ffo.FlatFileInformationForkHeader = hotline.FlatFileForkHeader{
-		ForkType: hotline.ForkTypeINFO,
-		DataSize: f.Ffo.FlatFileInformationFork.Size(),
 	}
 
 	f.Ffo.FlatFileDataForkHeader = hotline.FlatFileForkHeader{
 		ForkType: hotline.ForkTypeDATA,
-		DataSize: [4]byte{dataSize[0], dataSize[1], dataSize[2], dataSize[3]},
+		DataSize: dataSize,
 	}
 	f.Ffo.FlatFileResForkHeader = f.rsrcForkHeader()
 

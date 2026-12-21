@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"runtime/debug"
@@ -45,7 +46,7 @@ type Server struct {
 	Config Config
 	Logger *slog.Logger
 
-	TrackerPassID [4]byte
+	TrackerPassID uint32
 
 	Stats Counter
 
@@ -77,8 +78,8 @@ type Server struct {
 	// list. When nil, online presence is derived from ClientMgr.
 	Presence PresenceTracker
 
-	// TrackerRegistrar handles tracker registration (injectable for testing)
-	TrackerRegistrar hotline.TrackerRegistrar
+	// TrackerRegistrar sends registrations to trackers. Tests replace it to see what is sent.
+	TrackerRegistrar TrackerRegistrar
 
 	TextDecoder *encoding.Decoder
 	TextEncoder *encoding.Encoder
@@ -244,7 +245,7 @@ func WithInterface(netInterface string) func(s *Server) {
 }
 
 // WithTrackerRegistrar optionally sets a custom tracker registrar (useful for testing).
-func WithTrackerRegistrar(registrar hotline.TrackerRegistrar) func(s *Server) {
+func WithTrackerRegistrar(registrar TrackerRegistrar) func(s *Server) {
 	return func(s *Server) {
 		s.TrackerRegistrar = registrar
 	}
@@ -310,7 +311,7 @@ func NewServer(options ...Option) (*Server, error) {
 		ClientMgr:        NewMemClientMgr(),
 		FileTransferMgr:  NewMemFileTransferMgr(),
 		Stats:            NewStats(),
-		TrackerRegistrar: hotline.NewRealTrackerRegistrar(),
+		TrackerRegistrar: udpTrackerRegistrar{},
 		connRateLimit:    perIPRateLimit,
 		connRateBurst:    1,
 	}
@@ -332,10 +333,11 @@ func NewServer(options ...Option) (*Server, error) {
 	}
 
 	// generate a new random passID for tracker registration
-	_, err := rand.Read(server.TrackerPassID[:])
-	if err != nil {
+	var passID [4]byte
+	if _, err := rand.Read(passID[:]); err != nil {
 		return nil, err
 	}
+	server.TrackerPassID = binary.BigEndian.Uint32(passID[:])
 
 	return &server, nil
 }
@@ -667,6 +669,28 @@ func parseTrackerPassword(trackerAddr string) string {
 	return ""
 }
 
+// trackerDialAddr returns the host and port of a configured tracker, without any password.
+func trackerDialAddr(trackerAddr string) string {
+	if password := parseTrackerPassword(trackerAddr); password != "" {
+		return strings.TrimSuffix(trackerAddr, ":"+password)
+	}
+	return trackerAddr
+}
+
+// TrackerRegistrar sends a registration to a configured tracker: a host and port, optionally
+// followed by ":" and the tracker's password.
+type TrackerRegistrar interface {
+	Register(tracker string, registration *hotline.TrackerRegistration) error
+}
+
+// udpTrackerRegistrar is the TrackerRegistrar a server uses unless told otherwise: it sends each
+// registration to the tracker as a UDP datagram.
+type udpTrackerRegistrar struct{}
+
+func (udpTrackerRegistrar) Register(tracker string, registration *hotline.TrackerRegistration) error {
+	return hotline.RegisterWithTracker(context.Background(), trackerDialAddr(tracker), *registration)
+}
+
 // redactTrackerAddr returns trackerAddr with any password replaced, for logging.
 func redactTrackerAddr(trackerAddr string) string {
 	if password := parseTrackerPassword(trackerAddr); password != "" {
@@ -693,7 +717,7 @@ func (s *Server) registerWithAllTrackers() {
 
 	for _, t := range s.Config.Trackers {
 		tr := &hotline.TrackerRegistration{
-			UserCount:   len(s.ClientMgr.List()),
+			UserCount:   uint16(min(len(s.ClientMgr.List()), math.MaxUint16)),
 			PassID:      s.TrackerPassID,
 			Name:        s.Config.Name,
 			Description: s.Config.Description,
@@ -1142,7 +1166,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 		"Name", string(fileTransfer.ClientConn.GetUserName()),
 	)
 
-	fullPath, err := hotline.ReadPath(fileTransfer.FileRoot, fileTransfer.FilePath, fileTransfer.FileName, s.TextDecoder)
+	fullPath, err := ReadPath(fileTransfer.FileRoot, fileTransfer.FilePath, fileTransfer.FileName, s.TextDecoder)
 	if err != nil {
 		return err
 	}

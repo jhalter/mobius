@@ -124,13 +124,12 @@ func (m inspectingTransferMgr) Add(ft *FileTransfer) {
 // A download is fully configured before its reference number becomes claimable.
 func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 	frd := hotline.FileResumeData{
-		ForkCount: [2]byte{0, 2},
-		ForkInfoList: []hotline.ForkInfoList{
-			{Fork: hotline.ForkTypeDATA, DataSize: [4]byte{0, 0, 0x01, 0x00}},
+		Forks: []hotline.ForkInfo{
+			{Fork: hotline.ForkTypeDATA, Offset: 256},
 			{Fork: hotline.ForkTypeMACR},
 		},
 	}
-	resumeData, err := frd.BinaryMarshal()
+	resumeData, err := frd.MarshalBinary()
 	require.NoError(t, err)
 
 	var registered []*FileTransfer
@@ -168,6 +167,6 @@ func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 
 	require.Len(t, registered, 1)
 	require.NotNil(t, registered[0].FileResumeData, "resume data is set before registration")
-	assert.Equal(t, frd.ForkInfoList[0].DataSize, registered[0].FileResumeData.ForkInfoList[0].DataSize)
+	assert.Equal(t, frd.Forks, registered[0].FileResumeData.Forks)
 	assert.Equal(t, []byte{0x00, 0x02}, registered[0].Options, "options are set before registration")
 }

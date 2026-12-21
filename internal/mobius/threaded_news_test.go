@@ -135,14 +135,14 @@ func TestThreadedNewsYAML_ListArticles(t *testing.T) {
 	t.Run("lists articles for a category with articles", func(t *testing.T) {
 		artList, err := tn.ListArticles([]string{"General"})
 		require.NoError(t, err)
-		assert.Equal(t, 1, artList.Count)
-		assert.NotEmpty(t, artList.NewsArtList)
+		assert.Equal(t, 1, len(artList.Articles))
+		assert.NotEmpty(t, artList.Articles[0].Title)
 	})
 
 	t.Run("lists articles for nested category", func(t *testing.T) {
 		artList, err := tn.ListArticles([]string{"Archive", "Old News"})
 		require.NoError(t, err)
-		assert.Equal(t, 1, artList.Count)
+		assert.Equal(t, 1, len(artList.Articles))
 	})
 }
 
@@ -463,7 +463,7 @@ func TestThreadedNewsYAML_PostArticleRefusesLongTitleOrPoster(t *testing.T) {
 
 		list, err := tn.ListArticles([]string{"General"})
 		require.NoError(t, err)
-		assert.Equal(t, 2, list.Count)
+		assert.Equal(t, 2, len(list.Articles))
 	})
 }
 
@@ -489,7 +489,7 @@ func TestThreadedNewsYAML_PostArticleRefusesListOverLimit(t *testing.T) {
 
 	list, err := tn.ListArticles([]string{"General"})
 	require.NoError(t, err)
-	assert.Equal(t, posted+1, list.Count)
+	assert.Equal(t, posted+1, len(list.Articles))
 	encoded, err := list.MarshalBinary()
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(encoded), math.MaxUint16)

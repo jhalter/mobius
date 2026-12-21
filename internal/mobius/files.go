@@ -62,7 +62,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			case target.IsDir():
 				fileInfo = target
 			default:
-				binary.BigEndian.PutUint32(fnwi.FileSize[:], uint32(target.Size()))
+				fnwi.Size = uint32(target.Size())
 				copy(fnwi.Type[:], hotline.FileTypeFromFilename(target.Name()).TypeCode)
 				copy(fnwi.Creator[:], hotline.FileTypeFromFilename(target.Name()).CreatorCode)
 			}
@@ -81,7 +81,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 				}
 			}
 
-			binary.BigEndian.PutUint32(fnwi.FileSize[:], c)
+			fnwi.Size = c
 			copy(fnwi.Type[:], "fldr")
 			copy(fnwi.Creator[:], fileCreator)
 		} else if fileInfo.Mode()&os.ModeSymlink == 0 {
@@ -95,7 +95,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 				return nil, fmt.Errorf("NewFile: %w", err)
 			}
 
-			copy(fnwi.FileSize[:], hlFile.TotalSize())
+			fnwi.Size = hlFile.TotalSize()
 			copy(fnwi.Type[:], hlFile.Ffo.FlatFileInformationFork.TypeSignature[:])
 			copy(fnwi.Creator[:], hlFile.Ffo.FlatFileInformationFork.CreatorSignature[:])
 		}

@@ -31,7 +31,7 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fileName := t.Field(hotline.FieldFileName).Data
 	filePath := t.Field(hotline.FieldFilePath).Data
 
-	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("get file info: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -68,7 +68,7 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Include the FileSize field for files.
 	if fw.Ffo.FlatFileInformationFork.TypeSignature != fileTypeFLDR {
-		fields = append(fields, hotline.NewField(hotline.FieldFileSize, fw.TotalSize()))
+		fields = append(fields, hotline.NewField(hotline.FieldFileSize, be32(fw.TotalSize())))
 	}
 
 	return append(res, cc.NewReply(t, fields...))
@@ -90,7 +90,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	filePath := t.Field(hotline.FieldFilePath).Data
 	fileNewName := t.Field(hotline.FieldFileNewName).Data
 
-	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("set file info: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -117,7 +117,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if decodedNewName == "" || decodedNewName == "." || decodedNewName == ".." || strings.ContainsAny(decodedNewName, "/\\\x00") {
 			return cc.NewErrReply(t, ErrMsgRenameFile)
 		}
-		fullNewFilePath, err = hotline.ReadPath(cc.FileRoot(), filePath, fileNewName, cc.TextDecoder())
+		fullNewFilePath, err = ReadPath(cc.FileRoot(), filePath, fileNewName, cc.TextDecoder())
 		if err != nil {
 			cc.Logger.Error("set file info: read new name path", "err", err)
 			return cc.NewErrReply(t, ErrMsgRenameFile)
@@ -194,7 +194,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 				return cc.NewErrReply(t, ErrMsgRenameFolder)
 			}
 		case mode.IsRegular():
-			fileDir, err := hotline.ReadPath(cc.FileRoot(), filePath, []byte{}, cc.TextDecoder())
+			fileDir, err := ReadPath(cc.FileRoot(), filePath, []byte{}, cc.TextDecoder())
 			if err != nil {
 				cc.Logger.Error("set file info: read file dir", "err", err)
 				return cc.NewErrReply(t, ErrMsgRenameFile)
@@ -229,7 +229,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fileName := t.Field(hotline.FieldFileName).Data
 	filePath := t.Field(hotline.FieldFilePath).Data
 
-	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("delete file: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -280,7 +280,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fileName := string(t.Field(hotline.FieldFileName).Data)
 
-	filePath, err := hotline.ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
+	filePath, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("move file: read source path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -289,7 +289,7 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
-	fileNewPath, err := hotline.ReadPath(cc.FileRoot(), t.Field(hotline.FieldFileNewPath).Data, nil, cc.TextDecoder())
+	fileNewPath, err := ReadPath(cc.FileRoot(), t.Field(hotline.FieldFileNewPath).Data, nil, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("move file: read destination path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -376,7 +376,7 @@ func HandleNewFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessCreateFolder) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateFolders)
 	}
-	newFolderPath, err := hotline.ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
+	newFolderPath, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("new folder: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgCreateFolder)
@@ -406,7 +406,7 @@ func HandleNewFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 // Fields used in the reply:
 //   - 200 File name with info  Repeated - File information for each item
 func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
-	fullPath, err := hotline.ReadPath(
+	fullPath, err := ReadPath(
 		cc.FileRoot(),
 		t.Field(hotline.FieldFilePath).Data,
 		nil,
@@ -461,7 +461,7 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 	filePath := t.Field(hotline.FieldFilePath).Data
 	fileNewPath := t.Field(hotline.FieldFileNewPath).Data
 
-	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("make alias: read source path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -470,7 +470,7 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
-	fullNewFilePath, err := hotline.ReadItemPath(cc.FileRoot(), fileNewPath, fileName, cc.TextDecoder())
+	fullNewFilePath, err := ReadItemPath(cc.FileRoot(), fileNewPath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("make alias: read destination path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)

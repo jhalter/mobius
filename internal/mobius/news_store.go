@@ -3,6 +3,7 @@ package mobius
 import (
 	"cmp"
 	"encoding/binary"
+	"math"
 	"slices"
 
 	"github.com/jhalter/go-hotline"
@@ -53,8 +54,8 @@ type NewsFeedCategoryState struct {
 	Imported     map[string]uint32 `yaml:"Imported"`
 }
 
-// NewsArticle is a stored news article. Its fields match hotline.NewsArtData, so one converts
-// to the other.
+// NewsArticle is a stored news article. Its byte arrays keep the stored YAML format: each ID is
+// four big-endian bytes, and Date is a hotline.Time.
 type NewsArticle struct {
 	Title         string  `yaml:"Title"`
 	Poster        string  `yaml:"Poster"`
@@ -82,33 +83,19 @@ func (g NewsGrouping) articleList() (hotline.NewsArtListData, error) {
 	newsArts := make([]hotline.NewsArtList, 0, len(g.Articles))
 	for id, art := range g.Articles {
 		newsArts = append(newsArts, hotline.NewsArtList{
-			ID:          [4]byte(binary.BigEndian.AppendUint32(nil, id)), // The map key is the article's ID.
+			ID:          id, // The map key is the article's ID.
 			TimeStamp:   art.Date,
-			ParentID:    art.ParentArt,
-			Title:       []byte(art.Title),
-			Poster:      []byte(art.Poster),
-			ArticleSize: (*hotline.NewsArtData)(art).DataSize(),
+			ParentID:    binary.BigEndian.Uint32(art.ParentArt[:]),
+			Title:       art.Title,
+			Poster:      art.Poster,
+			ArticleSize: uint16(min(len(art.Data), math.MaxUint16)),
 		})
 	}
 
 	// Sorting by ID is what lets clients display the threading correctly.
 	slices.SortFunc(newsArts, func(a, b hotline.NewsArtList) int {
-		return cmp.Compare(binary.BigEndian.Uint32(a.ID[:]), binary.BigEndian.Uint32(b.ID[:]))
+		return cmp.Compare(a.ID, b.ID)
 	})
 
-	var payload []byte
-	for _, v := range newsArts {
-		b, err := v.MarshalBinary()
-		if err != nil {
-			return hotline.NewsArtListData{}, err
-		}
-		payload = append(payload, b...)
-	}
-
-	return hotline.NewsArtListData{
-		Count:       len(newsArts),
-		Name:        []byte{},
-		Description: []byte{},
-		NewsArtList: payload,
-	}, nil
+	return hotline.NewsArtListData{Articles: newsArts}, nil
 }

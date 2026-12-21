@@ -1,7 +1,6 @@
 package mobius
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -40,12 +39,12 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 			return cc.NewErrReply(t, ErrMsgFileResumeData)
 		}
 		// TODO: handle rsrc fork offset
-		if len(frd.ForkInfoList) > 0 {
-			dataOffset = int64(binary.BigEndian.Uint32(frd.ForkInfoList[0].DataSize[:]))
+		if len(frd.Forks) > 0 {
+			dataOffset = int64(frd.Forks[0].Offset)
 		}
 	}
 
-	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("download file: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -74,7 +73,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.FileRoot(),
 		fileName,
 		filePath,
-		xferSize,
+		be32(xferSize),
 		func(ft *FileTransfer) {
 			if resumeData != nil {
 				ft.FileResumeData = &frd
@@ -84,7 +83,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	)
 
 	if options != nil {
-		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize[:]
+		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize
 	}
 
 	waiting, err := cc.QueueDownload(ft)
@@ -95,8 +94,8 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	res = append(res, cc.NewReply(t,
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
 		NewWaitingCountField(waiting),
-		hotline.NewField(hotline.FieldTransferSize, xferSize),
-		hotline.NewField(hotline.FieldFileSize, hlFile.Ffo.FlatFileDataForkHeader.DataSize[:]),
+		hotline.NewField(hotline.FieldTransferSize, be32(xferSize)),
+		hotline.NewField(hotline.FieldFileSize, be32(hlFile.Ffo.FlatFileDataForkHeader.DataSize)),
 	))
 
 	return res
@@ -120,7 +119,7 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDownloadFolders)
 	}
 
-	fullFilePath, err := hotline.ReadPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
+	fullFilePath, err := ReadPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("download folder: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -194,14 +193,14 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Validate the destination now, so the upload-folder check below sees the folder the
 	// transfer will actually write to.
-	if _, err := hotline.ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
+	if _, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
 		cc.Logger.Error("upload folder: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgUploadFolder)
 	}
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
-		if !fp.IsUploadDir() && !IsDropBoxPath(&fp) {
+		if !IsUploadDir(&fp) && !IsDropBoxPath(&fp) {
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "folder", string(t.Field(hotline.FieldFileName).Data)))
 		}
 	}
@@ -264,11 +263,11 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
-		if !fp.IsUploadDir() && !IsDropBoxPath(&fp) {
+		if !IsUploadDir(&fp) && !IsDropBoxPath(&fp) {
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
 		}
 	}
-	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
+	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("upload file: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgUploadFile)
@@ -289,14 +288,14 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if fileInfo, err := cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix); err != nil {
 			cc.Logger.Info("upload file: no partial file to resume, starting fresh upload", "err", err)
 		} else {
-			offset := make([]byte, 4)
-			binary.BigEndian.PutUint32(offset, uint32(fileInfo.Size()))
-
-			fileResumeData := hotline.NewFileResumeData([]hotline.ForkInfoList{
-				*hotline.NewForkInfoList(offset),
-			})
-
-			b, _ := fileResumeData.BinaryMarshal()
+			fileResumeData := hotline.FileResumeData{
+				Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(fileInfo.Size())}},
+			}
+			b, err := fileResumeData.MarshalBinary()
+			if err != nil {
+				cc.Logger.Error("upload file: encode resume data", "err", err)
+				return cc.NewErrReply(t, ErrMsgFileResumeData)
+			}
 
 			replyT.Fields = append(replyT.Fields, hotline.NewField(hotline.FieldFileResumeData, b))
 		}

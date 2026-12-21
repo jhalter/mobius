@@ -97,7 +97,7 @@ func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 
 	list, err := manager.ListArticles([]string{"Afterglow Releases"})
 	require.NoError(t, err)
-	assert.Equal(t, 1, list.Count)
+	assert.Equal(t, 1, len(list.Articles))
 	assert.Equal(t, 1, requests)
 
 	state := feedState(t, base, "Afterglow Releases")
@@ -130,7 +130,7 @@ func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 	// deleted even though the source still returns it.
 	list, err = manager.ListArticles([]string{"Afterglow Releases"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, list.Count)
+	assert.Equal(t, 2, len(list.Articles))
 	assert.Nil(t, manager.GetArticle([]string{"Afterglow Releases"}, rootID))
 	assert.Equal(t, 2, requests)
 
@@ -166,7 +166,7 @@ func TestFeedNewsManager_AutoDetectsAtomAndIgnoresUpdates(t *testing.T) {
 
 	list, err := manager.ListArticles([]string{"Mobius Releases"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, list.Count)
+	assert.Equal(t, 2, len(list.Articles))
 	assert.Equal(t, "v0.22.0", manager.GetArticle([]string{"Mobius Releases"}, 1).Title, "same-identity changes must be ignored")
 	assert.Equal(t, "v0.23.0", manager.GetArticle([]string{"Mobius Releases"}, 2).Title)
 	assert.Equal(t, `"v2"`, feedState(t, base, "Mobius Releases").ETag)
@@ -198,7 +198,7 @@ func TestFeedNewsManager_RestartUsesConditionalGETWithoutDuplicates(t *testing.T
 	require.NoError(t, err)
 	after, err := os.ReadFile(base.filePath)
 	require.NoError(t, err)
-	assert.Equal(t, 1, list.Count)
+	assert.Equal(t, 1, len(list.Articles))
 	assert.Equal(t, before, after, "304 responses must not rewrite ThreadedNews.yaml")
 }
 
@@ -221,7 +221,7 @@ func TestFeedNewsManager_SourceURLChangesKeepSeenHistory(t *testing.T) {
 
 	list, err := base.ListArticles(path)
 	require.NoError(t, err)
-	assert.Equal(t, 2, list.Count, "the same ID is distinct across URLs but not reimported after switching back")
+	assert.Equal(t, 2, len(list.Articles), "the same ID is distinct across URLs but not reimported after switching back")
 	state := feedState(t, base, path...)
 	assert.Equal(t, urlA, state.SourceURL)
 	assert.Len(t, state.Imported, 2)
@@ -240,10 +240,10 @@ func TestFeedNewsManager_FailuresServeLocalAndEachLoadRetries(t *testing.T) {
 
 	list, err := manager.ListArticles([]string{"Releases"})
 	require.NoError(t, err)
-	assert.Zero(t, list.Count)
+	assert.Zero(t, len(list.Articles))
 	list, err = manager.ListArticles([]string{"Releases"})
 	require.NoError(t, err)
-	assert.Equal(t, 1, list.Count)
+	assert.Equal(t, 1, len(list.Articles))
 	assert.Equal(t, int32(2), requests.Load())
 }
 
@@ -295,7 +295,7 @@ func TestFeedNewsManager_SkipsEntriesWithoutIdentityAndRejectsJSON(t *testing.T)
 		}), "utf8")
 		list, err := manager.ListArticles([]string{"Releases"})
 		require.NoError(t, err)
-		assert.Zero(t, list.Count)
+		assert.Zero(t, len(list.Articles))
 		assert.Empty(t, feedState(t, base, "Releases").Imported)
 	})
 
@@ -307,7 +307,7 @@ func TestFeedNewsManager_SkipsEntriesWithoutIdentityAndRejectsJSON(t *testing.T)
 		}), "utf8")
 		list, err := manager.ListArticles([]string{"Releases"})
 		require.NoError(t, err)
-		assert.Zero(t, list.Count)
+		assert.Zero(t, len(list.Articles))
 		assert.Nil(t, base.NewsItem([]string{"Releases"}).FeedState)
 	})
 }
@@ -359,18 +359,18 @@ func TestFeedNewsManager_ArticleListLimitPersistsFittingPrefixAndRetries(t *test
 
 	list, err := manager.ListArticles([]string{"Releases"})
 	require.NoError(t, err)
-	assert.Greater(t, list.Count, 0)
-	assert.Less(t, list.Count, 300)
+	assert.Greater(t, len(list.Articles), 0)
+	assert.Less(t, len(list.Articles), 300)
 	encoded, err := list.MarshalBinary()
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(encoded), 65535)
 	state := feedState(t, base, "Releases")
 	assert.Empty(t, state.ETag)
-	assert.Len(t, state.Imported, list.Count)
+	assert.Len(t, state.Imported, len(list.Articles))
 
 	second, err := manager.ListArticles([]string{"Releases"})
 	require.NoError(t, err)
-	assert.Equal(t, list.Count, second.Count)
+	assert.Equal(t, len(list.Articles), len(second.Articles))
 	assert.Equal(t, int32(2), requests.Load(), "the first unseen item must be retried on the next load")
 }
 
@@ -399,7 +399,7 @@ func TestFeedNewsManager_WriteFailureRollsBackImport(t *testing.T) {
 
 	list, err := manager.ListArticles([]string{"Releases"})
 	require.NoError(t, err, "import failures serve local news")
-	assert.Zero(t, list.Count)
+	assert.Zero(t, len(list.Articles))
 	item := base.NewsItem([]string{"Releases"})
 	assert.Empty(t, item.Articles)
 	assert.Nil(t, item.FeedState)

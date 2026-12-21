@@ -71,21 +71,21 @@ func TestReadPathRejectsMultiComponentNames(t *testing.T) {
 		{"backslash in path item", rawFilePath(`upload\..\..`), "x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := hotline.ReadPath("Files", tc.filePath, []byte(tc.fileName), decoder)
-			assert.ErrorIs(t, err, hotline.ErrInvalidPath)
+			_, err := ReadPath("Files", tc.filePath, []byte(tc.fileName), decoder)
+			assert.ErrorIs(t, err, ErrInvalidPath)
 		})
 	}
 
-	got, err := hotline.ReadPath("Files", rawFilePath("Public", "Uploads"), []byte("new.txt"), decoder)
+	got, err := ReadPath("Files", rawFilePath("Public", "Uploads"), []byte("new.txt"), decoder)
 	require.NoError(t, err)
 	assert.Equal(t, "Files/Public/Uploads/new.txt", got)
 
-	got, err = hotline.ReadPath("Files", rawFilePath("Public"), nil, decoder)
+	got, err = ReadPath("Files", rawFilePath("Public"), nil, decoder)
 	require.NoError(t, err)
 	assert.Equal(t, "Files/Public", got, "an empty name still refers to the folder itself")
 
-	_, err = hotline.ReadItemPath("Files", rawFilePath("Public"), nil, decoder)
-	assert.ErrorIs(t, err, hotline.ErrInvalidPath)
+	_, err = ReadItemPath("Files", rawFilePath("Public"), nil, decoder)
+	assert.ErrorIs(t, err, ErrInvalidPath)
 }
 
 // Without UploadAnywhere, uploads must land in an upload or Drop Box folder. A path item that

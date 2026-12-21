@@ -46,7 +46,7 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 
 	t.Run("move a file out", func(t *testing.T) {
 		refused(t, c.roundTrip(newReq(hotline.TranMoveFile,
-			hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Drop Box")),
+			hotline.NewField(hotline.FieldFilePath, encodeFilePath("Drop Box")),
 			hotline.NewField(hotline.FieldFileName, []byte("secret.txt")),
 			hotline.NewField(hotline.FieldFileNewPath, nil),
 		)))
@@ -54,7 +54,7 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 
 	t.Run("move a file out through an alias", func(t *testing.T) {
 		refused(t, c.roundTrip(newReq(hotline.TranMoveFile,
-			hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Shortcuts/box")),
+			hotline.NewField(hotline.FieldFilePath, encodeFilePath("Shortcuts/box")),
 			hotline.NewField(hotline.FieldFileName, []byte("secret.txt")),
 			hotline.NewField(hotline.FieldFileNewPath, nil),
 		)))
@@ -62,7 +62,7 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 
 	t.Run("rename a file through an alias", func(t *testing.T) {
 		refused(t, c.roundTrip(newReq(hotline.TranSetFileInfo,
-			hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("Shortcuts/box")),
+			hotline.NewField(hotline.FieldFilePath, encodeFilePath("Shortcuts/box")),
 			hotline.NewField(hotline.FieldFileName, []byte("secret.txt")),
 			hotline.NewField(hotline.FieldFileNewName, []byte("public.txt")),
 		)))
