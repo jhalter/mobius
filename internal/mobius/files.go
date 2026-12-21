@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,8 +26,6 @@ func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType, err error) {
 
 	return ft, nil
 }
-
-const maxFileSize = 4294967296
 
 func GetFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	files, err := fileStore.ReadDir(path)
@@ -83,7 +82,7 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			fnwi.Type = fileTypeFLDR // and no creator
 		} else if fileInfo.Mode()&os.ModeSymlink == 0 {
 			// the Hotline protocol does not support file sizes > 4GiB due to the 4 byte field size, so skip them
-			if fileInfo.Size() > maxFileSize {
+			if fileInfo.Size() > math.MaxUint32 {
 				continue
 			}
 

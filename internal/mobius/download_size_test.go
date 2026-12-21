@@ -140,8 +140,14 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("rsrc"), 0o644))
 	store := bigRsrcStore{FileStore: &OSFileStore{}, rsrc: rsrcPath(root, "a.txt")}
 
-	_, err := NewFile(store, filepath.Join(root, "a.txt"), 0)
-	require.ErrorIs(t, err, ErrForkTooLarge)
+	f, err := NewFile(store, filepath.Join(root, "a.txt"), 0)
+	require.NoError(t, err, "the file can still be listed and managed")
+	f.prepareDownload(false)
+	_, err = f.Ffo.TransferSize(0)
+	require.Error(t, err, "but not downloaded with its size wrapped")
+	f.prepareDownload(true)
+	_, err = f.Ffo.TransferSize(0)
+	require.NoError(t, err, "a resume, which sends no resource fork, is not refused for it")
 
 	var access hotline.AccessBitmap
 	access.Set(hotline.AccessDownloadFile)
@@ -166,9 +172,37 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	assert.NotZero(t, res[0].ErrorCode)
 	assert.Equal(t, ErrMsgDownloadFile, string(res[0].Field(hotline.FieldError).Data))
 
-	// A file list shows the largest size that fits rather than a wrapped one.
-	f := &File{fs: store, dataPath: filepath.Join(root, "a.txt"), rsrcPath: rsrcPath(root, "a.txt")}
-	assert.Equal(t, uint32(math.MaxUint32), f.TotalSize())
+	// A file list shows the file, with the largest size that fits rather than a wrapped one.
+	fields, err := GetFileNameList(store, root, []string{`^\.`}, // the default, which hides the fork sidecars
+		charmap.Macintosh.NewEncoder(), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	require.Len(t, fields, 1)
+	var fnwi hotline.FileNameWithInfo
+	require.NoError(t, fnwi.UnmarshalBinary(fields[0].Data))
+	assert.Equal(t, uint32(math.MaxUint32), fnwi.Size)
+}
+
+// A data fork too large to send leaves its folder listable: the file is left out of the list,
+// and its neighbours are listed.
+func TestFileListSkipsADataForkOf4GiB(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "small.txt"), []byte("hi"), 0o644))
+	for name, size := range map[string]int64{"max.img": math.MaxUint32, "four.img": 1 << 32} {
+		f, err := os.Create(filepath.Join(root, name))
+		require.NoError(t, err)
+		require.NoError(t, f.Truncate(size)) // sparse: no disk space used
+		require.NoError(t, f.Close())
+	}
+
+	fields, err := GetFileNameList(&OSFileStore{}, root, nil, charmap.Macintosh.NewEncoder(), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	var names []string
+	for _, field := range fields {
+		var fnwi hotline.FileNameWithInfo
+		require.NoError(t, fnwi.UnmarshalBinary(field.Data))
+		names = append(names, string(fnwi.Name))
+	}
+	assert.ElementsMatch(t, []string{"small.txt", "max.img"}, names, "a file of 2^32 bytes is left out; one byte less is listed")
 }
 
 // A file that changes between the download's request and its transfer, as it can while the

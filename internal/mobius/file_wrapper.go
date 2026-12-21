@@ -74,20 +74,20 @@ func (f *File) TotalSize() uint32 {
 }
 
 // rsrcForkSize returns the size of f's resource fork, 0 if it has none.
-func (f *File) rsrcForkSize() (uint32, error) {
+func (f *File) rsrcForkSize() int64 {
 	info, err := f.fs.Stat(f.rsrcPath)
 	if err != nil {
-		return 0, nil
+		return 0
 	}
-	if info.Size() > math.MaxUint32 {
-		return 0, fmt.Errorf("%w: resource fork of %d bytes", ErrForkTooLarge, info.Size())
-	}
-	return uint32(info.Size()), nil
+	return info.Size()
 }
 
-func (f *File) rsrcForkHeader() (hotline.FlatFileForkHeader, error) {
-	size, err := f.rsrcForkSize()
-	return hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: size}, err
+// clamp32 returns n, or the largest 32-bit size if n is larger. A fork header holding the
+// clamped size of a fork too large to send makes the file's TransferSize fail, with the headers
+// counted, so every download, which computes that size, refuses such a fork if it would send it.
+// Listing and managing the file need no such limit.
+func clamp32(n int64) uint32 {
+	return uint32(min(n, math.MaxUint32))
 }
 
 func (f *File) incompleteDataName() string {
@@ -213,19 +213,13 @@ var ErrResumeOffset = errors.New("resume offset is outside the file")
 // ErrFileChanged reports a file that changed between a download's request and its transfer.
 var ErrFileChanged = errors.New("file changed since the download was requested")
 
-// ErrForkTooLarge reports a fork too large for the 32 bits a transfer gives its size.
-var ErrForkTooLarge = errors.New("fork is too large to send")
-
 // dataLeft returns how many bytes of a data fork of size bytes are left to send after f's data
 // offset.
-func (f *File) dataLeft(size int64) (uint32, error) {
+func (f *File) dataLeft(size int64) (int64, error) {
 	if f.dataOffset < 0 || f.dataOffset > size {
 		return 0, fmt.Errorf("%w: offset %d, data fork %d bytes", ErrResumeOffset, f.dataOffset, size)
 	}
-	if size-f.dataOffset > math.MaxUint32 {
-		return 0, fmt.Errorf("%w: data fork of %d bytes", ErrForkTooLarge, size-f.dataOffset)
-	}
-	return uint32(size - f.dataOffset), nil
+	return size - f.dataOffset, nil
 }
 
 // prepareDownload sets the fork count a download of f announces. A fresh download sends the
@@ -240,7 +234,7 @@ func (f *File) prepareDownload(resume bool) {
 }
 
 func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
-	var dataSize uint32
+	var dataSize int64
 	var mTime hotline.FileTime
 
 	ft := hotline.FileTypeFromFilename("") // a text file, until the file is found
@@ -302,11 +296,9 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 
 	f.Ffo.FlatFileDataForkHeader = hotline.FlatFileForkHeader{
 		ForkType: hotline.ForkTypeDATA,
-		DataSize: dataSize,
+		DataSize: clamp32(dataSize),
 	}
-	if f.Ffo.FlatFileResForkHeader, err = f.rsrcForkHeader(); err != nil {
-		return nil, err
-	}
+	f.Ffo.FlatFileResForkHeader = hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: clamp32(f.rsrcForkSize())}
 
 	return f.Ffo, nil
 }
