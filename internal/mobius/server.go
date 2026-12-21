@@ -97,6 +97,9 @@ type Server struct {
 	loginTimeout          time.Duration
 	transferHeaderTimeout time.Duration
 
+	messageBoardCut sync.Once // logs once that the message board is sent cut short
+	agreementCut    sync.Once // logs once that the agreement is sent cut short
+
 	shutdownInit sync.Once     // lazily creates shutdownCh so Shutdown works on test-constructed Servers
 	shutdownOnce sync.Once     // guards close(shutdownCh)
 	shutdownCh   chan struct{} // closed by Shutdown to stop ListenAndServe
@@ -1001,6 +1004,15 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		} else {
 			_, _ = c.Server.Agreement.Seek(0, 0)
 			data, _ = io.ReadAll(c.Server.Agreement)
+		}
+
+		// A field holds 64 KiB; a longer agreement is cut at a line ending.
+		data, cut := fitFieldText(data, nil)
+		if cut {
+			s.agreementCut.Do(func() {
+				s.Logger.Warn("The agreement is longer than a client can be sent; it is shown cut short",
+					"limit_bytes", maxFieldData)
+			})
 		}
 
 		c.Send(NewTransaction(hotline.TranShowAgreement, c.ID, hotline.NewField(hotline.FieldData, data)))

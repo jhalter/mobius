@@ -2,6 +2,9 @@ package mobius
 
 // Public error message constants for reuse by other packages
 const (
+	// ErrMsgReplyTooLarge replaces a reply that the protocol cannot carry.
+	ErrMsgReplyTooLarge = "The server's reply is too large to send."
+
 	// Authorization error messages
 	ErrMsgNotAllowedParticipateChat      = "You are not allowed to participate in chat."
 	ErrMsgNotAllowedSendPrivateMsg       = "You are not allowed to send private messages."

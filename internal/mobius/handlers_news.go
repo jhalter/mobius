@@ -400,5 +400,26 @@ func HandleGetMsgs(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgReadMessageBoard)
 	}
 
+	// A reply field holds 64 KiB. New posts are added at the top, so a longer board is cut at the
+	// end of the last post that fits, which drops the oldest ones.
+	newsData, cut := fitFieldText(newsData, cc.Server.messageBoardPostEnd())
+	if cut {
+		cc.Server.messageBoardCut.Do(func() {
+			cc.Logger.Warn("The message board is longer than a client can be sent; only the newest posts are shown",
+				"limit_bytes", maxFieldData)
+		})
+	}
+
 	return append(res, cc.NewReply(t, hotline.NewField(hotline.FieldData, newsData)))
+}
+
+// messageBoardPostEnd returns the text that ends each message board post: what follows the post
+// body in the post template, as it is stored.
+func (s *Server) messageBoardPostEnd() []byte {
+	template := NewsTemplate
+	if s.Config.NewsDelimiter != "" {
+		template = s.Config.NewsDelimiter
+	}
+	end := template[strings.LastIndex(template, "%s")+len("%s"):] + "\r"
+	return []byte(strings.ReplaceAll(end, "\n", "\r"))
 }

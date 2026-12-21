@@ -6,6 +6,7 @@ package mobius
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -583,4 +584,62 @@ func TestE2E_RequestSizeLimit(t *testing.T) {
 	require.NoError(t, alice.client.Send(padded(maxRequestSize+1)))
 	left := bob.waitFor(hotline.TranNotifyDeleteUser)
 	assert.NotEmpty(t, left.Field(hotline.FieldUserID).Data, "the oversized request disconnects its sender")
+}
+
+// A message board longer than one field holds is sent cut to its newest posts, and the session
+// carries on.
+func TestE2E_MessageBoardLongerThanAField(t *testing.T) {
+	s := startE2EServer(t)
+
+	// Posts are added at the top, so the last one written is the newest.
+	postEnd := string(s.srv.messageBoardPostEnd())
+	for i := range 80 {
+		post := fmt.Sprintf("From tester (Jan01 00:00):\r\rpost-%03d %s%s", i, strings.Repeat("x", 1000), postEnd)
+		_, err := s.srv.MessageBoard.Write([]byte(post))
+		require.NoError(t, err)
+	}
+
+	c := connectE2E(t, s.addr, "guest", "")
+	reply := c.roundTrip(newReq(hotline.TranGetMsgs))
+	require.False(t, isError(reply))
+	board := string(reply.Field(hotline.FieldData).Data)
+	assert.LessOrEqual(t, len(board), maxFieldData)
+	assert.Greater(t, len(board), maxFieldData-2000, "as many posts as fit are sent")
+	assert.True(t, strings.HasPrefix(board, "From tester (Jan01 00:00):\r\rpost-079 "), "the newest post comes first")
+	assert.True(t, strings.HasSuffix(board, postEnd), "the board ends on a whole post")
+	assert.NotContains(t, board, "post-000 ", "the oldest posts are dropped")
+
+	require.False(t, isError(c.roundTrip(newReq(hotline.TranGetUserNameList))), "the session is still usable")
+}
+
+// An upload that stops early can leave an empty info fork file. The file it belongs to must stay
+// listable, readable and downloadable.
+func TestE2E_EmptyInfoForkFile(t *testing.T) {
+	s := startE2EServer(t)
+	require.NoError(t, os.WriteFile(filepath.Join(s.cfgDir, "Files", ".info_testfile.txt"), nil, 0o644))
+	c := connectE2E(t, s.addr, "guest", "")
+
+	list := c.roundTrip(newReq(hotline.TranGetFileNameList, hotline.NewField(hotline.FieldFilePath, []byte{})))
+	require.False(t, isError(list), "the folder still lists")
+	var found bool
+	for _, f := range list.Fields {
+		found = found || bytes.Contains(f.Data, []byte("testfile.txt"))
+	}
+	assert.True(t, found)
+
+	info := c.roundTrip(newReq(hotline.TranGetFileInfo,
+		hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
+		hotline.NewField(hotline.FieldFilePath, []byte{}),
+	))
+	require.False(t, isError(info), "file info is still served")
+	assert.Equal(t, "testfile.txt", string(info.Field(hotline.FieldFileName).Data))
+
+	download := c.roundTrip(newReq(hotline.TranDownloadFile,
+		hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
+		hotline.NewField(hotline.FieldFilePath, []byte{}),
+	))
+	require.False(t, isError(download), "the file still downloads")
+	var refNum [4]byte
+	copy(refNum[:], download.Field(hotline.FieldRefNum).Data)
+	assert.Contains(t, string(downloadOverTransferPort(t, s.xferAddr, refNum)), "Hello, I'm a test file!")
 }

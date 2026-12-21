@@ -240,16 +240,19 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		ForkCount: [2]byte{0, 2},
 	}
 
-	_, err = f.fs.Stat(f.infoPath)
-	if err == nil {
-		b, err := f.fs.ReadFile(f.infoPath)
+	// An empty info fork file counts as none: an upload that stops before its info fork arrives
+	// leaves one behind, and the file must stay listable and retryable.
+	var infoFork []byte
+	if _, err := f.fs.Stat(f.infoPath); err == nil {
+		infoFork, err = f.fs.ReadFile(f.infoPath)
 		if err != nil {
 			return nil, err
 		}
-
+	}
+	if len(infoFork) > 0 {
 		f.Ffo.FlatFileHeader.ForkCount[1] = 3
 
-		err = f.Ffo.FlatFileInformationFork.UnmarshalBinary(b)
+		err = f.Ffo.FlatFileInformationFork.UnmarshalBinary(infoFork)
 		if err != nil {
 			return nil, fmt.Errorf("error copying FlatFileInformationFork: %w", err)
 		}

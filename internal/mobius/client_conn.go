@@ -134,11 +134,34 @@ func (cc *ClientConn) connectionClosing() bool {
 // writeLoop is the single writer to cc.Connection.  Serializing all writes through one goroutine
 // prevents concurrent sends from interleaving bytes within the connection's transaction framing.
 // It runs until the send queue is closed or a write fails.
+//
+// A transaction that cannot be encoded, such as one with a field too long for the protocol, is
+// not a write failure: it is logged and skipped, and the connection stays open. If it was a
+// reply, the client is sent an error reply in its place so that it is not left waiting.
 func (cc *ClientConn) writeLoop() {
 	cc.initSendQueue()
 
 	for t := range cc.sendCh {
-		if _, err := writeBinary(cc.Connection, t); err != nil {
+		b, err := t.MarshalBinary()
+		if err != nil {
+			if cc.Logger != nil {
+				cc.Logger.Error("Transaction could not be encoded", "transaction_id", t.ID,
+					"transaction_type", uint16(t.Type), "is_reply", t.IsReply, "err", err)
+			}
+			if !t.IsReply {
+				continue
+			}
+			b, err = Transaction{
+				IsReply:   true,
+				ID:        t.ID,
+				ErrorCode: 1,
+				Fields:    []hotline.Field{hotline.NewField(hotline.FieldError, []byte(ErrMsgReplyTooLarge))},
+			}.MarshalBinary()
+			if err != nil {
+				continue
+			}
+		}
+		if _, err := cc.Connection.Write(b); err != nil {
 			if cc.Logger != nil {
 				level := slog.LevelWarn
 				if (errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe)) && cc.connectionClosing() {
