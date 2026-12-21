@@ -3,7 +3,7 @@ package mobius
 import (
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -18,34 +18,34 @@ func TestHandlers_malformedIDFieldsReturnErrorReply(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		handler func(*hotline.ClientConn, *hotline.Transaction) []hotline.Transaction
-		cc      *hotline.ClientConn
-		tran    hotline.Transaction
+		handler func(*ClientConn, *Transaction) []Transaction
+		cc      *ClientConn
+		tran    Transaction
 		wantMsg string
 	}{
 		{
 			name:    "HandleJoinChat with a 1-byte chat ID",
 			handler: HandleJoinChat,
-			cc:      &hotline.ClientConn{ID: [2]byte{0, 1}, Logger: NewTestLogger()},
-			tran: hotline.NewTransaction(hotline.TranJoinChat, [2]byte{0, 1},
+			cc:      &ClientConn{ID: 1, Logger: NewTestLogger()},
+			tran: NewTransaction(hotline.TranJoinChat, 1,
 				hotline.NewField(hotline.FieldChatID, []byte{0x01})),
 			wantMsg: ErrMsgInvalidChatID,
 		},
 		{
 			name:    "HandleSendInstantMsg with a 1-byte user ID",
 			handler: HandleSendInstantMsg,
-			cc: &hotline.ClientConn{ID: [2]byte{0, 1}, Logger: NewTestLogger(),
-				Account: &hotline.Account{Access: accessWith(hotline.AccessSendPrivMsg)}},
-			tran: hotline.NewTransaction(hotline.TranSendInstantMsg, [2]byte{0, 1},
+			cc: &ClientConn{ID: 1, Logger: NewTestLogger(),
+				Account: &Account{Access: accessWith(hotline.AccessSendPrivMsg)}},
+			tran: NewTransaction(hotline.TranSendInstantMsg, 1,
 				hotline.NewField(hotline.FieldUserID, []byte{0x01})),
 			wantMsg: ErrMsgInvalidUserID,
 		},
 		{
 			name:    "HandleDisconnectUser with a 3-byte user ID",
 			handler: HandleDisconnectUser,
-			cc: &hotline.ClientConn{ID: [2]byte{0, 1}, Logger: NewTestLogger(),
-				Account: &hotline.Account{Access: accessWith(hotline.AccessDisconUser)}},
-			tran: hotline.NewTransaction(hotline.TranDisconnectUser, [2]byte{0, 1},
+			cc: &ClientConn{ID: 1, Logger: NewTestLogger(),
+				Account: &Account{Access: accessWith(hotline.AccessDisconUser)}},
+			tran: NewTransaction(hotline.TranDisconnectUser, 1,
 				hotline.NewField(hotline.FieldUserID, []byte{0x01, 0x02, 0x03})),
 			wantMsg: ErrMsgInvalidUserID,
 		},
@@ -55,15 +55,15 @@ func TestHandlers_malformedIDFieldsReturnErrorReply(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gotRes := tt.handler(tt.cc, &tt.tran) // must not panic
 			if assert.Len(t, gotRes, 1) {
-				assert.Equal(t, [4]byte{0, 0, 0, 1}, gotRes[0].ErrorCode)
-				assert.Equal(t, tt.wantMsg, string(gotRes[0].GetField(hotline.FieldError).Data))
+				assert.Equal(t, uint32(1), gotRes[0].ErrorCode)
+				assert.Equal(t, tt.wantMsg, string(gotRes[0].Field(hotline.FieldError).Data))
 			}
 		})
 	}
 }
 
 func TestRegisterHandlers(t *testing.T) {
-	srv, err := hotline.NewServer()
+	srv, err := NewServer()
 	assert.NoError(t, err)
 
 	RegisterHandlers(srv)

@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // HandleTranOldPostNews posts to the flat news (message board).
@@ -20,22 +20,22 @@ import (
 //   - 101 Data  Required - News post content
 //
 // Fields used in the reply: None
-func HandleTranOldPostNews(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsPostArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedPostNews)
 	}
 
-	newsDateTemplate := hotline.NewsDateFormat
+	newsDateTemplate := NewsDateFormat
 	if cc.Server.Config.NewsDateFormat != "" {
 		newsDateTemplate = cc.Server.Config.NewsDateFormat
 	}
 
-	newsTemplate := hotline.NewsTemplate
+	newsTemplate := NewsTemplate
 	if cc.Server.Config.NewsDelimiter != "" {
 		newsTemplate = cc.Server.Config.NewsDelimiter
 	}
 
-	newsPost := fmt.Sprintf(newsTemplate+"\r", cc.GetUserName(), time.Now().Format(newsDateTemplate), t.GetField(hotline.FieldData).Data)
+	newsPost := fmt.Sprintf(newsTemplate+"\r", cc.GetUserName(), time.Now().Format(newsDateTemplate), t.Field(hotline.FieldData).Data)
 	newsPost = strings.ReplaceAll(newsPost, "\n", "\r")
 
 	_, err := cc.Server.MessageBoard.Write([]byte(newsPost))
@@ -47,7 +47,7 @@ func HandleTranOldPostNews(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 	// Notify clients of the new post, skipping those not allowed to read the message board.
 	for _, c := range cc.Server.ClientMgr.List() {
 		if c.Authorize(hotline.AccessNewsReadArt) {
-			res = append(res, hotline.NewTransaction(hotline.TranNewMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(newsPost))))
+			res = append(res, NewTransaction(hotline.TranNewMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(newsPost))))
 		}
 	}
 
@@ -61,12 +61,12 @@ func HandleTranOldPostNews(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 //
 // Fields used in the reply:
 //   - 323 News category list data  Repeated - Category information
-func HandleGetNewsCatNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetNewsCatNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
 	}
 
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("get news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgReadNewsCategories)
@@ -74,7 +74,7 @@ func HandleGetNewsCatNameList(cc *hotline.ClientConn, t *hotline.Transaction) (r
 
 	var fields []hotline.Field
 	for _, cat := range cc.Server.ThreadedNewsMgr.GetCategories(pathStrs) {
-		b, err := io.ReadAll(&cat)
+		b, err := cat.listEntry().MarshalBinary()
 		if err != nil {
 			cc.Logger.Error("get news categories", "err", err)
 			return cc.NewErrReply(t, ErrMsgReadNewsCategories)
@@ -95,25 +95,25 @@ func HandleGetNewsCatNameList(cc *hotline.ClientConn, t *hotline.Transaction) (r
 //   - 325 News path           Required
 //
 // Fields used in the reply: None
-func HandleNewNewsCat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleNewNewsCat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsCreateCat) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateNewsCategories)
 	}
 
-	name := string(t.GetField(hotline.FieldNewsCatName).Data)
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	name := string(t.Field(hotline.FieldNewsCatName).Data)
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("new news category: decode news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgCreateNewsCategory)
 	}
 
-	err = cc.Server.ThreadedNewsMgr.CreateGrouping(pathStrs, name, hotline.NewsCategory)
+	err = cc.Server.ThreadedNewsMgr.CreateGrouping(pathStrs, name, newsCategory)
 	if err != nil {
 		cc.Logger.Error("error creating news category", "err", err)
 		return cc.NewErrReply(t, ErrMsgCreateNewsCategory)
 	}
 
-	return []hotline.Transaction{cc.NewReply(t)}
+	return []Transaction{cc.NewReply(t)}
 }
 
 // HandleNewNewsFldr creates a new news folder on the server.
@@ -125,19 +125,19 @@ func HandleNewNewsCat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 //   - 325 News path   Required
 //
 // Fields used in the reply: None
-func HandleNewNewsFldr(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleNewNewsFldr(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsCreateFldr) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateNewsfolders)
 	}
 
-	name := string(t.GetField(hotline.FieldFileName).Data)
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	name := string(t.Field(hotline.FieldFileName).Data)
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("new news folder: decode news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgCreateNewsFolder)
 	}
 
-	err = cc.Server.ThreadedNewsMgr.CreateGrouping(pathStrs, name, hotline.NewsBundle)
+	err = cc.Server.ThreadedNewsMgr.CreateGrouping(pathStrs, name, newsBundle)
 	if err != nil {
 		cc.Logger.Error("error creating news bundle", "err", err)
 		return cc.NewErrReply(t, ErrMsgCreateNewsFolder)
@@ -153,12 +153,12 @@ func HandleNewNewsFldr(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 //
 // Fields used in the reply:
 //   - 321 News article list data  Optional
-func HandleGetNewsArtNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetNewsArtNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
 	}
 
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("get news article list: decode news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
@@ -170,7 +170,7 @@ func HandleGetNewsArtNameList(cc *hotline.ClientConn, t *hotline.Transaction) (r
 		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
 	}
 
-	b, err := io.ReadAll(&nald)
+	b, err := nald.MarshalBinary()
 	if err != nil {
 		cc.Logger.Error("get news article list: read article list data", "err", err)
 		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
@@ -198,18 +198,18 @@ func HandleGetNewsArtNameList(cc *hotline.ClientConn, t *hotline.Transaction) (r
 //   - 336 First child article ID    ID of first reply
 //   - 327 News article data flavor  Should be "text/plain"
 //   - 333 News article data         Optional - Article content
-func HandleGetNewsArtData(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
 	}
 
-	newsPath, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	newsPath, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("get news article: decode news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
 	}
 
-	convertedID, err := t.GetField(hotline.FieldNewsArtID).DecodeInt()
+	convertedID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {
 		cc.Logger.Error("get news article: decode article ID", "err", err)
 		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
@@ -242,8 +242,8 @@ func HandleGetNewsArtData(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 //   - 325 News path  Required
 //
 // Fields used in the reply: None
-func HandleDelNewsItem(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+func HandleDelNewsItem(cc *ClientConn, t *Transaction) (res []Transaction) {
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil || len(pathStrs) == 0 {
 		cc.Logger.Error("delete news item: invalid news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgDeleteNewsItem)
@@ -280,25 +280,25 @@ func HandleDelNewsItem(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 //   - 337 News article – recursive delete Optional - Delete child articles (1) or not (0)
 //
 // Fields used in the reply: None
-func HandleDelNewsArt(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsDeleteArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDeleteNewsArticles)
 
 	}
 
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("delete news article: decode news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
 	}
 
-	articleID, err := t.GetField(hotline.FieldNewsArtID).DecodeInt()
+	articleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {
 		cc.Logger.Error("delete news article: decode article ID", "err", err)
 		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
 	}
 
-	deleteRecursive := bytes.Equal([]byte{0, 1}, t.GetField(hotline.FieldNewsArtRecurseDel).Data)
+	deleteRecursive := bytes.Equal([]byte{0, 1}, t.Field(hotline.FieldNewsArtRecurseDel).Data)
 
 	err = cc.Server.ThreadedNewsMgr.DeleteArticle(pathStrs, uint32(articleID), deleteRecursive)
 	if err != nil {
@@ -306,7 +306,7 @@ func HandleDelNewsArt(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
 	}
 
-	return []hotline.Transaction{cc.NewReply(t)}
+	return []Transaction{cc.NewReply(t)}
 }
 
 // HandlePostNewsArt posts a new news article on the server.
@@ -322,25 +322,25 @@ func HandleDelNewsArt(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 //   - 333 News article data         Required
 //
 // Fields used in the reply: None
-func HandlePostNewsArt(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandlePostNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsPostArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedPostNewsArticles)
 	}
 
-	pathStrs, err := t.GetField(hotline.FieldNewsPath).DecodeNewsPath()
+	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil || len(pathStrs) == 0 {
 		cc.Logger.Error("post news article: invalid news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
 	}
 
-	parentArticleID, err := t.GetField(hotline.FieldNewsArtID).DecodeInt()
+	parentArticleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {
 		cc.Logger.Error("post news article: decode parent article ID", "err", err)
 		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
 	}
 
 	// The article list encodes the title with a 1-byte length, so a longer title would corrupt it.
-	title := t.GetField(hotline.FieldNewsArtTitle).Data
+	title := t.Field(hotline.FieldNewsArtTitle).Data
 	if len(title) > maxNewsStringBytes {
 		return cc.NewErrReply(t, ErrMsgNewsArticleTitleTooLong)
 	}
@@ -348,12 +348,12 @@ func HandlePostNewsArt(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 	err = cc.Server.ThreadedNewsMgr.PostArticle(
 		pathStrs,
 		uint32(parentArticleID),
-		hotline.NewsArtData{
+		NewsArticle{
 			Title:    string(title),
 			Poster:   newsPosterName(cc.GetUserName()),
 			Date:     hotline.NewNewsTime(time.Now()),
-			DataFlav: hotline.NewsFlavor,
-			Data:     string(t.GetField(hotline.FieldNewsArtData).Data),
+			DataFlav: []byte(hotline.NewsFlavor),
+			Data:     string(t.Field(hotline.FieldNewsArtData).Data),
 		},
 	)
 	if errors.Is(err, errNewsArticleListTooLarge) {
@@ -387,7 +387,7 @@ func newsPosterName(name []byte) string {
 //
 // Fields used in the reply:
 //   - 101 Data  Message text
-func HandleGetMsgs(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetMsgs(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
 	}

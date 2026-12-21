@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,13 +28,13 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 		hotline.AccessMoveFile, hotline.AccessMoveFolder, hotline.AccessNoAgreement} {
 		access.Set(bit)
 	}
-	require.NoError(t, s.srv.AccountManager.Create(*hotline.NewAccount("organiser", "Organiser", string(hotline.EncodeString([]byte("pw"))), access)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("organiser", "Organiser", string(hotline.EncodeString([]byte("pw"))), access)))
 	c := connectE2E(t, s.addr, "organiser", "pw")
 
 	refused := func(t *testing.T, reply hotline.Transaction) {
 		t.Helper()
 		require.True(t, isError(reply))
-		assert.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply.GetField(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply.Field(hotline.FieldError).Data))
 	}
 
 	t.Run("rename the Drop Box", func(t *testing.T) {
@@ -81,7 +81,7 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 			hotline.NewField(hotline.FieldFileName, []byte("Shortcuts")),
 			hotline.NewField(hotline.FieldFileNewName, []byte("Links")),
 		))
-		require.False(t, isError(reply), string(reply.GetField(hotline.FieldError).Data))
+		require.False(t, isError(reply), string(reply.Field(hotline.FieldError).Data))
 		_, err := os.Stat(filepath.Join(files, "Links"))
 		assert.NoError(t, err)
 	})

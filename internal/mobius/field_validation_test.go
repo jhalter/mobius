@@ -3,26 +3,25 @@ package mobius
 import (
 	"encoding/binary"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 )
 
-func fieldValidationClient(t *testing.T) *hotline.ClientConn {
+func fieldValidationClient(t *testing.T) *ClientConn {
 	t.Helper()
-	srv, err := hotline.NewServer(hotline.WithLogger(NewTestLogger()))
+	srv, err := NewServer(WithLogger(NewTestLogger()))
 	require.NoError(t, err)
 	srv.Config.FileRoot = t.TempDir()
-	srv.AccountManager = &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]hotline.Account{}}
+	srv.AccountManager = &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
 	cc := srv.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:1")
 	cc.Logger = srv.Logger
-	cc.Account = &hotline.Account{Login: "admin"}
+	cc.Account = &Account{Login: "admin"}
 	for i := 0; i < 64; i++ {
 		cc.Account.Access.Set(i)
 	}
@@ -35,7 +34,7 @@ func accountSubfields(t *testing.T, fields ...hotline.Field) hotline.Field {
 	b := make([]byte, 2)
 	binary.BigEndian.PutUint16(b, uint16(len(fields)))
 	for _, f := range fields {
-		data, err := io.ReadAll(&f)
+		data, err := f.MarshalBinary()
 		require.NoError(t, err)
 		b = append(b, data...)
 	}
@@ -52,9 +51,9 @@ func TestSetClientUserInfoShortOptions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := fieldValidationClient(t)
-			cc.SetFlag(hotline.UserFlagRefusePM, 1)
+			cc.SetFlag(hotline.UserFlagRefusePM, true)
 			cc.SetAutoReply([]byte("away"))
-			req := hotline.NewTransaction(hotline.TranSetClientUserInfo, cc.ID,
+			req := NewTransaction(hotline.TranSetClientUserInfo, cc.ID,
 				hotline.NewField(hotline.FieldUserName, []byte("name")), hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}))
 			if tc.data != nil {
 				req.Fields = append(req.Fields, hotline.NewField(hotline.FieldOptions, tc.data))
@@ -90,10 +89,10 @@ func TestUpdateUserOptionalFields(t *testing.T) {
 					}
 				}
 			}
-			req := hotline.NewTransaction(hotline.TranUpdateUser, cc.ID, accountSubfields(t, fields...))
+			req := NewTransaction(hotline.TranUpdateUser, cc.ID, accountSubfields(t, fields...))
 			replies := HandleUpdateUser(cc, &req)
 			require.Len(t, replies, 1)
-			require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+			require.Equal(t, uint32(0), replies[0].ErrorCode)
 			account := cc.Server.AccountManager.Get("newuser")
 			require.NotNil(t, account)
 			assert.Equal(t, hotline.AccessBitmap{}, account.Access)
@@ -124,15 +123,15 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 			cc := fieldValidationClient(t)
 			var access hotline.AccessBitmap
 			access.Set(hotline.AccessDownloadFile)
-			require.NoError(t, cc.Server.AccountManager.Create(*hotline.NewAccount("existing", "Keep this name", "original", access)))
+			require.NoError(t, cc.Server.AccountManager.Create(*NewAccount("existing", "Keep this name", "original", access)))
 			fields := []hotline.Field{hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("existing")))}
 			if tc.data != nil {
 				fields = append(fields, hotline.NewField(hotline.FieldUserPassword, tc.data))
 			}
-			req := hotline.NewTransaction(hotline.TranUpdateUser, cc.ID, accountSubfields(t, fields...))
+			req := NewTransaction(hotline.TranUpdateUser, cc.ID, accountSubfields(t, fields...))
 			replies := HandleUpdateUser(cc, &req)
 			require.Len(t, replies, 1)
-			require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+			require.Equal(t, uint32(0), replies[0].ErrorCode)
 			account := cc.Server.AccountManager.Get("existing")
 			require.NotNil(t, account)
 			assert.Equal(t, "Keep this name", account.Name)
@@ -158,12 +157,12 @@ func TestUpdateUserRejectsMissingLoginAndMalformedAccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := fieldValidationClient(t)
-			original := hotline.NewAccount("existing", "Original", "secret", hotline.AccessBitmap{})
+			original := NewAccount("existing", "Original", "secret", hotline.AccessBitmap{})
 			require.NoError(t, cc.Server.AccountManager.Create(*original))
-			req := hotline.NewTransaction(hotline.TranUpdateUser, cc.ID, accountSubfields(t, tc.fields...))
+			req := NewTransaction(hotline.TranUpdateUser, cc.ID, accountSubfields(t, tc.fields...))
 			replies := HandleUpdateUser(cc, &req)
 			require.Len(t, replies, 1)
-			assert.NotEqual(t, [4]byte{}, replies[0].ErrorCode)
+			assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
 			assert.Equal(t, original, cc.Server.AccountManager.Get("existing"))
 		})
 	}
@@ -182,7 +181,7 @@ func TestUploadFolderValidatesItemCount(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := fieldValidationClient(t)
-			req := hotline.NewTransaction(hotline.TranUploadFldr, cc.ID,
+			req := NewTransaction(hotline.TranUploadFldr, cc.ID,
 				hotline.NewField(hotline.FieldFileName, []byte("folder")), hotline.NewField(hotline.FieldTransferSize, []byte{0, 42}))
 			if tc.data != nil {
 				req.Fields = append(req.Fields, hotline.NewField(hotline.FieldFolderItemCount, tc.data))
@@ -191,11 +190,11 @@ func TestUploadFolderValidatesItemCount(t *testing.T) {
 			require.Len(t, replies, 1)
 			transfers := cc.ClientFileTransferMgr.Get(hotline.FolderUpload)
 			if !tc.valid {
-				assert.NotEqual(t, [4]byte{}, replies[0].ErrorCode)
+				assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
 				assert.Empty(t, transfers)
 				return
 			}
-			require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+			require.Equal(t, uint32(0), replies[0].ErrorCode)
 			require.Len(t, transfers, 1)
 			assert.Equal(t, tc.want, transfers[0].ItemCount())
 			assert.Equal(t, []byte{0, 0, 0, 42}, transfers[0].TransferSize)
@@ -219,7 +218,7 @@ func TestUploadsValidateTransferSize(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("folder=%t/%s", folder, tc.name), func(t *testing.T) {
 				cc := fieldValidationClient(t)
-				req := hotline.NewTransaction(kind, cc.ID, hotline.NewField(hotline.FieldFileName, []byte("incoming")), hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 1}))
+				req := NewTransaction(kind, cc.ID, hotline.NewField(hotline.FieldFileName, []byte("incoming")), hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 1}))
 				if tc.data != nil {
 					req.Fields = append(req.Fields, hotline.NewField(hotline.FieldTransferSize, tc.data))
 				}
@@ -227,22 +226,22 @@ func TestUploadsValidateTransferSize(t *testing.T) {
 				require.Len(t, replies, 1)
 				transfers := cc.ClientFileTransferMgr.Get(transferType)
 				if !tc.valid {
-					assert.NotEqual(t, [4]byte{}, replies[0].ErrorCode)
+					assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
 					assert.Empty(t, transfers)
 					return
 				}
-				require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+				require.Equal(t, uint32(0), replies[0].ErrorCode)
 				require.Len(t, transfers, 1)
 				if tc.data == nil {
 					assert.Nil(t, transfers[0].TransferSize)
 				} else {
 					assert.Equal(t, []byte{0, 0, 0, 42}, transfers[0].TransferSize)
 				}
-				infoReq := hotline.NewTransaction(hotline.TranGetClientInfoText, cc.ID, hotline.NewField(hotline.FieldUserID, cc.ID[:]))
+				infoReq := NewTransaction(hotline.TranGetClientInfoText, cc.ID, hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()))
 				info := HandleGetClientInfoText(cc, &infoReq)
 				require.Len(t, info, 1)
-				assert.Equal(t, [4]byte{}, info[0].ErrorCode)
-				assert.Contains(t, string(info[0].GetField(hotline.FieldData).Data), "incoming")
+				assert.Equal(t, uint32(0), info[0].ErrorCode)
+				assert.Contains(t, string(info[0].Field(hotline.FieldData).Data), "incoming")
 			})
 		}
 	}
@@ -250,13 +249,13 @@ func TestUploadsValidateTransferSize(t *testing.T) {
 
 func TestResumeUploadKeepsOmittedSizeUnknown(t *testing.T) {
 	cc := fieldValidationClient(t)
-	require.NoError(t, os.WriteFile(filepath.Join(cc.FileRoot(), "incoming"+hotline.IncompleteFileSuffix), []byte("partial"), 0600))
-	req := hotline.NewTransaction(hotline.TranUploadFile, cc.ID,
+	require.NoError(t, os.WriteFile(filepath.Join(cc.FileRoot(), "incoming"+IncompleteFileSuffix), []byte("partial"), 0600))
+	req := NewTransaction(hotline.TranUploadFile, cc.ID,
 		hotline.NewField(hotline.FieldFileName, []byte("incoming")), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))
 	replies := HandleUploadFile(cc, &req)
 	require.Len(t, replies, 1)
-	require.Equal(t, [4]byte{}, replies[0].ErrorCode)
-	assert.NotEmpty(t, replies[0].GetField(hotline.FieldFileResumeData).Data)
+	require.Equal(t, uint32(0), replies[0].ErrorCode)
+	assert.NotEmpty(t, replies[0].Field(hotline.FieldFileResumeData).Data)
 	transfers := cc.ClientFileTransferMgr.Get(hotline.FileUpload)
 	require.Len(t, transfers, 1)
 	assert.Nil(t, transfers[0].TransferSize)

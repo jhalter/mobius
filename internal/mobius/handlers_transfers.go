@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // HandleDownloadFile downloads a file from the specified path on the server.
@@ -23,19 +23,19 @@ import (
 //   - 207 File size         Actual file size
 //   - 107 Reference number  Used later for transfer
 //   - 116 Waiting count     Queue position
-func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessDownloadFile) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDownloadFiles)
 	}
 
-	fileName := t.GetField(hotline.FieldFileName).Data
-	filePath := t.GetField(hotline.FieldFilePath).Data
-	resumeData := t.GetField(hotline.FieldFileResumeData).Data
+	fileName := t.Field(hotline.FieldFileName).Data
+	filePath := t.Field(hotline.FieldFilePath).Data
+	resumeData := t.Field(hotline.FieldFileResumeData).Data
 
 	var dataOffset int64
 	var frd hotline.FileResumeData
 	if resumeData != nil {
-		if err := frd.UnmarshalBinary(t.GetField(hotline.FieldFileResumeData).Data); err != nil {
+		if err := frd.UnmarshalBinary(t.Field(hotline.FieldFileResumeData).Data); err != nil {
 			cc.Logger.Error("download file: unmarshal resume data", "err", err)
 			return cc.NewErrReply(t, ErrMsgFileResumeData)
 		}
@@ -51,8 +51,8 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	hlFile, err := hotline.NewFile(cc.ReadFileStore(), fullFilePath, dataOffset)
-	if errors.Is(err, hotline.ErrDropBoxAccess) {
+	hlFile, err := NewFile(cc.ReadFileStore(), fullFilePath, dataOffset)
+	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 	if err != nil {
@@ -65,7 +65,7 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 	// Optional field for when a client requests file preview
 	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
 	// The value will always be 2
-	options := t.GetField(hotline.FieldFileTransferOptions).Data
+	options := t.Field(hotline.FieldFileTransferOptions).Data
 
 	// Configure the transfer before it is registered: its reference number is claimable as soon
 	// as it is, and a failure after that would leave an unused entry behind.
@@ -75,7 +75,7 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 		fileName,
 		filePath,
 		xferSize,
-		func(ft *hotline.FileTransfer) {
+		func(ft *FileTransfer) {
 			if resumeData != nil {
 				ft.FileResumeData = &frd
 			}
@@ -94,7 +94,7 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 
 	res = append(res, cc.NewReply(t,
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
-		hotline.NewWaitingCountField(waiting),
+		NewWaitingCountField(waiting),
 		hotline.NewField(hotline.FieldTransferSize, xferSize),
 		hotline.NewField(hotline.FieldFileSize, hlFile.Ffo.FlatFileDataForkHeader.DataSize[:]),
 	))
@@ -115,33 +115,33 @@ func HandleDownloadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 //   - 107 Reference number   Used later for transfer
 //   - 108 Transfer size      Size of data to be downloaded
 //   - 116 Waiting count      Queue position
-func HandleDownloadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessDownloadFolder) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDownloadFolders)
 	}
 
-	fullFilePath, err := hotline.ReadPath(cc.FileRoot(), t.GetField(hotline.FieldFilePath).Data, t.GetField(hotline.FieldFileName).Data, cc.TextDecoder())
+	fullFilePath, err := hotline.ReadPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("download folder: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
 	store := cc.ReadFileStore()
-	transferSize, err := hotline.CalcTotalSize(store, fullFilePath)
-	if errors.Is(err, hotline.ErrDropBoxAccess) {
+	transferSize, err := CalcTotalSize(store, fullFilePath)
+	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 	if err != nil {
 		cc.Logger.Error("download folder: calc total size", "err", err)
 		return cc.NewErrReply(t, ErrMsgDownloadFolder)
 	}
-	itemCount, err := hotline.CalcItemCount(store, fullFilePath)
+	itemCount, err := CalcItemCount(store, fullFilePath)
 	if err != nil {
 		cc.Logger.Error("download folder: calc item count", "err", err)
 		return cc.NewErrReply(t, ErrMsgDownloadFolder)
 	}
 
-	fileTransfer := cc.NewFileTransfer(hotline.FolderDownload, cc.FileRoot(), t.GetField(hotline.FieldFileName).Data, t.GetField(hotline.FieldFilePath).Data, transferSize)
+	fileTransfer := cc.NewFileTransfer(hotline.FolderDownload, cc.FileRoot(), t.Field(hotline.FieldFileName).Data, t.Field(hotline.FieldFilePath).Data, transferSize)
 
 	waiting, err := cc.QueueDownload(fileTransfer)
 	if err != nil {
@@ -152,15 +152,15 @@ func HandleDownloadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 		hotline.NewField(hotline.FieldRefNum, fileTransfer.RefNum[:]),
 		hotline.NewField(hotline.FieldTransferSize, transferSize),
 		hotline.NewField(hotline.FieldFolderItemCount, itemCount),
-		hotline.NewWaitingCountField(waiting),
+		NewWaitingCountField(waiting),
 	))
 	return res
 }
 
 // queueErrReply answers a download request that the queue turned away. A session that has
 // ended gets no reply.
-func queueErrReply(cc *hotline.ClientConn, t *hotline.Transaction, err error) []hotline.Transaction {
-	if errors.Is(err, hotline.ErrDownloadQueueFull) {
+func queueErrReply(cc *ClientConn, t *Transaction, err error) []Transaction {
+	if errors.Is(err, ErrDownloadQueueFull) {
 		return cc.NewErrReply(t, ErrMsgDownloadQueueFull)
 	}
 	return nil
@@ -179,14 +179,14 @@ func queueErrReply(cc *hotline.ClientConn, t *hotline.Transaction, err error) []
 //
 // Fields used in the reply:
 //   - 107 Reference number  Used later for transfer
-func HandleUploadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessUploadFolder) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedUploadFolders)
 	}
 
 	var fp hotline.FilePath
-	if t.GetField(hotline.FieldFilePath).Data != nil {
-		if _, err := fp.Write(t.GetField(hotline.FieldFilePath).Data); err != nil {
+	if t.Field(hotline.FieldFilePath).Data != nil {
+		if err := fp.UnmarshalBinary(t.Field(hotline.FieldFilePath).Data); err != nil {
 			cc.Logger.Error("upload folder: parse file path", "err", err)
 			return cc.NewErrReply(t, ErrMsgUploadFolder)
 		}
@@ -194,31 +194,31 @@ func HandleUploadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 
 	// Validate the destination now, so the upload-folder check below sees the folder the
 	// transfer will actually write to.
-	if _, err := hotline.ReadItemPath(cc.FileRoot(), t.GetField(hotline.FieldFilePath).Data, t.GetField(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
+	if _, err := hotline.ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
 		cc.Logger.Error("upload folder: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgUploadFolder)
 	}
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
-		if !fp.IsUploadDir() && !fp.IsDropbox() {
-			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "folder", string(t.GetField(hotline.FieldFileName).Data)))
+		if !fp.IsUploadDir() && !IsDropBoxPath(&fp) {
+			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "folder", string(t.Field(hotline.FieldFileName).Data)))
 		}
 	}
 
-	itemCount, err := t.GetField(hotline.FieldFolderItemCount).DecodeInt()
+	itemCount, err := t.Field(hotline.FieldFolderItemCount).DecodeInt()
 	if err != nil {
 		return cc.NewErrReply(t, ErrMsgUploadFolder)
 	}
-	if _, err := t.GetField(hotline.FieldTransferSize).DecodeUint32(); err != nil {
+	if _, err := t.Field(hotline.FieldTransferSize).DecodeUint32(); err != nil {
 		return cc.NewErrReply(t, ErrMsgUploadFolder)
 	}
 
 	fileTransfer := cc.NewFolderUploadTransfer(
 		cc.FileRoot(),
-		t.GetField(hotline.FieldFileName).Data,
-		t.GetField(hotline.FieldFilePath).Data,
-		t.GetField(hotline.FieldTransferSize).Data,
+		t.Field(hotline.FieldFileName).Data,
+		t.Field(hotline.FieldFilePath).Data,
+		t.Field(hotline.FieldTransferSize).Data,
 		itemCount,
 	)
 
@@ -238,25 +238,25 @@ func HandleUploadFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 // Fields used in the reply:
 //   - 203 File resume data  Optional - Used only to resume download
 //   - 107 Reference number  Transfer reference
-func HandleUploadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessUploadFile) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedUploadFiles)
 	}
 
-	fileName := t.GetField(hotline.FieldFileName).Data
-	filePath := t.GetField(hotline.FieldFilePath).Data
-	transferOptions := t.GetField(hotline.FieldFileTransferOptions).Data
+	fileName := t.Field(hotline.FieldFileName).Data
+	filePath := t.Field(hotline.FieldFilePath).Data
+	transferOptions := t.Field(hotline.FieldFileTransferOptions).Data
 	// Resume requests may omit the total size; the resume offset is not a substitute.
-	transferSize := t.GetField(hotline.FieldTransferSize).Data
+	transferSize := t.Field(hotline.FieldTransferSize).Data
 	if transferSize != nil {
-		if _, err := t.GetField(hotline.FieldTransferSize).DecodeUint32(); err != nil {
+		if _, err := t.Field(hotline.FieldTransferSize).DecodeUint32(); err != nil {
 			return cc.NewErrReply(t, ErrMsgUploadFile)
 		}
 	}
 
 	var fp hotline.FilePath
 	if filePath != nil {
-		if _, err := fp.Write(filePath); err != nil {
+		if err := fp.UnmarshalBinary(filePath); err != nil {
 			cc.Logger.Error("upload file: parse file path", "err", err)
 			return cc.NewErrReply(t, ErrMsgUploadFile)
 		}
@@ -264,7 +264,7 @@ func HandleUploadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
-		if !fp.IsUploadDir() && !fp.IsDropbox() {
+		if !fp.IsUploadDir() && !IsDropBoxPath(&fp) {
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
 		}
 	}
@@ -286,7 +286,7 @@ func HandleUploadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 	if transferOptions != nil {
 		// If there is no partial file to resume from, fall back to a normal upload
 		// reply (with the reference number already set) rather than discarding it.
-		if fileInfo, err := cc.Server.FS.Stat(fullFilePath + hotline.IncompleteFileSuffix); err != nil {
+		if fileInfo, err := cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix); err != nil {
 			cc.Logger.Info("upload file: no partial file to resume, starting fresh upload", "err", err)
 		} else {
 			offset := make([]byte, 4)
@@ -313,7 +313,7 @@ func HandleUploadFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 // Fields used in the reply:
 //   - 107 Reference number  Used later for transfer
 //   - 108 Transfer size     Size of data to be downloaded
-func HandleDownloadBanner(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleDownloadBanner(cc *ClientConn, t *Transaction) (res []Transaction) {
 	ft := cc.NewFileTransfer(hotline.BannerDownload, "", nil, nil, nil)
 
 	return append(res, cc.NewReply(t,

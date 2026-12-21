@@ -6,15 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestStartupTerminal(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	srv := &hotline.Server{
-		Config:       hotline.Config{Name: "The Café"},
+	srv := &Server{
+		Config:       Config{Name: "The Café"},
 		NetInterface: "127.0.0.1",
 		Port:         6500,
 		TLSConfig:    &tls.Config{},
@@ -50,7 +49,7 @@ func TestStartupTerminal(t *testing.T) {
 
 func TestStartupNarrowMonochrome(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	srv := &hotline.Server{Config: hotline.Config{Name: "One\nLine\x1b[2J"}, Port: 5500}
+	srv := &Server{Config: Config{Name: "One\nLine\x1b[2J"}, Port: 5500}
 	var stdout bytes.Buffer
 	t.Setenv("TERM", "xterm-256color")
 	logs := newServerLog("info", &stdout, nil, true)
@@ -70,7 +69,7 @@ func TestStartupNarrowMonochrome(t *testing.T) {
 func TestStartupRedirected(t *testing.T) {
 	var stdout, file bytes.Buffer
 	logs := newServerLog("info", &stdout, &file, false)
-	logs.Startup(&hotline.Server{Port: 5500}, "dev", "config")
+	logs.Startup(&Server{Port: 5500}, "dev", "config")
 
 	assert.Equal(t, file.String(), stdout.String())
 	assert.Equal(t, 1, strings.Count(stdout.String(), "\n"))
@@ -82,7 +81,7 @@ func TestStartupErrorLevel(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	logs := newServerLog("error", &stdout, &file, true)
 	logs.width = 80
-	logs.Startup(&hotline.Server{}, "dev", "config")
+	logs.Startup(&Server{}, "dev", "config")
 	assert.Empty(t, stdout.String())
 	assert.Empty(t, file.String())
 }

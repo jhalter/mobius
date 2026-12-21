@@ -13,12 +13,3 @@ cover:
 .PHONY: lint
 lint:
 	golangci-lint run
-
-# Run each fuzz target for FUZZTIME (default 30s). Plain `go test` already replays
-# committed seed corpora; this exercises new random inputs.
-.PHONY: fuzz
-fuzz:
-	@for target in $$(go test ./hotline -list 'Fuzz.*' | grep '^Fuzz'); do \
-		echo "fuzzing $$target"; \
-		go test ./hotline -run '^$$' -fuzz "^$$target$$" -fuzztime $${FUZZTIME:-30s} || exit 1; \
-	done

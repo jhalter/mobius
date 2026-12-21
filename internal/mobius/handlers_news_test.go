@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
-	"github.com/jhalter/mobius/hotline/hltest"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -19,26 +18,26 @@ import (
 
 func TestHandleGetMsgs(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "returns news data",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsReadArt)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						MessageBoard: func() *mockReadWriteSeeker {
@@ -52,13 +51,13 @@ func TestHandleGetMsgs(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetMsgs, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetMsgs, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte("TEST")),
 					},
@@ -68,8 +67,8 @@ func TestHandleGetMsgs(t *testing.T) {
 		{
 			name: "when ReadAll returns an error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsReadArt)
@@ -77,7 +76,7 @@ func TestHandleGetMsgs(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						MessageBoard: func() *mockReadWriteSeeker {
@@ -88,14 +87,14 @@ func TestHandleGetMsgs(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetMsgs, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetMsgs, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Error reading message board.")),
 					},
@@ -105,24 +104,24 @@ func TestHandleGetMsgs(t *testing.T) {
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetMsgs, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetMsgs, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to read news.")),
 					},
@@ -140,34 +139,34 @@ func TestHandleGetMsgs(t *testing.T) {
 
 func TestHandleDelNewsArt(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "without required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDelNewsArt,
-					[2]byte{0, 0},
+					0,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete news articles.")),
 					},
@@ -177,8 +176,8 @@ func TestHandleDelNewsArt(t *testing.T) {
 		{
 			name: "when DeleteArticle returns an error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsDeleteArt)
@@ -186,19 +185,19 @@ func TestHandleDelNewsArt(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
 							m.On("DeleteArticle", []string{"test"}, uint32(1), false).Return(errors.New("write error"))
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDelNewsArt, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranDelNewsArt, 1,
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
 							0, 1,
@@ -210,11 +209,11 @@ func TestHandleDelNewsArt(t *testing.T) {
 					hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Error deleting news article.")),
 					},
@@ -233,23 +232,23 @@ func TestHandleDelNewsArt(t *testing.T) {
 // When the news path is empty, the handler should return an error reply rather
 // than silently discarding the request.
 func TestHandleDelNewsItem_emptyPathReturnsError(t *testing.T) {
-	cc := &hotline.ClientConn{
-		ID:     [2]byte{0, 1},
+	cc := &ClientConn{
+		ID:     1,
 		Logger: NewTestLogger(),
-		Server: &hotline.Server{
+		Server: &Server{
 			TextDecoder: charmap.Macintosh.NewDecoder(),
 			TextEncoder: charmap.Macintosh.NewEncoder(),
 		},
 	}
-	tr := hotline.NewTransaction(hotline.TranDelNewsItem, [2]byte{})
+	tr := NewTransaction(hotline.TranDelNewsItem, 0)
 
 	gotRes := HandleDelNewsItem(cc, &tr)
 
-	wantRes := []hotline.Transaction{
+	wantRes := []Transaction{
 		{
-			ClientID:  [2]byte{0, 1},
-			IsReply:   0x01,
-			ErrorCode: [4]byte{0, 0, 0, 1},
+			ClientID:  1,
+			IsReply:   true,
+			ErrorCode: 1,
 			Fields: []hotline.Field{
 				hotline.NewField(hotline.FieldError, []byte(ErrMsgDeleteNewsItem)),
 			},
@@ -260,36 +259,36 @@ func TestHandleDelNewsItem_emptyPathReturnsError(t *testing.T) {
 
 func TestHandleDelNewsItem(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have permission to delete a news category",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
-					ID: [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID: 1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("NewsItem", []string{"test"}).Return(hotline.NewsCategoryListData15{
-								Type: hotline.NewsCategory,
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("NewsItem", []string{"test"}).Return(NewsGrouping{
+								Type: newsCategory,
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDelNewsItem, [2]byte{},
+				t: NewTransaction(
+					hotline.TranDelNewsItem, 0,
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
 							0, 1,
@@ -300,11 +299,11 @@ func TestHandleDelNewsItem(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete news categories.")),
 					},
@@ -314,25 +313,25 @@ func TestHandleDelNewsItem(t *testing.T) {
 		{
 			name: "when user does not have permission to delete a news folder",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
-					ID: [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID: 1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("NewsItem", []string{"test"}).Return(hotline.NewsCategoryListData15{
-								Type: hotline.NewsBundle,
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("NewsItem", []string{"test"}).Return(NewsGrouping{
+								Type: newsBundle,
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDelNewsItem, [2]byte{},
+				t: NewTransaction(
+					hotline.TranDelNewsItem, 0,
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
 							0, 1,
@@ -343,11 +342,11 @@ func TestHandleDelNewsItem(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete news folders.")),
 					},
@@ -357,28 +356,28 @@ func TestHandleDelNewsItem(t *testing.T) {
 		{
 			name: "when user deletes a news folder",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsDeleteFldr)
 							return bits
 						}(),
 					},
-					ID: [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID: 1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("NewsItem", []string{"test"}).Return(hotline.NewsCategoryListData15{Type: hotline.NewsBundle})
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("NewsItem", []string{"test"}).Return(NewsGrouping{Type: newsBundle})
 							m.On("DeleteNewsItem", []string{"test"}).Return(nil)
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDelNewsItem, [2]byte{},
+				t: NewTransaction(
+					hotline.TranDelNewsItem, 0,
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
 							0, 1,
@@ -389,10 +388,10 @@ func TestHandleDelNewsItem(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields:   []hotline.Field{},
 				},
 			},
@@ -409,31 +408,31 @@ func TestHandleDelNewsItem(t *testing.T) {
 
 func TestHandleTranOldPostNews(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranOldPostNews, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranOldPostNews, 1,
 					hotline.NewField(hotline.FieldData, []byte("hai")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to post news.")),
 					},
@@ -443,23 +442,23 @@ func TestHandleTranOldPostNews(t *testing.T) {
 		{
 			name: "when user posts news update",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsPostArt)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						Config: hotline.Config{
+						Config: Config{
 							NewsDateFormat: "",
 						},
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{})
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{})
 							return &m
 						}(),
 						MessageBoard: func() *mockReadWriteSeeker {
@@ -474,14 +473,14 @@ func TestHandleTranOldPostNews(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranOldPostNews, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranOldPostNews, 1,
 					hotline.NewField(hotline.FieldData, []byte("hai")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
@@ -497,26 +496,26 @@ func TestHandleTranOldPostNews(t *testing.T) {
 
 func TestHandleGetNewsArtData(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{Account: &hotline.Account{}},
-				t: hotline.NewTransaction(
-					hotline.TranGetNewsArtData, [2]byte{0, 1},
+				cc: &ClientConn{Account: &Account{}},
+				t: NewTransaction(
+					hotline.TranGetNewsArtData, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to read news.")),
 					},
@@ -526,20 +525,20 @@ func TestHandleGetNewsArtData(t *testing.T) {
 		{
 			name: "when user has required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsReadArt)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("GetArticle", []string{"Example Category"}, uint32(1)).Return(&hotline.NewsArtData{
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("GetArticle", []string{"Example Category"}, uint32(1)).Return(&NewsArticle{
 								Title:         "title",
 								Poster:        "poster",
 								Date:          [8]byte{},
@@ -554,8 +553,8 @@ func TestHandleGetNewsArtData(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetNewsArtData, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetNewsArtData, 1,
 					hotline.NewField(hotline.FieldNewsPath, []byte{
 						// Example Category
 						0x00, 0x01, 0x00, 0x00, 0x10, 0x45, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x20, 0x43, 0x61, 0x74, 0x65, 0x67, 0x6f, 0x72, 0x79,
@@ -563,9 +562,9 @@ func TestHandleGetNewsArtData(t *testing.T) {
 					hotline.NewField(hotline.FieldNewsArtID, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 1,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldNewsArtTitle, []byte("title")),
 						hotline.NewField(hotline.FieldNewsArtPoster, []byte("poster")),
@@ -591,40 +590,39 @@ func TestHandleGetNewsArtData(t *testing.T) {
 
 func TestHandleGetNewsArtNameList(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetNewsArtNameList, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetNewsArtNameList, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:     0x00,
-					IsReply:   0x01,
-					Type:      [2]byte{0, 0},
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					Type:      0,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to read news.")),
 					},
@@ -634,19 +632,19 @@ func TestHandleGetNewsArtNameList(t *testing.T) {
 		{
 			name: "when user has required access",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsReadArt)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
 							m.On("ListArticles", []string{"Example Category"}).Return(hotline.NewsArtListData{
 								Name:        []byte{},
 								Description: []byte{},
@@ -656,17 +654,17 @@ func TestHandleGetNewsArtNameList(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranGetNewsArtNameList,
-					[2]byte{0, 1},
+					1,
 					hotline.NewField(hotline.FieldNewsPath, []byte{
 						0x00, 0x01, 0x00, 0x00, 0x10, 0x45, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x20, 0x43, 0x61, 0x74, 0x65, 0x67, 0x6f, 0x72, 0x79,
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldNewsArtListData, []byte{
 							0x00, 0x00, 0x00, 0x00,
@@ -690,40 +688,39 @@ func TestHandleGetNewsArtNameList(t *testing.T) {
 
 func TestHandleNewNewsFldr(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetNewsArtNameList, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetNewsArtNameList, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:     0x00,
-					IsReply:   0x01,
-					Type:      [2]byte{0, 0},
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					Type:      0,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to create news folders.")),
 					},
@@ -733,8 +730,8 @@ func TestHandleNewNewsFldr(t *testing.T) {
 		{
 			name: "with a valid request",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsCreateFldr)
@@ -742,19 +739,19 @@ func TestHandleNewNewsFldr(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("CreateGrouping", []string{"test"}, "testFolder", hotline.NewsBundle).Return(nil)
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("CreateGrouping", []string{"test"}, "testFolder", newsBundle).Return(nil)
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetNewsArtNameList, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetNewsArtNameList, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFolder")),
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
@@ -766,10 +763,10 @@ func TestHandleNewNewsFldr(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields:   []hotline.Field{},
 				},
 			},
@@ -777,8 +774,8 @@ func TestHandleNewNewsFldr(t *testing.T) {
 		{
 			name: "when CreateGrouping returns an error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsCreateFldr)
@@ -786,19 +783,19 @@ func TestHandleNewNewsFldr(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("CreateGrouping", []string{"test"}, "testFolder", hotline.NewsBundle).Return(errors.New("write error"))
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("CreateGrouping", []string{"test"}, "testFolder", newsBundle).Return(errors.New("write error"))
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetNewsArtNameList, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetNewsArtNameList, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFolder")),
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
@@ -810,11 +807,11 @@ func TestHandleNewNewsFldr(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Error creating news folder.")),
 					},
@@ -833,34 +830,34 @@ func TestHandleNewNewsFldr(t *testing.T) {
 
 func TestHandlePostNewsArt(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "without required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranPostNewsArt,
-					[2]byte{0, 0},
+					0,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to post news articles.")),
 					},
@@ -870,17 +867,17 @@ func TestHandlePostNewsArt(t *testing.T) {
 		{
 			name: "with required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Server: &hotline.Server{
+				cc: &ClientConn{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("PostArticle", []string{"www"}, uint32(0), mock.AnythingOfType("hotline.NewsArtData")).Return(nil)
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("PostArticle", []string{"www"}, uint32(0), mock.AnythingOfType("NewsArticle")).Return(nil)
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsPostArt)
@@ -888,17 +885,17 @@ func TestHandlePostNewsArt(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranPostNewsArt,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldNewsPath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x77, 0x77, 0x77}),
 					hotline.NewField(hotline.FieldNewsArtID, []byte{0x00, 0x00, 0x00, 0x00}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 0},
+					IsReply:   true,
+					ErrorCode: 0,
 					Fields:    []hotline.Field{},
 				},
 			},
@@ -906,18 +903,18 @@ func TestHandlePostNewsArt(t *testing.T) {
 		{
 			name: "when PostArticle returns an error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Server: &hotline.Server{
+				cc: &ClientConn{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("PostArticle", []string{"www"}, uint32(0), mock.AnythingOfType("hotline.NewsArtData")).Return(errors.New("write error"))
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("PostArticle", []string{"www"}, uint32(0), mock.AnythingOfType("NewsArticle")).Return(errors.New("write error"))
 							return &m
 						}(),
 					},
 					Logger: NewTestLogger(),
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsPostArt)
@@ -925,17 +922,17 @@ func TestHandlePostNewsArt(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranPostNewsArt,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldNewsPath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x77, 0x77, 0x77}),
 					hotline.NewField(hotline.FieldNewsArtID, []byte{0x00, 0x00, 0x00, 0x00}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Error posting news article.")),
 					},
@@ -952,36 +949,35 @@ func TestHandlePostNewsArt(t *testing.T) {
 
 func TestHandleNewNewsCat(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
+					Server: &Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewNewsCat, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewNewsCat, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:     0x00,
-					IsReply:   0x01,
-					Type:      [2]byte{0, 0},
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					Type:      0,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedCreateNewsCategories)),
 					},
@@ -991,8 +987,8 @@ func TestHandleNewNewsCat(t *testing.T) {
 		{
 			name: "when CreateGrouping returns an error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsCreateCat)
@@ -1000,19 +996,19 @@ func TestHandleNewNewsCat(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("CreateGrouping", []string{"test"}, "TestCat", hotline.NewsCategory).Return(errors.New("write error"))
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("CreateGrouping", []string{"test"}, "TestCat", newsCategory).Return(errors.New("write error"))
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewNewsCat, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewNewsCat, 1,
 					hotline.NewField(hotline.FieldNewsCatName, []byte("TestCat")),
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
@@ -1024,11 +1020,11 @@ func TestHandleNewNewsCat(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateNewsCategory)),
 					},
@@ -1038,8 +1034,8 @@ func TestHandleNewNewsCat(t *testing.T) {
 		{
 			name: "with a valid request",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsCreateCat)
@@ -1047,19 +1043,19 @@ func TestHandleNewNewsCat(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("CreateGrouping", []string{"test"}, "TestCat", hotline.NewsCategory).Return(nil)
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("CreateGrouping", []string{"test"}, "TestCat", newsCategory).Return(nil)
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewNewsCat, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewNewsCat, 1,
 					hotline.NewField(hotline.FieldNewsCatName, []byte("TestCat")),
 					hotline.NewField(hotline.FieldNewsPath,
 						[]byte{
@@ -1071,10 +1067,10 @@ func TestHandleNewNewsCat(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields:   []hotline.Field{},
 				},
 			},
@@ -1091,28 +1087,28 @@ func TestHandleNewNewsCat(t *testing.T) {
 
 func TestHandleGetNewsCatNameList(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name string
 		args args
-		want []hotline.Transaction
+		want []Transaction
 	}{
 		{
 			name: "without news read access returns error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{Access: hotline.AccessBitmap{}},
-					ID:      [2]byte{0, 1},
+				cc: &ClientConn{
+					Account: &Account{Access: hotline.AccessBitmap{}},
+					ID:      1,
 				},
-				t: hotline.NewTransaction(hotline.TranGetNewsCatNameList, [2]byte{0, 1}),
+				t: NewTransaction(hotline.TranGetNewsCatNameList, 1),
 			},
-			want: []hotline.Transaction{
+			want: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedReadNews)),
 					},
@@ -1122,22 +1118,22 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 		{
 			name: "with access returns news categories",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessNewsReadArt)
 							return bits
 						}(),
 					},
-					ID:     [2]byte{0, 1},
+					ID:     1,
 					Logger: slog.New(slog.NewTextHandler(os.Stdout, nil)),
-					Server: &hotline.Server{
-						ThreadedNewsMgr: func() *hltest.MockThreadNewsMgr {
-							m := hltest.MockThreadNewsMgr{}
-							m.On("GetCategories", []string{}).Return([]hotline.NewsCategoryListData15{
+					Server: &Server{
+						ThreadedNewsMgr: func() *MockThreadNewsMgr {
+							m := MockThreadNewsMgr{}
+							m.On("GetCategories", []string{}).Return([]NewsGrouping{
 								{
-									Type: hotline.NewsBundle,
+									Type: newsBundle,
 									Name: "Test Bundle",
 								},
 							})
@@ -1145,12 +1141,12 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(hotline.TranGetNewsCatNameList, [2]byte{0, 1}),
+				t: NewTransaction(hotline.TranGetNewsCatNameList, 1),
 			},
-			want: []hotline.Transaction{
+			want: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldNewsCatListData15, []byte{
 							0x00, 0x02, // Type: bundle
@@ -1173,23 +1169,23 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 
 // New message board posts reach only clients allowed to read the message board.
 func TestHandleTranOldPostNews_NotifiesOnlyReaders(t *testing.T) {
-	reader := &hotline.ClientConn{ID: [2]byte{0, 2}, Account: &hotline.Account{}}
+	reader := &ClientConn{ID: 2, Account: &Account{}}
 	reader.Account.Access.Set(hotline.AccessNewsReadArt)
-	nonReader := &hotline.ClientConn{ID: [2]byte{0, 3}, Account: &hotline.Account{}}
+	nonReader := &ClientConn{ID: 3, Account: &Account{}}
 
-	clients := &hltest.MockClientMgr{}
-	clients.On("List").Return([]*hotline.ClientConn{reader, nonReader})
+	clients := &MockClientMgr{}
+	clients.On("List").Return([]*ClientConn{reader, nonReader})
 	board := &mockReadWriteSeeker{}
 	board.On("Write", mock.AnythingOfType("[]uint8")).Return(3, nil)
 
-	poster := &hotline.ClientConn{
-		ID:      [2]byte{0, 1},
-		Account: &hotline.Account{},
-		Server:  &hotline.Server{ClientMgr: clients, MessageBoard: board},
+	poster := &ClientConn{
+		ID:      1,
+		Account: &Account{},
+		Server:  &Server{ClientMgr: clients, MessageBoard: board},
 	}
 	poster.Account.Access.Set(hotline.AccessNewsPostArt)
 
-	tr := hotline.NewTransaction(hotline.TranOldPostNews, [2]byte{0, 1}, hotline.NewField(hotline.FieldData, []byte("hai")))
+	tr := NewTransaction(hotline.TranOldPostNews, 1, hotline.NewField(hotline.FieldData, []byte("hai")))
 	res := HandleTranOldPostNews(poster, &tr)
 
 	var notified []hotline.ClientID
@@ -1199,7 +1195,7 @@ func TestHandleTranOldPostNews_NotifiesOnlyReaders(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []hotline.ClientID{reader.ID}, notified)
-	assert.Equal(t, uint8(1), res[len(res)-1].IsReply)
+	assert.Equal(t, true, res[len(res)-1].IsReply)
 }
 
 // encodeTestNewsPath builds a news path field value: a 2-byte count, then each part as two
@@ -1214,24 +1210,24 @@ func encodeTestNewsPath(parts ...string) []byte {
 }
 
 // newsHandlerConn returns a session with the given access, backed by real threaded news.
-func newsHandlerConn(tn *ThreadedNewsYAML, userName string, access ...int) *hotline.ClientConn {
+func newsHandlerConn(tn *ThreadedNewsYAML, userName string, access ...int) *ClientConn {
 	var bits hotline.AccessBitmap
 	for _, a := range access {
 		bits.Set(a)
 	}
-	return &hotline.ClientConn{
-		Account:  &hotline.Account{Access: bits},
+	return &ClientConn{
+		Account:  &Account{Access: bits},
 		UserName: []byte(userName),
 		Logger:   NewTestLogger(),
-		Server:   &hotline.Server{ThreadedNewsMgr: tn},
+		Server:   &Server{ThreadedNewsMgr: tn},
 	}
 }
 
-func errReplyText(t *testing.T, res []hotline.Transaction) string {
+func errReplyText(t *testing.T, res []Transaction) string {
 	t.Helper()
 	require.Len(t, res, 1)
-	require.Equal(t, [4]byte{0, 0, 0, 1}, res[0].ErrorCode)
-	return string(res[0].GetField(hotline.FieldError).Data)
+	require.Equal(t, uint32(1), res[0].ErrorCode)
+	return string(res[0].Field(hotline.FieldError).Data)
 }
 
 func TestHandlePostNewsArt_RefusesWithoutChangingNews(t *testing.T) {
@@ -1253,7 +1249,7 @@ func TestHandlePostNewsArt_RefusesWithoutChangingNews(t *testing.T) {
 			before := readNewsFile(t, tn)
 			cc := newsHandlerConn(tn, "guest", hotline.AccessNewsPostArt)
 
-			tran := hotline.NewTransaction(hotline.TranPostNewsArt, [2]byte{0, 0},
+			tran := NewTransaction(hotline.TranPostNewsArt, 0,
 				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
 				hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 0}),
 				hotline.NewField(hotline.FieldNewsArtTitle, []byte(tt.title)),
@@ -1270,15 +1266,15 @@ func TestHandlePostNewsArt_CategoryFull(t *testing.T) {
 	long := strings.Repeat("x", maxNewsStringBytes)
 	cc := newsHandlerConn(tn, long, hotline.AccessNewsPostArt)
 
-	var res []hotline.Transaction
+	var res []Transaction
 	for i := 0; i < 200; i++ {
-		tran := hotline.NewTransaction(hotline.TranPostNewsArt, [2]byte{0, 0},
+		tran := NewTransaction(hotline.TranPostNewsArt, 0,
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("General")),
 			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 0}),
 			hotline.NewField(hotline.FieldNewsArtTitle, []byte(long)),
 		)
 		res = HandlePostNewsArt(cc, &tran)
-		if res[0].ErrorCode != [4]byte{} {
+		if res[0].ErrorCode != 0 {
 			break
 		}
 	}
@@ -1291,7 +1287,7 @@ func TestHandlePostNewsArt_PostsAndReplies(t *testing.T) {
 
 	post := func(parentID byte, title string) {
 		t.Helper()
-		tran := hotline.NewTransaction(hotline.TranPostNewsArt, [2]byte{0, 0},
+		tran := NewTransaction(hotline.TranPostNewsArt, 0,
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("Archive", "Old News")),
 			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, parentID}),
 			hotline.NewField(hotline.FieldNewsArtTitle, []byte(title)),
@@ -1299,7 +1295,7 @@ func TestHandlePostNewsArt_PostsAndReplies(t *testing.T) {
 		)
 		res := HandlePostNewsArt(cc, &tran)
 		require.Len(t, res, 1)
-		require.Equal(t, [4]byte{}, res[0].ErrorCode)
+		require.Equal(t, uint32(0), res[0].ErrorCode)
 	}
 	post(0, "New topic")
 	post(2, "Reply")
@@ -1336,7 +1332,7 @@ func TestHandleDelNewsArt_RefusesWithoutChangingNews(t *testing.T) {
 			before := readNewsFile(t, tn)
 			cc := newsHandlerConn(tn, "admin", hotline.AccessNewsDeleteArt)
 
-			tran := hotline.NewTransaction(hotline.TranDelNewsArt, [2]byte{0, 0},
+			tran := NewTransaction(hotline.TranDelNewsArt, 0,
 				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
 				hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, tt.id}),
 			)
@@ -1367,7 +1363,7 @@ func TestHandleNewNewsGrouping_RefusesWithoutChangingNews(t *testing.T) {
 		name    string
 		path    []string
 		item    string
-		handler hotline.HandlerFunc
+		handler HandlerFunc
 		kind    hotline.TranType
 		access  int
 		field   hotline.FieldType
@@ -1384,7 +1380,7 @@ func TestHandleNewNewsGrouping_RefusesWithoutChangingNews(t *testing.T) {
 			before := readNewsFile(t, tn)
 			cc := newsHandlerConn(tn, "admin", tt.access)
 
-			tran := hotline.NewTransaction(tt.kind, [2]byte{0, 0},
+			tran := NewTransaction(tt.kind, 0,
 				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
 				hotline.NewField(tt.field, []byte(tt.item)),
 			)
@@ -1395,8 +1391,8 @@ func TestHandleNewNewsGrouping_RefusesWithoutChangingNews(t *testing.T) {
 }
 
 func TestHandleDelNewsItem_MissingItems(t *testing.T) {
-	del := func(cc *hotline.ClientConn, path ...string) []hotline.Transaction {
-		tran := hotline.NewTransaction(hotline.TranDelNewsItem, [2]byte{0, 0},
+	del := func(cc *ClientConn, path ...string) []Transaction {
+		tran := NewTransaction(hotline.TranDelNewsItem, 0,
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)))
 		return HandleDelNewsItem(cc, &tran)
 	}
@@ -1419,7 +1415,7 @@ func TestHandleDelNewsItem_MissingItems(t *testing.T) {
 
 	t.Run("an item saved without a type can still be deleted", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
-		tn.ThreadedNews.Categories["Junk"] = hotline.NewsCategoryListData15{}
+		tn.ThreadedNews.Categories["Junk"] = NewsGrouping{}
 		cc := newsHandlerConn(tn, "admin", hotline.AccessNewsDeleteFldr)
 		res := del(cc, "Junk")
 		require.Len(t, res, 1)

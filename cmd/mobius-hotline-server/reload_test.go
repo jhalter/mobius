@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/jhalter/mobius/internal/mobius"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,12 +71,12 @@ func (p reloadCertificatePair) write(t *testing.T, certPath, keyPath string) {
 
 // Start the production TLS service paths on already-bound ephemeral listeners. Neither
 // listener is closed until cleanup, so every certificate check uses the same addresses.
-func startReloadTLSServices(t *testing.T, manager *mobius.CertificateManager) (*hotline.Server, []string) {
+func startReloadTLSServices(t *testing.T, manager *mobius.CertificateManager) (*mobius.Server, []string) {
 	t.Helper()
-	srv, err := hotline.NewServer(
-		hotline.WithTLS(&tls.Config{GetCertificate: manager.GetCertificate}, 0),
-		hotline.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		hotline.WithConnectionRateLimit(rate.Inf, 1),
+	srv, err := mobius.NewServer(
+		mobius.WithTLS(&tls.Config{GetCertificate: manager.GetCertificate}, 0),
+		mobius.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		mobius.WithConnectionRateLimit(rate.Inf, 1),
 	)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -124,7 +124,9 @@ func checkReloadCertificate(t *testing.T, addresses []string, roots *x509.CertPo
 func reloadRoundTrip(t *testing.T, conn net.Conn, request hotline.Transaction) hotline.Transaction {
 	t.Helper()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
-	_, err := io.Copy(conn, &request)
+	encoded, err := request.MarshalBinary()
+	require.NoError(t, err)
+	_, err = conn.Write(encoded)
 	require.NoError(t, err)
 	for {
 		var header [20]byte
@@ -134,10 +136,10 @@ func reloadRoundTrip(t *testing.T, conn net.Conn, request hotline.Transaction) h
 		_, err = io.ReadFull(conn, body)
 		require.NoError(t, err)
 		var reply hotline.Transaction
-		_, err = reply.Write(append(header[:], body...))
+		err = reply.UnmarshalBinary(append(header[:], body...))
 		require.NoError(t, err)
-		if reply.IsReply == 1 && reply.ID == request.ID {
-			require.Equal(t, [4]byte{}, reply.ErrorCode)
+		if reply.IsReply && reply.ID == request.ID {
+			require.Equal(t, uint32(0), reply.ErrorCode)
 			return reply
 		}
 	}
@@ -175,15 +177,18 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	require.NoError(t, session.SetDeadline(time.Now().Add(5*time.Second)))
-	client := hotline.NewClient("reload test", srv.Logger)
-	client.Connection = session
-	require.NoError(t, client.Handshake())
-	reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranLogin, [2]byte{},
+	_, err = session.Write([]byte(hotline.ClientHandshake))
+	require.NoError(t, err)
+	reply := make([]byte, len(hotline.ServerHandshake))
+	_, err = io.ReadFull(session, reply)
+	require.NoError(t, err)
+	require.Equal(t, []byte(hotline.ServerHandshake), reply)
+	reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranLogin,
 		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("guest"))),
 		hotline.NewField(hotline.FieldUserPassword, nil)))
 	checkSession := func() {
 		t.Helper()
-		reply := reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranGetUserNameList, [2]byte{}))
+		reply := reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranGetUserNameList))
 		require.NotEmpty(t, reply.Fields)
 	}
 	checkSession()

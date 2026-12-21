@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -48,20 +48,20 @@ func NewTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stdout, nil))
 }
 
-var tranSortFunc = func(a, b hotline.Transaction) int {
+var tranSortFunc = func(a, b Transaction) int {
 	return cmp.Compare(
-		binary.BigEndian.Uint16(a.ClientID[:]),
-		binary.BigEndian.Uint16(b.ClientID[:]),
+		binary.BigEndian.Uint16(a.ClientID.Bytes()),
+		binary.BigEndian.Uint16(b.ClientID.Bytes()),
 	)
 }
 
 // TranAssertEqual compares equality of transactions slices after stripping out the random transaction Type
-func TranAssertEqual(t *testing.T, tran1, tran2 []hotline.Transaction) bool {
-	var newT1 []hotline.Transaction
-	var newT2 []hotline.Transaction
+func TranAssertEqual(t *testing.T, tran1, tran2 []Transaction) bool {
+	var newT1 []Transaction
+	var newT2 []Transaction
 
 	for _, trans := range tran1 {
-		trans.ID = [4]byte{0, 0, 0, 0}
+		trans.ID = 0
 		var fs []hotline.Field
 		for _, field := range trans.Fields {
 			if field.Type == hotline.FieldRefNum { // FieldRefNum
@@ -78,7 +78,7 @@ func TranAssertEqual(t *testing.T, tran1, tran2 []hotline.Transaction) bool {
 	}
 
 	for _, trans := range tran2 {
-		trans.ID = [4]byte{0, 0, 0, 0}
+		trans.ID = 0
 		var fs []hotline.Field
 		for _, field := range trans.Fields {
 			if field.Type == hotline.FieldRefNum { // FieldRefNum

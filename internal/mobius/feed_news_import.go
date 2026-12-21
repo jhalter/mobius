@@ -6,11 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"slices"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 var errNewsArticleListTooLarge = errors.New("hotline news article list exceeds 65,535 bytes")
@@ -27,7 +26,7 @@ func (n *ThreadedNewsYAML) validateFeedCategory(newsPath []string) error {
 	if !ok {
 		return errors.New("target category does not exist")
 	}
-	if category.Type != hotline.NewsCategory {
+	if category.Type != newsCategory {
 		return errors.New("target must be an ordinary news category")
 	}
 	return nil
@@ -40,7 +39,7 @@ func (n *ThreadedNewsYAML) feedValidators(newsPath []string, sourceURL string) (
 	if !ok {
 		return feedHTTPValidators{}, errors.New("feed target category no longer exists")
 	}
-	if category.Type != hotline.NewsCategory {
+	if category.Type != newsCategory {
 		return feedHTTPValidators{}, errors.New("feed target is no longer an ordinary news category")
 	}
 	if category.FeedState == nil || category.FeedState.SourceURL != sourceURL {
@@ -66,16 +65,16 @@ func (n *ThreadedNewsYAML) importFeedArticles(
 	if !ok {
 		return feedImportResult{}, errors.New("feed target category no longer exists")
 	}
-	if original.Type != hotline.NewsCategory {
+	if original.Type != newsCategory {
 		return feedImportResult{}, errors.New("feed target is no longer an ordinary news category")
 	}
 
 	working := cloneNewsCategory(original)
 	if working.Articles == nil {
-		working.Articles = make(map[uint32]*hotline.NewsArtData)
+		working.Articles = make(map[uint32]*NewsArticle)
 	}
 	if working.FeedState == nil {
-		working.FeedState = &hotline.NewsFeedCategoryState{Imported: make(map[string]uint32)}
+		working.FeedState = &NewsFeedCategoryState{Imported: make(map[string]uint32)}
 	}
 	if working.FeedState.Imported == nil {
 		working.FeedState.Imported = make(map[string]uint32)
@@ -97,7 +96,7 @@ func (n *ThreadedNewsYAML) importFeedArticles(
 		article.NextArt = [4]byte{}
 		article.ParentArt = [4]byte{}
 		article.FirstChildArt = [4]byte{}
-		article.DataFlav = slices.Clone(hotline.NewsFlavor)
+		article.DataFlav = []byte(hotline.NewsFlavor)
 
 		var oldPreviousNext [4]byte
 		if previousID != 0 {
@@ -140,30 +139,30 @@ func (n *ThreadedNewsYAML) importFeedArticles(
 	return result, nil
 }
 
-func (n *ThreadedNewsYAML) feedCategoryLocked(newsPath []string) (map[string]hotline.NewsCategoryListData15, string, hotline.NewsCategoryListData15, bool) {
+func (n *ThreadedNewsYAML) feedCategoryLocked(newsPath []string) (map[string]NewsGrouping, string, NewsGrouping, bool) {
 	if len(newsPath) == 0 {
-		return nil, "", hotline.NewsCategoryListData15{}, false
+		return nil, "", NewsGrouping{}, false
 	}
 	categories := n.ThreadedNews.Categories
 	for i, segment := range newsPath {
 		category, ok := categories[segment]
 		if !ok {
-			return nil, "", hotline.NewsCategoryListData15{}, false
+			return nil, "", NewsGrouping{}, false
 		}
 		if i == len(newsPath)-1 {
 			return categories, segment, category, true
 		}
 		categories = category.SubCats
 		if categories == nil {
-			return nil, "", hotline.NewsCategoryListData15{}, false
+			return nil, "", NewsGrouping{}, false
 		}
 	}
-	return nil, "", hotline.NewsCategoryListData15{}, false
+	return nil, "", NewsGrouping{}, false
 }
 
-func cloneNewsCategory(category hotline.NewsCategoryListData15) hotline.NewsCategoryListData15 {
+func cloneNewsCategory(category NewsGrouping) NewsGrouping {
 	clone := category
-	clone.Articles = make(map[uint32]*hotline.NewsArtData, len(category.Articles))
+	clone.Articles = make(map[uint32]*NewsArticle, len(category.Articles))
 	for id, article := range category.Articles {
 		if article == nil {
 			clone.Articles[id] = nil
@@ -173,7 +172,7 @@ func cloneNewsCategory(category hotline.NewsCategoryListData15) hotline.NewsCate
 		articleClone.DataFlav = slices.Clone(article.DataFlav)
 		clone.Articles[id] = &articleClone
 	}
-	clone.SubCats = make(map[string]hotline.NewsCategoryListData15, len(category.SubCats))
+	clone.SubCats = make(map[string]NewsGrouping, len(category.SubCats))
 	for name, subcategory := range category.SubCats {
 		clone.SubCats[name] = cloneNewsCategory(subcategory)
 	}
@@ -188,7 +187,7 @@ func cloneNewsCategory(category hotline.NewsCategoryListData15) hotline.NewsCate
 	return clone
 }
 
-func nextNewsArticleID(articles map[uint32]*hotline.NewsArtData) (uint32, uint32, error) {
+func nextNewsArticleID(articles map[uint32]*NewsArticle) (uint32, uint32, error) {
 	var previousID uint32
 	for id := range articles {
 		if id > previousID {
@@ -201,13 +200,13 @@ func nextNewsArticleID(articles map[uint32]*hotline.NewsArtData) (uint32, uint32
 	return previousID + 1, previousID, nil
 }
 
-func validateNewsArticleListSize(articles map[uint32]*hotline.NewsArtData) error {
-	category := hotline.NewsCategoryListData15{Articles: articles}
-	list, err := category.GetNewsArtListData()
+func validateNewsArticleListSize(articles map[uint32]*NewsArticle) error {
+	category := NewsGrouping{Articles: articles}
+	list, err := category.articleList()
 	if err != nil {
 		return err
 	}
-	encoded, err := io.ReadAll(&list)
+	encoded, err := list.MarshalBinary()
 	if err != nil {
 		return err
 	}
@@ -222,7 +221,7 @@ func feedIdentityHash(sourceURL, identity string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-func feedStateEqual(a, b *hotline.NewsFeedCategoryState) bool {
+func feedStateEqual(a, b *NewsFeedCategoryState) bool {
 	if a == nil || b == nil {
 		return a == b
 	}

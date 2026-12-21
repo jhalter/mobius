@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,7 +39,7 @@ func TestHandleSetFileInfoRejectsInvalidRename(t *testing.T) {
 				outside := filepath.Join(base, "outside.txt")
 				require.NoError(t, os.WriteFile(outside, []byte("outside content"), 0644))
 				cc := newRenameTestClient(t, root, "macintosh")
-				req := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+				req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 					hotline.NewField(hotline.FieldFileName, []byte("source")),
 					hotline.NewField(hotline.FieldFileNewName, []byte(newName)),
 					hotline.NewField(hotline.FieldFileComment, []byte("must not be saved")),
@@ -48,7 +48,7 @@ func TestHandleSetFileInfoRejectsInvalidRename(t *testing.T) {
 				replies := HandleSetFileInfo(cc, &req)
 
 				require.Len(t, replies, 1)
-				assert.NotEqual(t, [4]byte{}, replies[0].ErrorCode)
+				assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
 				info, err := os.Stat(source)
 				require.NoError(t, err, "invalid rename must leave the source in place")
 				assert.Equal(t, isDir, info.IsDir())
@@ -86,10 +86,10 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 					files[filepath.Join(oldName, "child.txt")] = "child content"
 				} else {
 					files[oldName] = "data fork"
-					files[oldName+hotline.IncompleteFileSuffix] = "partial data"
+					files[oldName+IncompleteFileSuffix] = "partial data"
 					files[".rsrc_"+oldName] = "resource fork"
 					info := hotline.NewFlatFileInformationFork(oldName, [8]byte{}, "TEXT", "TEXT")
-					data, err := io.ReadAll(&info)
+					data, err := info.MarshalBinary()
 					require.NoError(t, err)
 					files[".info_"+oldName] = string(data)
 				}
@@ -98,7 +98,7 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 				}
 				encodedName, err := cc.TextEncoder().String(newName)
 				require.NoError(t, err)
-				req := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+				req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 					hotline.NewField(hotline.FieldFileName, []byte(oldName)),
 					hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("nested")),
 					hotline.NewField(hotline.FieldFileNewName, []byte(encodedName)),
@@ -107,13 +107,13 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 				replies := HandleSetFileInfo(cc, &req)
 
 				require.Len(t, replies, 1)
-				require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+				require.Equal(t, uint32(0), replies[0].ErrorCode)
 				destinations := map[string]string{
-					oldName:                                newName,
-					oldName + hotline.IncompleteFileSuffix: newName + hotline.IncompleteFileSuffix,
-					".rsrc_" + oldName:                     ".rsrc_" + newName,
-					".info_" + oldName:                     ".info_" + newName,
-					filepath.Join(oldName, "child.txt"):    filepath.Join(newName, "child.txt"),
+					oldName:                             newName,
+					oldName + IncompleteFileSuffix:      newName + IncompleteFileSuffix,
+					".rsrc_" + oldName:                  ".rsrc_" + newName,
+					".info_" + oldName:                  ".info_" + newName,
+					filepath.Join(oldName, "child.txt"): filepath.Join(newName, "child.txt"),
 				}
 				for name, content := range files {
 					data, err := os.ReadFile(filepath.Join(dir, destinations[name]))
@@ -127,16 +127,16 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 	}
 }
 
-func newRenameTestClient(t *testing.T, root, encoding string) *hotline.ClientConn {
+func newRenameTestClient(t *testing.T, root, encoding string) *ClientConn {
 	t.Helper()
-	srv, err := hotline.NewServer(
-		hotline.WithConfig(hotline.Config{FileRoot: filepath.Join(root, "unused-global-root"), Encoding: encoding}),
-		hotline.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+	srv, err := NewServer(
+		WithConfig(Config{FileRoot: filepath.Join(root, "unused-global-root"), Encoding: encoding}),
+		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 	)
 	require.NoError(t, err)
 	cc := srv.NewClientConn(nil, "127.0.0.1:1")
 	cc.Logger = srv.Logger
-	cc.Account = &hotline.Account{FileRoot: root}
+	cc.Account = &Account{FileRoot: root}
 	for _, access := range []int{hotline.AccessRenameFile, hotline.AccessRenameFolder, hotline.AccessSetFileComment, hotline.AccessSetFolderComment} {
 		cc.Account.Access.Set(access)
 	}
@@ -162,19 +162,19 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 		{name: "folder onto folder", isDir: true, destination: "folder", wantError: conflict},
 		{name: "folder onto empty folder", isDir: true, destination: "empty folder", wantError: conflict},
 		{name: "partial upload alone", entry: "%s.incomplete", wantError: conflict},
-		{name: "resource fork alone", entry: hotline.RsrcForkNameTemplate, wantError: conflict},
-		{name: "info fork alone", entry: hotline.InfoForkNameTemplate, wantError: conflict},
+		{name: "resource fork alone", entry: RsrcForkNameTemplate, wantError: conflict},
+		{name: "info fork alone", entry: InfoForkNameTemplate, wantError: conflict},
 		{name: "folder onto partial upload", isDir: true, entry: "%s.incomplete", wantError: conflict},
-		{name: "folder onto info fork", isDir: true, entry: hotline.InfoForkNameTemplate, wantError: conflict},
+		{name: "folder onto info fork", isDir: true, entry: InfoForkNameTemplate, wantError: conflict},
 		{name: "broken alias", entry: "%s", alias: true, wantError: conflict},
 		{name: "folder onto broken alias", isDir: true, entry: "%s", alias: true, wantError: conflict},
 		{name: "broken partial alias", entry: "%s.incomplete", alias: true, wantError: conflict},
-		{name: "broken resource alias", entry: hotline.RsrcForkNameTemplate, alias: true, wantError: conflict},
-		{name: "broken info alias", entry: hotline.InfoForkNameTemplate, alias: true, wantError: conflict},
+		{name: "broken resource alias", entry: RsrcForkNameTemplate, alias: true, wantError: conflict},
+		{name: "broken info alias", entry: InfoForkNameTemplate, alias: true, wantError: conflict},
 		{name: "destination permission error", lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
 		{name: "destination storage error", lookupErr: errors.New("storage unavailable"), wantError: ErrMsgRenameFile},
 		{name: "folder lookup error", isDir: true, lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFolder},
-		{name: "fork lookup error", entry: hotline.InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
+		{name: "fork lookup error", entry: InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
 		{name: "alias lookup error", readLinkErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
 		{name: "file permission denied", destination: "file", denied: true, wantError: ErrMsgNotAllowedRenameFiles},
 		{name: "folder permission denied", isDir: true, destination: "folder", denied: true, wantError: ErrMsgNotAllowedRenameFolders},
@@ -208,7 +208,7 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 					}
 				}
 				store := &moveDestinationTestStore{
-					FileStore: &hotline.OSFileStore{}, destination: destination,
+					FileStore: &OSFileStore{}, destination: destination,
 					lookupPath: lookupPath, lookupErr: tt.lookupErr, readLinkErr: tt.readLinkErr,
 				}
 				cc := newRenameTestClient(t, root, encoding)
@@ -220,7 +220,7 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 				}
 				encodedName, err := cc.TextEncoder().String(newName)
 				require.NoError(t, err)
-				req := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+				req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 					hotline.NewField(hotline.FieldFileName, []byte(oldName)),
 					hotline.NewField(hotline.FieldFileNewName, []byte(encodedName)),
 					hotline.NewField(hotline.FieldFileComment, []byte("updated comment")),
@@ -228,7 +228,7 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 				replies := HandleSetFileInfo(cc, &req)
 				require.Len(t, replies, 1)
 				if tt.wantError == "" {
-					require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+					require.Equal(t, uint32(0), replies[0].ErrorCode)
 					data, err := os.ReadFile(destination)
 					require.NoError(t, err)
 					assert.Equal(t, "source", string(data))
@@ -236,10 +236,10 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 					assert.ErrorIs(t, err, fs.ErrNotExist)
 					return
 				}
-				assert.Equal(t, [4]byte{0, 0, 0, 1}, replies[0].ErrorCode)
+				assert.Equal(t, uint32(1), replies[0].ErrorCode)
 				encodedError, err := cc.TextEncoder().String(tt.wantError)
 				require.NoError(t, err)
-				assert.Equal(t, encodedError, string(replies[0].GetField(hotline.FieldError).Data))
+				assert.Equal(t, encodedError, string(replies[0].Field(hotline.FieldError).Data))
 				assert.Zero(t, store.renameCalls)
 				if tt.denied {
 					assert.Zero(t, store.destinationChecks)
@@ -275,9 +275,9 @@ func TestHandleSetFileInfoUnchangedName(t *testing.T) {
 		for _, isDir := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/folder=%t", backend, isDir), func(t *testing.T) {
 				root := t.TempDir()
-				var store hotline.FileStore = &hotline.OSFileStore{}
+				var store FileStore = &OSFileStore{}
 				if backend == "memory" {
-					store = hotline.NewMemFileStore()
+					store = NewMemFileStore()
 				}
 				source := filepath.Join(root, "source")
 				if isDir {
@@ -287,14 +287,14 @@ func TestHandleSetFileInfoUnchangedName(t *testing.T) {
 				}
 				cc := newRenameTestClient(t, root, "macintosh")
 				cc.Server.FS = store
-				req := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+				req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 					hotline.NewField(hotline.FieldFileName, []byte("source")),
 					hotline.NewField(hotline.FieldFileNewName, []byte("source")),
 					hotline.NewField(hotline.FieldFileComment, []byte("updated comment")),
 				)
 				replies := HandleSetFileInfo(cc, &req)
 				require.Len(t, replies, 1)
-				require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+				require.Equal(t, uint32(0), replies[0].ErrorCode)
 				info, err := store.Stat(source)
 				require.NoError(t, err)
 				assert.Equal(t, isDir, info.IsDir())
@@ -303,7 +303,7 @@ func TestHandleSetFileInfoUnchangedName(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, "source content", string(data))
 				}
-				file, err := hotline.NewFile(store, source, 0)
+				file, err := NewFile(store, source, 0)
 				require.NoError(t, err)
 				assert.Equal(t, "updated comment", string(file.Ffo.FlatFileInformationFork.Comment))
 			})

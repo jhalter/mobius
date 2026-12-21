@@ -18,7 +18,7 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/jhalter/mobius/internal/mobius"
 	"github.com/oleksandr/bonjour"
 	"github.com/redis/go-redis/v9"
@@ -106,13 +106,13 @@ func main() {
 		reloaders = append(reloaders, namedReloader{"TLS certificate", certificates})
 	}
 
-	opts := []hotline.Option{
-		hotline.WithInterface(*netInterface),
-		hotline.WithLogger(slogger),
-		hotline.WithPort(*basePort),
+	opts := []mobius.Option{
+		mobius.WithInterface(*netInterface),
+		mobius.WithLogger(slogger),
+		mobius.WithPort(*basePort),
 	}
 	if tlsConfig != nil {
-		opts = append(opts, hotline.WithTLS(tlsConfig, *tlsPort))
+		opts = append(opts, mobius.WithTLS(tlsConfig, *tlsPort))
 	}
 
 	// Select the file library storage backend. This is the seam a future object-store backend
@@ -127,9 +127,9 @@ func main() {
 			return resolveOSFileRoot(fileRootBase, fileRoot)
 		}
 		config.FileRoot = resolveOSFileRoot(fileRootBase, config.FileRoot)
-		opts = append(opts, hotline.WithAccountFileRootResolver(accountFileRootResolver))
+		opts = append(opts, mobius.WithAccountFileRootResolver(accountFileRootResolver))
 	case "memory":
-		opts = append(opts, hotline.WithFileStore(hotline.NewMemFileStore()))
+		opts = append(opts, mobius.WithFileStore(mobius.NewMemFileStore()))
 		slogger.Warn("Using in-memory file store; uploaded files are not persisted")
 		warnAbsoluteFileRoot(slogger, config.FileRoot)
 	case "r2":
@@ -138,7 +138,7 @@ func main() {
 			slogger.Error("Error configuring Cloudflare R2 file store", "err", err)
 			os.Exit(1)
 		}
-		opts = append(opts, hotline.WithFileStore(r2Store))
+		opts = append(opts, mobius.WithFileStore(r2Store))
 		slogger.Info("Using Cloudflare R2 file store", "bucket", os.Getenv("R2_BUCKET"))
 		warnAbsoluteFileRoot(slogger, config.FileRoot)
 	default:
@@ -149,7 +149,7 @@ func main() {
 	// Select the ban list and presence backends: Redis if configured, otherwise file-based. This
 	// runs before NewServer so the presence tracker can be supplied via WithPresenceTracker.
 	var onlineLister mobius.OnlineLister
-	var banList hotline.BanMgr
+	var banList mobius.BanMgr
 	if *redisAddr != "" {
 		redisClient := redis.NewClient(&redis.Options{
 			Addr:     *redisAddr,
@@ -168,7 +168,7 @@ func main() {
 		if err := presence.Clear(ctx); err != nil {
 			slogger.Warn("Failed to clear online users in Redis", "err", err)
 		}
-		opts = append(opts, hotline.WithPresenceTracker(presence))
+		opts = append(opts, mobius.WithPresenceTracker(presence))
 		onlineLister = presence
 
 		banList = mobius.NewRedisBanMgr(redisClient, slogger)
@@ -186,9 +186,9 @@ func main() {
 
 	// The config is passed by value, so this must come after the file-store backend selection
 	// above, which resolves config.FileRoot for the chosen backend.
-	opts = append(opts, hotline.WithConfig(*config))
+	opts = append(opts, mobius.WithConfig(*config))
 
-	srv, err := hotline.NewServer(opts...)
+	srv, err := mobius.NewServer(opts...)
 	if err != nil {
 		slogger.Error("Error starting server", "err", err)
 		os.Exit(1)
@@ -339,7 +339,7 @@ const (
 
 // warnDefaultAdminPassword flags an admin account that still has the template's password, which
 // anyone who has read the README can log in with.
-func warnDefaultAdminPassword(logger *slog.Logger, admin *hotline.Account) {
+func warnDefaultAdminPassword(logger *slog.Logger, admin *mobius.Account) {
 	if admin == nil {
 		return
 	}
@@ -413,7 +413,7 @@ func copyDirRecursive(src, dst string) error {
 // given either as R2_ACCOUNT_ID (from which the standard R2 endpoint is derived) or as an explicit
 // R2_ENDPOINT. Optional: R2_PREFIX (a key prefix within the bucket) and R2_STAGING_DIR (local temp
 // dir for in-progress .incomplete uploads; defaults to <os.TempDir>/mobius-uploads).
-func newR2FileStore(ctx context.Context) (hotline.FileStore, error) {
+func newR2FileStore(ctx context.Context) (mobius.FileStore, error) {
 	bucket := os.Getenv("R2_BUCKET")
 	accessKey := os.Getenv("R2_ACCESS_KEY_ID")
 	secretKey := os.Getenv("R2_SECRET_ACCESS_KEY")
@@ -449,7 +449,7 @@ func newR2FileStore(ctx context.Context) (hotline.FileStore, error) {
 		o.BaseEndpoint = &endpoint
 	})
 
-	return hotline.NewR2FileStore(client, bucket, os.Getenv("R2_PREFIX"), stagingDir), nil
+	return mobius.NewR2FileStore(client, bucket, os.Getenv("R2_PREFIX"), stagingDir), nil
 }
 
 // copyFile copies a single file from embedded filesystem to local filesystem.

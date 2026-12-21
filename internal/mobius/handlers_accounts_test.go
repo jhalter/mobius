@@ -5,56 +5,55 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
-	"github.com/jhalter/mobius/hotline/hltest"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/mock"
 	"golang.org/x/text/encoding/charmap"
 )
 
 func TestHandleGetUser(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when account has a password",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessOpenUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "guest").Return(&hotline.Account{
+							m.On("Get", "guest").Return(&Account{
 								Login:    "guest",
 								Name:     "Guest",
-								Password: hotline.HashAndSalt([]byte("password")),
+								Password: HashAndSalt([]byte("password")),
 								Access:   hotline.AccessBitmap{},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, []byte("guest")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserName, []byte("Guest")),
 						hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("guest"))),
@@ -67,37 +66,37 @@ func TestHandleGetUser(t *testing.T) {
 		{
 			name: "when account has no password",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessOpenUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "guest").Return(&hotline.Account{
+							m.On("Get", "guest").Return(&Account{
 								Login:    "guest",
 								Name:     "Guest",
-								Password: hotline.HashAndSalt([]byte("")),
+								Password: HashAndSalt([]byte("")),
 								Access:   hotline.AccessBitmap{},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, []byte("guest")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserName, []byte("Guest")),
 						hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("guest"))),
@@ -109,28 +108,28 @@ func TestHandleGetUser(t *testing.T) {
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, []byte("nonExistentUser")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to view accounts.")),
 					},
@@ -140,35 +139,34 @@ func TestHandleGetUser(t *testing.T) {
 		{
 			name: "when account does not exist",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessOpenUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "nonExistentUser").Return((*hotline.Account)(nil))
+							m.On("Get", "nonExistentUser").Return((*Account)(nil))
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, []byte("nonExistentUser")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:     0x00,
-					IsReply:   0x01,
-					Type:      [2]byte{0, 0},
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					Type:      0,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Account does not exist.")),
 					},
@@ -186,51 +184,50 @@ func TestHandleGetUser(t *testing.T) {
 
 func TestHandleDeleteUser(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user exists",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDeleteUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
+							m.On("Get", "testuser").Return(&Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{}) // TODO
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{}) // TODO
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDeleteUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranDeleteUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:   0x00,
-					IsReply: 0x01,
-					Type:    [2]byte{0, 0},
+					IsReply: true,
+					Type:    0,
 					Fields:  []hotline.Field(nil),
 				},
 			},
@@ -238,25 +235,25 @@ func TestHandleDeleteUser(t *testing.T) {
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDeleteUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranDeleteUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete accounts.")),
 					},
@@ -266,36 +263,36 @@ func TestHandleDeleteUser(t *testing.T) {
 		{
 			name: "when user is currently connected",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDeleteUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
+							m.On("Get", "testuser").Return(&Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 2},
-									Account: &hotline.Account{
+									ID: 2,
+									Account: &Account{
 										Login: "testuser",
 									},
 									Connection: nopReadWriteCloser{},
-									Server: &hotline.Server{
-										ClientMgr: hotline.NewMemClientMgr(),
+									Server: &Server{
+										ClientMgr: NewMemClientMgr(),
 										Logger:    NewTestLogger(),
 									},
 								},
@@ -304,14 +301,14 @@ func TestHandleDeleteUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDeleteUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranDeleteUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 2},
+					ClientID: 2,
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
@@ -319,9 +316,8 @@ func TestHandleDeleteUser(t *testing.T) {
 					},
 				},
 				{
-					Flags:   0x00,
-					IsReply: 0x01,
-					Type:    [2]byte{0, 0},
+					IsReply: true,
+					Type:    0,
 					Fields:  []hotline.Field(nil),
 				},
 			},
@@ -329,31 +325,31 @@ func TestHandleDeleteUser(t *testing.T) {
 		{
 			name: "when no matching connected clients",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDeleteUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
+							m.On("Get", "testuser").Return(&Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 3},
-									Account: &hotline.Account{
+									ID: 3,
+									Account: &Account{
 										Login: "otheruser",
 									},
 								},
@@ -362,16 +358,15 @@ func TestHandleDeleteUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDeleteUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranDeleteUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:   0x00,
-					IsReply: 0x01,
-					Type:    [2]byte{0, 0},
+					IsReply: true,
+					Type:    0,
 					Fields:  []hotline.Field(nil),
 				},
 			},
@@ -387,38 +382,38 @@ func TestHandleDeleteUser(t *testing.T) {
 
 func TestHandleNewUser(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewUser, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to create new accounts.")),
 					},
@@ -428,26 +423,26 @@ func TestHandleNewUser(t *testing.T) {
 		{
 			name: "when user attempts to create account with greater access",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessCreateUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "userB").Return((*hotline.Account)(nil))
+							m.On("Get", "userB").Return((*Account)(nil))
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("userB"))),
 					hotline.NewField(
 						hotline.FieldUserAccess,
@@ -459,10 +454,10 @@ func TestHandleNewUser(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Cannot create account with more access than yourself.")),
 					},
@@ -472,8 +467,8 @@ func TestHandleNewUser(t *testing.T) {
 		{
 			name: "when account is created successfully",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							for i := 0; i < 64; i++ {
@@ -482,19 +477,19 @@ func TestHandleNewUser(t *testing.T) {
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "userB").Return((*hotline.Account)(nil))
+							m.On("Get", "userB").Return((*Account)(nil))
 							m.On("Create", mock.Anything).Return(nil)
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("userB"))),
 					hotline.NewField(hotline.FieldUserName, []byte("User B")),
 					hotline.NewField(hotline.FieldUserPassword, []byte("pass")),
@@ -508,45 +503,45 @@ func TestHandleNewUser(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
 		{
 			name: "when account already exists",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessCreateUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "userB").Return(&hotline.Account{Login: "userB"})
+							m.On("Get", "userB").Return(&Account{Login: "userB"})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("userB"))),
 					hotline.NewField(hotline.FieldUserName, []byte("User B")),
 					hotline.NewField(hotline.FieldUserPassword, []byte("pass")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(fmt.Sprintf(ErrMsgAccountExistsTemplate, "userB"))),
 					},
@@ -564,38 +559,38 @@ func TestHandleNewUser(t *testing.T) {
 
 func TestHandleListUsers(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranNewUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranNewUser, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to view accounts.")),
 					},
@@ -605,20 +600,20 @@ func TestHandleListUsers(t *testing.T) {
 		{
 			name: "when user has required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessOpenUser)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("List").Return([]hotline.Account{
+							m.On("List").Return([]Account{
 								{
 									Name:     "guest",
 									Login:    "guest",
@@ -630,14 +625,14 @@ func TestHandleListUsers(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetClientInfoText, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetClientInfoText, 1,
 					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte{
 							0x00, 0x04, 0x00, 0x66, 0x00, 0x05, 0x67, 0x75, 0x65, 0x73, 0x74, 0x00, 0x69, 0x00, 0x05, 0x98,
@@ -660,36 +655,36 @@ func TestHandleListUsers(t *testing.T) {
 
 func TestHandleUpdateUser(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when action is create user without required permission",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return((*hotline.Account)(nil))
+							m.On("Get", "bbb").Return((*Account)(nil))
 							return &m
 						}(),
 						Logger: NewTestLogger(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x04, // field count
 
@@ -711,10 +706,10 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to create new accounts.")),
 					},
@@ -724,28 +719,28 @@ func TestHandleUpdateUser(t *testing.T) {
 		{
 			name: "when action is modify user without required permission",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return(&hotline.Account{})
+							m.On("Get", "bbb").Return(&Account{})
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x04, // field count
 
@@ -767,10 +762,10 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to modify accounts.")),
 					},
@@ -780,16 +775,16 @@ func TestHandleUpdateUser(t *testing.T) {
 		{
 			name: "when action is delete user without required permission",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
-					Account: &hotline.Account{
+					Server: &Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x01,
 						0x00, 0x65,
@@ -798,10 +793,10 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete accounts.")),
 					},
@@ -811,28 +806,28 @@ func TestHandleUpdateUser(t *testing.T) {
 		{
 			name: "when action is delete user with permission",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
+							m.On("Get", "testuser").Return(&Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(nil)
 							return &m
 						}(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									Account: &hotline.Account{
+									Account: &Account{
 										Login: "testuser",
 									},
 									Connection: nopReadWriteCloser{},
-									Server: &hotline.Server{
-										ClientMgr: hotline.NewMemClientMgr(),
+									Server: &Server{
+										ClientMgr: NewMemClientMgr(),
 										Logger:    NewTestLogger(),
 									},
 								},
@@ -840,7 +835,7 @@ func TestHandleUpdateUser(t *testing.T) {
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDeleteUser)
@@ -848,9 +843,9 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x01, // 1 subfield (delete)
 						0x00, 0x65, // FieldData = 101
@@ -859,7 +854,7 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
 					Type: hotline.TranServerMsg,
 					Fields: []hotline.Field{
@@ -868,27 +863,27 @@ func TestHandleUpdateUser(t *testing.T) {
 					},
 				},
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
 		{
 			name: "when action is delete user and Delete returns error",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{Login: "testuser"})
+							m.On("Get", "testuser").Return(&Account{Login: "testuser"})
 							m.On("Delete", "testuser").Return(errors.New("disk error"))
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDeleteUser)
@@ -896,9 +891,9 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x01,
 						0x00, 0x65,
@@ -907,10 +902,10 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgDeleteAccount)),
 					},
@@ -920,15 +915,15 @@ func TestHandleUpdateUser(t *testing.T) {
 		{
 			name: "when action is modify existing user with password",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return(&hotline.Account{
+							m.On("Get", "bbb").Return(&Account{
 								Login: "bbb",
 								Name:  "old name",
 							})
@@ -936,14 +931,14 @@ func TestHandleUpdateUser(t *testing.T) {
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						// ModifyUser plus every bit the request grants.
 						Access: hotline.AccessBitmap{0x60, 0x70, 0x4c, 0x20, 0x03, 0x80, 0x00, 0x00},
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x04, // field count
 
@@ -965,24 +960,24 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
 		{
 			name: "when action is modify existing user with password cleared",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return(&hotline.Account{
+							m.On("Get", "bbb").Return(&Account{
 								Login: "bbb",
 								Name:  "old name",
 							})
@@ -990,14 +985,14 @@ func TestHandleUpdateUser(t *testing.T) {
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						// ModifyUser plus every bit the request grants.
 						Access: hotline.AccessBitmap{0x60, 0x70, 0x4c, 0x20, 0x03, 0x80, 0x00, 0x00},
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x03, // field count (3 subfields, no password)
 
@@ -1015,29 +1010,29 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
 		{
 			name: "when action is create user with valid permissions",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return((*hotline.Account)(nil))
+							m.On("Get", "bbb").Return((*Account)(nil))
 							m.On("Create", mock.Anything).Return(nil)
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessCreateUser)
@@ -1049,9 +1044,9 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x04, // field count
 
@@ -1073,28 +1068,28 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
 		{
 			name: "when action is create user with escalated privileges",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return((*hotline.Account)(nil))
+							m.On("Get", "bbb").Return((*Account)(nil))
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessCreateUser)
@@ -1102,9 +1097,9 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x04, // field count
 
@@ -1126,10 +1121,10 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Cannot create account with more access than yourself.")),
 					},
@@ -1139,20 +1134,20 @@ func TestHandleUpdateUser(t *testing.T) {
 		{
 			name: "when action is create user and Create returns error",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						Logger:      NewTestLogger(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "bbb").Return((*hotline.Account)(nil))
+							m.On("Get", "bbb").Return((*Account)(nil))
 							m.On("Create", mock.Anything).Return(errors.New("account exists"))
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							// Set all bits so privilege check passes
@@ -1163,9 +1158,9 @@ func TestHandleUpdateUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranUpdateUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldData, []byte{
 						0x00, 0x04, // field count
 
@@ -1187,10 +1182,10 @@ func TestHandleUpdateUser(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgAccountExists)),
 					},
@@ -1201,7 +1196,7 @@ func TestHandleUpdateUser(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.args.cc.Server.ClientMgr == nil {
-				tt.args.cc.Server.ClientMgr = hotline.NewMemClientMgr()
+				tt.args.cc.Server.ClientMgr = NewMemClientMgr()
 			}
 			gotRes := HandleUpdateUser(tt.args.cc, &tt.args.t)
 			TranAssertEqual(t, tt.wantRes, gotRes)
@@ -1211,36 +1206,35 @@ func TestHandleUpdateUser(t *testing.T) {
 
 func TestHandleSetUser(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
+					Server: &Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranSetUser, 1,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					Flags:     0x00,
-					IsReply:   0x01,
-					Type:      [2]byte{0, 0},
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					Type:      0,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedModifyAccounts)),
 					},
@@ -1250,8 +1244,8 @@ func TestHandleSetUser(t *testing.T) {
 		{
 			name: "when account is not found",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessModifyUser)
@@ -1259,29 +1253,29 @@ func TestHandleSetUser(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return((*hotline.Account)(nil))
+							m.On("Get", "testuser").Return((*Account)(nil))
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranSetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 					hotline.NewField(hotline.FieldUserName, []byte("Test User")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgAccountNotFound)),
 					},
@@ -1291,8 +1285,8 @@ func TestHandleSetUser(t *testing.T) {
 		{
 			name: "when Update returns an error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessModifyUser)
@@ -1300,13 +1294,13 @@ func TestHandleSetUser(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{
+							m.On("Get", "testuser").Return(&Account{
 								Login: "testuser",
 								Name:  "Old Name",
 							})
@@ -1315,18 +1309,18 @@ func TestHandleSetUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranSetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 					hotline.NewField(hotline.FieldUserName, []byte("New Name")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgUpdateAccount)),
 					},
@@ -1336,8 +1330,8 @@ func TestHandleSetUser(t *testing.T) {
 		{
 			name: "when update is successful with password change",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessModifyUser)
@@ -1345,38 +1339,38 @@ func TestHandleSetUser(t *testing.T) {
 						}(),
 					},
 					Logger: NewTestLogger(),
-					ID:     [2]byte{0, 1},
-					Server: &hotline.Server{
+					ID:     1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
-							m.On("Get", "testuser").Return(&hotline.Account{
+							m.On("Get", "testuser").Return(&Account{
 								Login: "testuser",
 								Name:  "Old Name",
 							})
 							m.On("Update", mock.Anything, "testuser").Return(nil)
 							return &m
 						}(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{})
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetUser, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranSetUser, 1,
 					hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString([]byte("testuser"))),
 					hotline.NewField(hotline.FieldUserName, []byte("New Name")),
 					hotline.NewField(hotline.FieldUserPassword, []byte("newpass")),
 					hotline.NewField(hotline.FieldUserAccess, make([]byte, 8)),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 				},
 			},
 		},

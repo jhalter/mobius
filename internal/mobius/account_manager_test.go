@@ -5,7 +5,7 @@ import (
 	"path"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +37,7 @@ func TestNewYAMLAccountManager(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t,
-			&hotline.Account{
+			&Account{
 				Name:     "admin",
 				Login:    "admin",
 				Password: "$2a$04$2itGEYx8C1N5bsfRSoC9JuonS3I4YfnyVPZHLSwp7kEInRX0yoB.a",
@@ -47,7 +47,7 @@ func TestNewYAMLAccountManager(t *testing.T) {
 		)
 
 		assert.Equal(t,
-			&hotline.Account{
+			&Account{
 				Login:    "guest",
 				Name:     "guest",
 				Password: "$2a$04$6Yq/TIlgjSD.FbARwtYs9ODnkHawonu1TJ5W2jJKfhnHwBIQTk./y",
@@ -57,7 +57,7 @@ func TestNewYAMLAccountManager(t *testing.T) {
 		)
 
 		assert.Equal(t,
-			&hotline.Account{
+			&Account{
 				Login:    "test-user",
 				Name:     "Test User Name",
 				Password: "$2a$04$9P/jgLn1fR9TjSoWL.rKxuN6g.1TSpf2o6Hw.aaRuBwrWIJNwsKkS",
@@ -186,7 +186,7 @@ func TestYAMLAccountManager_Delete(t *testing.T) {
 func TestYAMLAccountManager_Create(t *testing.T) {
 	t.Run("successful creation", func(t *testing.T) {
 		type args struct {
-			account hotline.Account
+			account Account
 		}
 		tests := []struct {
 			name string
@@ -195,7 +195,7 @@ func TestYAMLAccountManager_Create(t *testing.T) {
 			{
 				name: "creates new account with valid data",
 				args: args{
-					account: hotline.Account{
+					account: Account{
 						Login:    "newuser",
 						Name:     "New User",
 						Password: "hashedpassword",
@@ -235,7 +235,7 @@ func TestYAMLAccountManager_Create(t *testing.T) {
 
 	t.Run("error cases", func(t *testing.T) {
 		type args struct {
-			account hotline.Account
+			account Account
 		}
 		tests := []struct {
 			name string
@@ -244,7 +244,7 @@ func TestYAMLAccountManager_Create(t *testing.T) {
 			{
 				name: "returns error when creating account with existing login",
 				args: args{
-					account: hotline.Account{
+					account: Account{
 						Login:    "admin",
 						Name:     "Duplicate Admin",
 						Password: "password",
@@ -271,7 +271,7 @@ func TestYAMLAccountManager_Create(t *testing.T) {
 func TestYAMLAccountManager_Update(t *testing.T) {
 	t.Run("successful updates", func(t *testing.T) {
 		type args struct {
-			account  hotline.Account
+			account  Account
 			newLogin string
 		}
 		tests := []struct {
@@ -281,7 +281,7 @@ func TestYAMLAccountManager_Update(t *testing.T) {
 			{
 				name: "updates account without changing login",
 				args: args{
-					account: hotline.Account{
+					account: Account{
 						Login:    "guest",
 						Name:     "Updated Guest",
 						Password: "newpassword",
@@ -293,7 +293,7 @@ func TestYAMLAccountManager_Update(t *testing.T) {
 			{
 				name: "updates account with login change",
 				args: args{
-					account: hotline.Account{
+					account: Account{
 						Login:    "guest",
 						Name:     "Renamed Guest",
 						Password: "password",
@@ -349,14 +349,14 @@ func TestYAMLAccountManager_Get(t *testing.T) {
 	tests := []struct {
 		name string
 		args args
-		want *hotline.Account
+		want *Account
 	}{
 		{
 			name: "returns existing account",
 			args: args{
 				login: "admin",
 			},
-			want: &hotline.Account{
+			want: &Account{
 				Name:     "admin",
 				Login:    "admin",
 				Password: "$2a$04$2itGEYx8C1N5bsfRSoC9JuonS3I4YfnyVPZHLSwp7kEInRX0yoB.a",

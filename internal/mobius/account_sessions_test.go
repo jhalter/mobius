@@ -3,10 +3,9 @@ package mobius
 import (
 	"encoding/binary"
 	"errors"
-	"io"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +24,7 @@ func accountUpdateField(t *testing.T, oldLogin, newLogin string, access hotline.
 	block := make([]byte, 2)
 	binary.BigEndian.PutUint16(block, uint16(len(fields)))
 	for _, f := range fields {
-		encoded, err := io.ReadAll(&f)
+		encoded, err := f.MarshalBinary()
 		require.NoError(t, err)
 		block = append(block, encoded...)
 	}
@@ -39,7 +38,7 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 	enabled.Set(hotline.AccessDisconUser)
 	enabled.Set(hotline.AccessAnyName)
 	enabled.Set(hotline.AccessNoAgreement)
-	require.NoError(t, s.srv.AccountManager.Create(*hotline.NewAccount("editable", "Editable", "", enabled)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("editable", "Editable", "", enabled)))
 	admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 	clients := []*e2eClient{
 		connectE2ENamed(t, s.addr, "first", "editable", ""),
@@ -70,7 +69,7 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 			reply := c.roundTrip(newReq(hotline.TranDownloadFile, hotline.NewField(hotline.FieldFileName, []byte("testfile.txt"))))
 			require.Equal(t, !step.access.IsSet(hotline.AccessDownloadFile), isError(reply), "permissions must apply without reconnecting")
 			update := c.waitFor(hotline.TranUserAccess)
-			assert.Equal(t, step.access[:], update.GetField(hotline.FieldUserAccess).Data)
+			assert.Equal(t, step.access[:], update.Field(hotline.FieldUserAccess).Data)
 		}
 		list := admin.roundTrip(newReq(hotline.TranGetUserNameList))
 		for _, nickname := range []string{"first", "second"} {
@@ -86,32 +85,32 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 }
 
 type failingAccountUpdateManager struct {
-	hotline.AccountManager
+	AccountManager
 }
 
-func (failingAccountUpdateManager) Update(hotline.Account, string) error {
+func (failingAccountUpdateManager) Update(Account, string) error {
 	return errors.New("cannot persist account")
 }
 
 func TestHandleUpdateUserPreservesSessionsOnSaveFailure(t *testing.T) {
-	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]hotline.Account{}}
-	account := hotline.Account{Login: "editable"}
+	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	account := Account{Login: "editable"}
 	account.Access.Set(hotline.AccessDownloadFile)
 	require.NoError(t, am.Create(account))
-	srv, err := hotline.NewServer(hotline.WithLogger(NewTestLogger()))
+	srv, err := NewServer(WithLogger(NewTestLogger()))
 	require.NoError(t, err)
 	srv.AccountManager = failingAccountUpdateManager{am}
 	admin := srv.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:1")
 	admin.Logger = srv.Logger
-	admin.Account = &hotline.Account{Login: "admin"}
+	admin.Account = &Account{Login: "admin"}
 	admin.Account.Access.Set(hotline.AccessModifyUser)
 	target := srv.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:2")
 	target.SetAccount(am.Get("editable"))
 	srv.ClientMgr.Add(target)
 	req := newReq(hotline.TranUpdateUser, accountUpdateField(t, "editable", "renamed", hotline.AccessBitmap{}))
-	replies := HandleUpdateUser(admin, &req)
+	replies := HandleUpdateUser(admin, fromWire(req))
 	require.Len(t, replies, 1)
-	assert.True(t, isError(replies[0]))
+	assert.True(t, isError(replies[0].wire()))
 	assert.True(t, target.Authorize(hotline.AccessDownloadFile))
 	assert.Equal(t, "editable", target.GetAccount().Login)
 	assert.Equal(t, account.Access, am.Get("editable").Access)

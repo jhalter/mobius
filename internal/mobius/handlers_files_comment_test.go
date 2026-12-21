@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,9 +17,9 @@ func TestHandleSetFileInfoPersistsComments(t *testing.T) {
 		for _, kind := range []string{"file", "folder"} {
 			t.Run(backend+"/"+kind, func(t *testing.T) {
 				root := t.TempDir()
-				var store hotline.FileStore = &hotline.OSFileStore{}
+				var store FileStore = &OSFileStore{}
 				if backend == "memory" {
-					store = hotline.NewMemFileStore()
+					store = NewMemFileStore()
 				}
 				name := filepath.Join(root, "source")
 				if kind == "folder" {
@@ -31,21 +31,21 @@ func TestHandleSetFileInfoPersistsComments(t *testing.T) {
 				cc.Server.FS = store
 
 				for _, comment := range []string{"saved longer comment", "short", ""} {
-					req := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+					req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 						hotline.NewField(hotline.FieldFileName, []byte("source")),
 						hotline.NewField(hotline.FieldFileComment, []byte(comment)),
 					)
 					replies := HandleSetFileInfo(cc, &req)
 					require.Len(t, replies, 1)
-					require.Equal(t, [4]byte{}, replies[0].ErrorCode)
+					require.Equal(t, uint32(0), replies[0].ErrorCode)
 
-					getReq := hotline.NewTransaction(hotline.TranGetFileInfo, cc.ID,
+					getReq := NewTransaction(hotline.TranGetFileInfo, cc.ID,
 						hotline.NewField(hotline.FieldFileName, []byte("source")),
 					)
 					replies = HandleGetFileInfo(cc, &getReq)
 					require.Len(t, replies, 1)
-					require.Equal(t, [4]byte{}, replies[0].ErrorCode)
-					assert.Equal(t, comment, string(replies[0].GetField(hotline.FieldFileComment).Data))
+					require.Equal(t, uint32(0), replies[0].ErrorCode)
+					assert.Equal(t, comment, string(replies[0].Field(hotline.FieldFileComment).Data))
 				}
 			})
 		}
@@ -68,13 +68,13 @@ func TestHandleSetFileInfoClosesCommentBeforeRename(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writer := &commentTestWriter{writeErr: tc.writeErr, closeErr: tc.closeErr}
-			store := &commentTestStore{FileStore: hotline.NewMemFileStore(), writer: writer}
+			store := &commentTestStore{FileStore: NewMemFileStore(), writer: writer}
 			source := filepath.Join(root, "source")
 			destination := filepath.Join(root, "renamed")
 			require.NoError(t, store.WriteFile(source, []byte("file content"), 0644))
 			cc := newRenameTestClient(t, root, "macintosh")
 			cc.Server.FS = store
-			req := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+			req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 				hotline.NewField(hotline.FieldFileName, []byte("source")),
 				hotline.NewField(hotline.FieldFileNewName, []byte("renamed")),
 				hotline.NewField(hotline.FieldFileComment, []byte("saved comment")),
@@ -85,8 +85,8 @@ func TestHandleSetFileInfoClosesCommentBeforeRename(t *testing.T) {
 			require.Len(t, replies, 1)
 			assert.Equal(t, 1, writer.closes, "close the writer exactly once, including after a failed write")
 			if tc.writeErr != nil || tc.closeErr != nil {
-				assert.NotEqual(t, [4]byte{}, replies[0].ErrorCode)
-				assert.Equal(t, ErrMsgSetFileInfo, string(replies[0].GetField(hotline.FieldError).Data))
+				assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
+				assert.Equal(t, ErrMsgSetFileInfo, string(replies[0].Field(hotline.FieldError).Data))
 				data, err := store.ReadFile(source)
 				require.NoError(t, err)
 				assert.Equal(t, "file content", string(data))
@@ -95,8 +95,8 @@ func TestHandleSetFileInfoClosesCommentBeforeRename(t *testing.T) {
 				return
 			}
 
-			require.Equal(t, [4]byte{}, replies[0].ErrorCode)
-			file, err := hotline.NewFile(store, destination, 0)
+			require.Equal(t, uint32(0), replies[0].ErrorCode)
+			file, err := NewFile(store, destination, 0)
 			require.NoError(t, err)
 			assert.Equal(t, "saved comment", string(file.Ffo.FlatFileInformationFork.Comment))
 			_, err = store.Stat(filepath.Join(root, ".info_source"))
@@ -106,7 +106,7 @@ func TestHandleSetFileInfoClosesCommentBeforeRename(t *testing.T) {
 }
 
 type commentTestStore struct {
-	hotline.FileStore
+	FileStore
 	writer *commentTestWriter
 }
 

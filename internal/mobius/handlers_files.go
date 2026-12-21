@@ -3,12 +3,11 @@ package mobius
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"strings"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 var fileTypeFLDR = [4]byte{0x66, 0x6c, 0x64, 0x72}
@@ -28,9 +27,9 @@ var fileTypeFLDR = [4]byte{0x66, 0x6c, 0x64, 0x72}
 //   - 208 File create date    Creation date
 //   - 209 File modify date    Modification date
 //   - 207 File size           File size
-func HandleGetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	fileName := t.GetField(hotline.FieldFileName).Data
-	filePath := t.GetField(hotline.FieldFilePath).Data
+func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
+	fileName := t.Field(hotline.FieldFileName).Data
+	filePath := t.Field(hotline.FieldFilePath).Data
 
 	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
@@ -38,8 +37,8 @@ func HandleGetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	fw, err := hotline.NewFile(cc.ReadFileStore(), fullFilePath, 0)
-	if errors.Is(err, hotline.ErrDropBoxAccess) {
+	fw, err := NewFile(cc.ReadFileStore(), fullFilePath, 0)
+	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 	if err != nil {
@@ -86,10 +85,10 @@ func HandleGetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 //   - 210 File comment   Optional
 //
 // Fields used in the reply: None
-func HandleSetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	fileName := t.GetField(hotline.FieldFileName).Data
-	filePath := t.GetField(hotline.FieldFilePath).Data
-	fileNewName := t.GetField(hotline.FieldFileNewName).Data
+func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
+	fileName := t.Field(hotline.FieldFileName).Data
+	filePath := t.Field(hotline.FieldFilePath).Data
+	fileNewName := t.Field(hotline.FieldFileNewName).Data
 
 	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
@@ -149,12 +148,12 @@ func HandleSetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 		}
 	}
 
-	hlFile, err := hotline.NewFile(cc.Server.FS, fullFilePath, 0)
+	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
 	if err != nil {
 		cc.Logger.Error("set file info: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
-	if t.GetField(hotline.FieldFileComment).Data != nil {
+	if t.Field(hotline.FieldFileComment).Data != nil {
 		switch mode := fi.Mode(); {
 		case mode.IsDir():
 			if !cc.Authorize(hotline.AccessSetFolderComment) {
@@ -166,7 +165,7 @@ func HandleSetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 			}
 		}
 
-		if err := hlFile.Ffo.FlatFileInformationFork.SetComment(t.GetField(hotline.FieldFileComment).Data); err != nil {
+		if err := hlFile.Ffo.FlatFileInformationFork.SetComment(t.Field(hotline.FieldFileComment).Data); err != nil {
 			cc.Logger.Error("set file info: set comment", "err", err)
 			return cc.NewErrReply(t, ErrMsgSetFileInfo)
 		}
@@ -175,7 +174,7 @@ func HandleSetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 			cc.Logger.Error("set file info: open info fork writer", "err", err)
 			return cc.NewErrReply(t, ErrMsgSetFileInfo)
 		}
-		_, err = io.Copy(w, &hlFile.Ffo.FlatFileInformationFork)
+		_, err = writeBinary(w, hlFile.Ffo.FlatFileInformationFork)
 		// Close commits buffered writes and completes object-store uploads before any rename.
 		if err = errors.Join(err, w.Close()); err != nil {
 			cc.Logger.Error("set file info: write info fork", "err", err)
@@ -226,9 +225,9 @@ func HandleSetFileInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []ho
 //   - 202 File path  Required
 //
 // Fields used in the reply: None
-func HandleDeleteFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	fileName := t.GetField(hotline.FieldFileName).Data
-	filePath := t.GetField(hotline.FieldFilePath).Data
+func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
+	fileName := t.Field(hotline.FieldFileName).Data
+	filePath := t.Field(hotline.FieldFilePath).Data
 
 	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
@@ -239,7 +238,7 @@ func HandleDeleteFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
-	hlFile, err := hotline.NewFile(cc.Server.FS, fullFilePath, 0)
+	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
 	if err != nil {
 		cc.Logger.Error("delete file: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -278,10 +277,10 @@ func HandleDeleteFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 //   - 212 File new path  Required - Destination path
 //
 // Fields used in the reply: None
-func HandleMoveFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	fileName := string(t.GetField(hotline.FieldFileName).Data)
+func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
+	fileName := string(t.Field(hotline.FieldFileName).Data)
 
-	filePath, err := hotline.ReadItemPath(cc.FileRoot(), t.GetField(hotline.FieldFilePath).Data, t.GetField(hotline.FieldFileName).Data, cc.TextDecoder())
+	filePath, err := hotline.ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("move file: read source path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -290,7 +289,7 @@ func HandleMoveFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
-	fileNewPath, err := hotline.ReadPath(cc.FileRoot(), t.GetField(hotline.FieldFileNewPath).Data, nil, cc.TextDecoder())
+	fileNewPath, err := hotline.ReadPath(cc.FileRoot(), t.Field(hotline.FieldFileNewPath).Data, nil, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("move file: read destination path", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -298,7 +297,7 @@ func HandleMoveFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 
 	cc.Logger.Info("Move file", "src", filePath+"/"+fileName, "dst", fileNewPath+"/"+fileName)
 
-	hlFile, err := hotline.NewFile(cc.Server.FS, filePath, 0)
+	hlFile, err := NewFile(cc.Server.FS, filePath, 0)
 	if err != nil {
 		cc.Logger.Error("move file: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
@@ -338,12 +337,12 @@ func HandleMoveFile(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 
 // checkFileDestination checks every destination before any mutations, including
 // partial uploads and forks that may exist without a completed data file.
-func checkFileDestination(store hotline.FileStore, directory, name string) error {
+func checkFileDestination(store FileStore, directory, name string) error {
 	for _, entry := range []string{
 		name,
-		name + hotline.IncompleteFileSuffix,
-		fmt.Sprintf(hotline.RsrcForkNameTemplate, name),
-		fmt.Sprintf(hotline.InfoForkNameTemplate, name),
+		name + IncompleteFileSuffix,
+		fmt.Sprintf(RsrcForkNameTemplate, name),
+		fmt.Sprintf(InfoForkNameTemplate, name),
 	} {
 		destination := path.Join(directory, entry)
 		_, err := store.Stat(destination)
@@ -373,11 +372,11 @@ func checkFileDestination(store hotline.FileStore, directory, name string) error
 //   - 202 File path  Optional
 //
 // Fields used in the reply: None
-func HandleNewFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleNewFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessCreateFolder) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateFolders)
 	}
-	newFolderPath, err := hotline.ReadItemPath(cc.FileRoot(), t.GetField(hotline.FieldFilePath).Data, t.GetField(hotline.FieldFileName).Data, cc.TextDecoder())
+	newFolderPath, err := hotline.ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("new folder: read path", "err", err)
 		return cc.NewErrReply(t, ErrMsgCreateFolder)
@@ -406,10 +405,10 @@ func HandleNewFolder(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotl
 //
 // Fields used in the reply:
 //   - 200 File name with info  Repeated - File information for each item
-func HandleGetFileNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fullPath, err := hotline.ReadPath(
 		cc.FileRoot(),
-		t.GetField(hotline.FieldFilePath).Data,
+		t.Field(hotline.FieldFilePath).Data,
 		nil,
 		cc.TextDecoder(),
 	)
@@ -418,8 +417,8 @@ func HandleGetFileNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 		return cc.NewErrReply(t, "Cannot get file list.")
 	}
 
-	fileNames, err := hotline.GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.Config.IgnoreFiles, cc.TextEncoder(), cc.Logger)
-	if errors.Is(err, hotline.ErrDropBoxAccess) {
+	fileNames, err := GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.Config.IgnoreFiles, cc.TextEncoder(), cc.Logger)
+	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 	if err != nil {
@@ -454,13 +453,13 @@ func HandleGetFileNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 //   - 212 File new path  Required - Destination path
 //
 // Fields used in the reply: None
-func HandleMakeAlias(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessMakeAlias) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedMakeAliases)
 	}
-	fileName := t.GetField(hotline.FieldFileName).Data
-	filePath := t.GetField(hotline.FieldFilePath).Data
-	fileNewPath := t.GetField(hotline.FieldFileNewPath).Data
+	fileName := t.Field(hotline.FieldFileName).Data
+	filePath := t.Field(hotline.FieldFilePath).Data
+	fileNewPath := t.Field(hotline.FieldFileNewPath).Data
 
 	fullFilePath, err := hotline.ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {

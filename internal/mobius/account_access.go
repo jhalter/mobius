@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // holdsAll reports whether the client holds every permission set in access. Account
 // maintenance must never let a client act beyond its own permissions: it may not grant an
 // access bit it lacks, nor change or delete an account that has one.
-func holdsAll(cc *hotline.ClientConn, access hotline.AccessBitmap) bool {
+func holdsAll(cc *ClientConn, access hotline.AccessBitmap) bool {
 	var own hotline.AccessBitmap
 	copy(own[:], cc.AccessBytes())
 

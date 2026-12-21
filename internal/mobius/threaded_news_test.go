@@ -2,14 +2,12 @@ package mobius
 
 import (
 	"encoding/binary"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -22,35 +20,35 @@ import (
 func newTestThreadedNews(t *testing.T) *ThreadedNewsYAML {
 	t.Helper()
 
-	tn := hotline.ThreadedNews{
-		Categories: map[string]hotline.NewsCategoryListData15{
+	tn := ThreadedNews{
+		Categories: map[string]NewsGrouping{
 			"General": {
 				Name: "General",
-				Type: hotline.NewsCategory,
-				Articles: map[uint32]*hotline.NewsArtData{
+				Type: newsCategory,
+				Articles: map[uint32]*NewsArticle{
 					1: {
 						Title:  "Welcome",
 						Poster: "admin",
 						Data:   "Hello world",
 					},
 				},
-				SubCats: make(map[string]hotline.NewsCategoryListData15),
+				SubCats: make(map[string]NewsGrouping),
 			},
 			"Archive": {
 				Name: "Archive",
-				Type: hotline.NewsBundle,
-				SubCats: map[string]hotline.NewsCategoryListData15{
+				Type: newsBundle,
+				SubCats: map[string]NewsGrouping{
 					"Old News": {
 						Name: "Old News",
-						Type: hotline.NewsCategory,
-						Articles: map[uint32]*hotline.NewsArtData{
+						Type: newsCategory,
+						Articles: map[uint32]*NewsArticle{
 							1: {
 								Title:  "Legacy Post",
 								Poster: "olduser",
 								Data:   "Old content",
 							},
 						},
-						SubCats: make(map[string]hotline.NewsCategoryListData15),
+						SubCats: make(map[string]NewsGrouping),
 					},
 				},
 			},
@@ -98,13 +96,13 @@ func TestThreadedNewsYAML_NewsItem(t *testing.T) {
 	t.Run("retrieves top-level item", func(t *testing.T) {
 		item := tn.NewsItem([]string{"General"})
 		assert.Equal(t, "General", item.Name)
-		assert.Equal(t, hotline.NewsCategory, item.Type)
+		assert.Equal(t, newsCategory, item.Type)
 	})
 
 	t.Run("retrieves nested item", func(t *testing.T) {
 		item := tn.NewsItem([]string{"Archive", "Old News"})
 		assert.Equal(t, "Old News", item.Name)
-		assert.Equal(t, hotline.NewsCategory, item.Type)
+		assert.Equal(t, newsCategory, item.Type)
 	})
 }
 
@@ -153,10 +151,10 @@ func TestThreadedNewsYAML_PostArticle(t *testing.T) {
 		tn := newTestThreadedNews(t)
 
 		// Create a new empty category first.
-		err := tn.CreateGrouping(nil, "Fresh", hotline.NewsCategory)
+		err := tn.CreateGrouping(nil, "Fresh", newsCategory)
 		require.NoError(t, err)
 
-		article := hotline.NewsArtData{
+		article := NewsArticle{
 			Title:  "First Post",
 			Poster: "user1",
 			Data:   "Content here",
@@ -181,7 +179,7 @@ func TestThreadedNewsYAML_PostArticle(t *testing.T) {
 		tn := newTestThreadedNews(t)
 
 		// General already has article 1. Post a second one.
-		article := hotline.NewsArtData{
+		article := NewsArticle{
 			Title:  "Second Post",
 			Poster: "user2",
 			Data:   "More content",
@@ -209,7 +207,7 @@ func TestThreadedNewsYAML_PostArticle(t *testing.T) {
 		tn := newTestThreadedNews(t)
 
 		// Post a reply to article 1 in General.
-		reply := hotline.NewsArtData{
+		reply := NewsArticle{
 			Title:  "Reply",
 			Poster: "replier",
 			Data:   "I agree",
@@ -234,7 +232,7 @@ func TestThreadedNewsYAML_PostArticle(t *testing.T) {
 
 	t.Run("returns error for empty news path", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
-		err := tn.PostArticle(nil, 0, hotline.NewsArtData{})
+		err := tn.PostArticle(nil, 0, NewsArticle{})
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "invalid news path")
 	})
@@ -271,7 +269,7 @@ func TestThreadedNewsYAML_CreateGrouping(t *testing.T) {
 	t.Run("creates a new top-level bundle", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
 
-		err := tn.CreateGrouping(nil, "NewBundle", hotline.NewsBundle)
+		err := tn.CreateGrouping(nil, "NewBundle", newsBundle)
 		require.NoError(t, err)
 
 		cats := tn.GetCategories(nil)
@@ -283,7 +281,7 @@ func TestThreadedNewsYAML_CreateGrouping(t *testing.T) {
 
 		// Verify the type.
 		item := tn.NewsItem([]string{"NewBundle"})
-		assert.Equal(t, hotline.NewsBundle, item.Type)
+		assert.Equal(t, newsBundle, item.Type)
 
 		// Verify persistence.
 		require.NoError(t, tn.Reload())
@@ -294,7 +292,7 @@ func TestThreadedNewsYAML_CreateGrouping(t *testing.T) {
 	t.Run("creates a nested category inside a bundle", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
 
-		err := tn.CreateGrouping([]string{"Archive"}, "Recent", hotline.NewsCategory)
+		err := tn.CreateGrouping([]string{"Archive"}, "Recent", newsCategory)
 		require.NoError(t, err)
 
 		cats := tn.GetCategories([]string{"Archive"})
@@ -306,13 +304,13 @@ func TestThreadedNewsYAML_CreateGrouping(t *testing.T) {
 		assert.Contains(t, names, "Old News")
 
 		item := tn.NewsItem([]string{"Archive", "Recent"})
-		assert.Equal(t, hotline.NewsCategory, item.Type)
+		assert.Equal(t, newsCategory, item.Type)
 	})
 }
 
 func TestThreadedNewsYAML_CreateGroupingRejectsDuplicates(t *testing.T) {
 	for _, existingPath := range [][]string{{"General"}, {"Archive"}, {"Archive", "Old News"}} {
-		for typeName, newType := range map[string][2]byte{"category": hotline.NewsCategory, "bundle": hotline.NewsBundle} {
+		for typeName, newType := range map[string][2]byte{"category": newsCategory, "bundle": newsBundle} {
 			t.Run(filepath.Join(existingPath...)+"/"+typeName, func(t *testing.T) {
 				tn := newTestThreadedNews(t)
 				beforeDisk, err := os.ReadFile(tn.filePath)
@@ -418,7 +416,7 @@ func TestThreadedNewsYAML_PostArticleRefusesNonCategories(t *testing.T) {
 			tn := newTestThreadedNews(t)
 			before := readNewsFile(t, tn)
 
-			err := tn.PostArticle(tt.path, 0, hotline.NewsArtData{Title: "junk", Poster: "guest"})
+			err := tn.PostArticle(tt.path, 0, NewsArticle{Title: "junk", Poster: "guest"})
 			require.ErrorIs(t, err, errNotNewsCategory)
 
 			assert.Equal(t, before, readNewsFile(t, tn), "a refused post must not rewrite the news file")
@@ -435,7 +433,7 @@ func TestThreadedNewsYAML_PostArticleRefusesReplyToMissingParent(t *testing.T) {
 	tn := newTestThreadedNews(t)
 	before := readNewsFile(t, tn)
 
-	err := tn.PostArticle([]string{"General"}, 99, hotline.NewsArtData{Title: "Reply", Poster: "guest"})
+	err := tn.PostArticle([]string{"General"}, 99, NewsArticle{Title: "Reply", Poster: "guest"})
 	require.Error(t, err)
 
 	assert.Equal(t, before, readNewsFile(t, tn))
@@ -445,7 +443,7 @@ func TestThreadedNewsYAML_PostArticleRefusesReplyToMissingParent(t *testing.T) {
 
 func TestThreadedNewsYAML_PostArticleRefusesLongTitleOrPoster(t *testing.T) {
 	long := strings.Repeat("x", maxNewsStringBytes+1)
-	for _, article := range []hotline.NewsArtData{
+	for _, article := range []NewsArticle{
 		{Title: long, Poster: "guest"},
 		{Title: "title", Poster: long},
 	} {
@@ -461,7 +459,7 @@ func TestThreadedNewsYAML_PostArticleRefusesLongTitleOrPoster(t *testing.T) {
 	t.Run("255 bytes is allowed", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
 		limit := strings.Repeat("x", maxNewsStringBytes)
-		require.NoError(t, tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: limit, Poster: limit}))
+		require.NoError(t, tn.PostArticle([]string{"General"}, 0, NewsArticle{Title: limit, Poster: limit}))
 
 		list, err := tn.ListArticles([]string{"General"})
 		require.NoError(t, err)
@@ -477,7 +475,7 @@ func TestThreadedNewsYAML_PostArticleRefusesListOverLimit(t *testing.T) {
 	var err error
 	posted := 0
 	for ; posted < 200; posted++ {
-		err = tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: long, Poster: long})
+		err = tn.PostArticle([]string{"General"}, 0, NewsArticle{Title: long, Poster: long})
 		if err != nil {
 			break
 		}
@@ -486,13 +484,13 @@ func TestThreadedNewsYAML_PostArticleRefusesListOverLimit(t *testing.T) {
 	require.Greater(t, posted, 100)
 
 	before := readNewsFile(t, tn)
-	require.ErrorIs(t, tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: long, Poster: long}), errNewsArticleListTooLarge)
+	require.ErrorIs(t, tn.PostArticle([]string{"General"}, 0, NewsArticle{Title: long, Poster: long}), errNewsArticleListTooLarge)
 	assert.Equal(t, before, readNewsFile(t, tn), "a refused post must not rewrite the news file")
 
 	list, err := tn.ListArticles([]string{"General"})
 	require.NoError(t, err)
 	assert.Equal(t, posted+1, list.Count)
-	encoded, err := io.ReadAll(&list)
+	encoded, err := list.MarshalBinary()
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(encoded), math.MaxUint16)
 
@@ -502,7 +500,7 @@ func TestThreadedNewsYAML_PostArticleRefusesListOverLimit(t *testing.T) {
 	assert.Equal(t, [4]byte{}, last.NextArt)
 
 	// A short post still fits in the remaining space.
-	require.NoError(t, tn.PostArticle([]string{"General"}, 0, hotline.NewsArtData{Title: "t", Poster: "p"}))
+	require.NoError(t, tn.PostArticle([]string{"General"}, 0, NewsArticle{Title: "t", Poster: "p"}))
 }
 
 func TestThreadedNewsYAML_DeleteArticleRefusesMissingTargets(t *testing.T) {
@@ -562,7 +560,7 @@ func TestThreadedNewsYAML_CreateGroupingRefusesBadParentsAndNames(t *testing.T) 
 		{name: "name over 255 bytes", path: []string{"Archive"}, item: strings.Repeat("n", maxNewsStringBytes+1), wantErr: errNewsItemName},
 	}
 	for _, tt := range tests {
-		for typeName, newType := range map[string][2]byte{"category": hotline.NewsCategory, "bundle": hotline.NewsBundle} {
+		for typeName, newType := range map[string][2]byte{"category": newsCategory, "bundle": newsBundle} {
 			t.Run(tt.name+"/"+typeName, func(t *testing.T) {
 				tn := newTestThreadedNews(t)
 				beforeMemory, beforeDisk := newsSnapshot(t, tn)
@@ -581,17 +579,17 @@ func TestThreadedNewsYAML_CreateGroupingAllowed(t *testing.T) {
 	t.Run("name of exactly 255 bytes", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
 		name := strings.Repeat("n", maxNewsStringBytes)
-		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, name, hotline.NewsCategory))
+		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, name, newsCategory))
 		require.NoError(t, tn.Reload())
-		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"Archive", name}).Type)
+		assert.Equal(t, newsCategory, tn.NewsItem([]string{"Archive", name}).Type)
 	})
 
 	t.Run("bundle inside a bundle, then a category inside that", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
-		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, "Years", hotline.NewsBundle))
-		require.NoError(t, tn.CreateGrouping([]string{"Archive", "Years"}, "2026", hotline.NewsCategory))
+		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, "Years", newsBundle))
+		require.NoError(t, tn.CreateGrouping([]string{"Archive", "Years"}, "2026", newsCategory))
 		require.NoError(t, tn.Reload())
-		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"Archive", "Years", "2026"}).Type)
+		assert.Equal(t, newsCategory, tn.NewsItem([]string{"Archive", "Years", "2026"}).Type)
 	})
 
 	t.Run("bundle saved without a SubCats map", func(t *testing.T) {
@@ -599,8 +597,8 @@ func TestThreadedNewsYAML_CreateGroupingAllowed(t *testing.T) {
 		bundle := tn.ThreadedNews.Categories["Archive"]
 		bundle.SubCats = nil
 		tn.ThreadedNews.Categories["Archive"] = bundle
-		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, "Recent", hotline.NewsCategory))
-		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"Archive", "Recent"}).Type)
+		require.NoError(t, tn.CreateGrouping([]string{"Archive"}, "Recent", newsCategory))
+		assert.Equal(t, newsCategory, tn.NewsItem([]string{"Archive", "Recent"}).Type)
 	})
 
 	t.Run("top level of an empty news file", func(t *testing.T) {
@@ -608,8 +606,8 @@ func TestThreadedNewsYAML_CreateGroupingAllowed(t *testing.T) {
 		require.NoError(t, os.WriteFile(fp, []byte("Categories:\n"), 0644))
 		tn, err := NewThreadedNewsYAML(fp)
 		require.NoError(t, err)
-		require.NoError(t, tn.CreateGrouping(nil, "First", hotline.NewsCategory))
-		assert.Equal(t, hotline.NewsCategory, tn.NewsItem([]string{"First"}).Type)
+		require.NoError(t, tn.CreateGrouping(nil, "First", newsCategory))
+		assert.Equal(t, newsCategory, tn.NewsItem([]string{"First"}).Type)
 	})
 }
 
@@ -657,7 +655,7 @@ func TestThreadedNewsYAML_GroupingChangesRollBackWhenWriteFails(t *testing.T) {
 		tn := unwritable(t)
 		before, err := yaml.Marshal(tn.ThreadedNews)
 		require.NoError(t, err)
-		require.Error(t, tn.CreateGrouping([]string{"Archive"}, "Recent", hotline.NewsCategory))
+		require.Error(t, tn.CreateGrouping([]string{"Archive"}, "Recent", newsCategory))
 		after, err := yaml.Marshal(tn.ThreadedNews)
 		require.NoError(t, err)
 		assert.Equal(t, before, after)

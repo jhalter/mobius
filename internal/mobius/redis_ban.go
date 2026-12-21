@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -30,11 +29,11 @@ func (r *RedisBanMgr) Add(ip string, until *time.Time) error {
 
 	if until == nil {
 		// Permanent ban - add to the permanent ban set
-		return r.client.SAdd(ctx, hotline.RedisKeyBannedIPs, ip).Err()
+		return r.client.SAdd(ctx, RedisKeyBannedIPs, ip).Err()
 	}
 
 	// Temporary ban - use a separate key with expiration
-	tempKey := hotline.RedisKeyTempBannedIPs + ip
+	tempKey := RedisKeyTempBannedIPs + ip
 	duration := time.Until(*until)
 	if duration <= 0 {
 		// Already expired, don't add the ban
@@ -50,7 +49,7 @@ func (r *RedisBanMgr) IsBanned(ip string) (bool, *time.Time) {
 	ctx := context.Background()
 
 	// Check permanent ban first
-	banned, err := r.client.SIsMember(ctx, hotline.RedisKeyBannedIPs, ip).Result()
+	banned, err := r.client.SIsMember(ctx, RedisKeyBannedIPs, ip).Result()
 	if err != nil {
 		r.logger.Error("Redis error checking IP ban, denying access (fail-safe)", "ip", ip, "err", err)
 		return true, nil // Fail-safe: deny access on error
@@ -60,7 +59,7 @@ func (r *RedisBanMgr) IsBanned(ip string) (bool, *time.Time) {
 	}
 
 	// Check temporary ban
-	tempKey := hotline.RedisKeyTempBannedIPs + ip
+	tempKey := RedisKeyTempBannedIPs + ip
 	exists, err := r.client.Exists(ctx, tempKey).Result()
 	if err != nil {
 		r.logger.Error("Redis error checking temp IP ban, denying access (fail-safe)", "ip", ip, "err", err)
@@ -87,8 +86,8 @@ func (r *RedisBanMgr) UnbanIP(ip string) error {
 	ctx := context.Background()
 
 	pipe := r.client.Pipeline()
-	pipe.SRem(ctx, hotline.RedisKeyBannedIPs, ip)
-	pipe.Del(ctx, hotline.RedisKeyTempBannedIPs+ip)
+	pipe.SRem(ctx, RedisKeyBannedIPs, ip)
+	pipe.Del(ctx, RedisKeyTempBannedIPs+ip)
 
 	_, err := pipe.Exec(ctx)
 	return err
@@ -97,20 +96,20 @@ func (r *RedisBanMgr) UnbanIP(ip string) error {
 // BanUsername adds a username to the banned users set
 func (r *RedisBanMgr) BanUsername(username string) error {
 	ctx := context.Background()
-	return r.client.SAdd(ctx, hotline.RedisKeyBannedUsers, username).Err()
+	return r.client.SAdd(ctx, RedisKeyBannedUsers, username).Err()
 }
 
 // UnbanUsername removes a username from the banned users set
 func (r *RedisBanMgr) UnbanUsername(username string) error {
 	ctx := context.Background()
-	return r.client.SRem(ctx, hotline.RedisKeyBannedUsers, username).Err()
+	return r.client.SRem(ctx, RedisKeyBannedUsers, username).Err()
 }
 
 // IsUsernameBanned checks if a username is banned
 // On Redis errors, logs the error and returns true (fail-safe: deny access)
 func (r *RedisBanMgr) IsUsernameBanned(username string) bool {
 	ctx := context.Background()
-	banned, err := r.client.SIsMember(ctx, hotline.RedisKeyBannedUsers, username).Result()
+	banned, err := r.client.SIsMember(ctx, RedisKeyBannedUsers, username).Result()
 	if err != nil {
 		r.logger.Error("Redis error checking username ban, denying access (fail-safe)", "username", username, "err", err)
 		return true // Fail-safe: deny access on error
@@ -121,20 +120,20 @@ func (r *RedisBanMgr) IsUsernameBanned(username string) bool {
 // BanNickname adds a nickname to the banned nicknames set
 func (r *RedisBanMgr) BanNickname(nickname string) error {
 	ctx := context.Background()
-	return r.client.SAdd(ctx, hotline.RedisKeyBannedNicknames, nickname).Err()
+	return r.client.SAdd(ctx, RedisKeyBannedNicknames, nickname).Err()
 }
 
 // UnbanNickname removes a nickname from the banned nicknames set
 func (r *RedisBanMgr) UnbanNickname(nickname string) error {
 	ctx := context.Background()
-	return r.client.SRem(ctx, hotline.RedisKeyBannedNicknames, nickname).Err()
+	return r.client.SRem(ctx, RedisKeyBannedNicknames, nickname).Err()
 }
 
 // IsNicknameBanned checks if a nickname is banned
 // On Redis errors, logs the error and returns true (fail-safe: deny access)
 func (r *RedisBanMgr) IsNicknameBanned(nickname string) bool {
 	ctx := context.Background()
-	banned, err := r.client.SIsMember(ctx, hotline.RedisKeyBannedNicknames, nickname).Result()
+	banned, err := r.client.SIsMember(ctx, RedisKeyBannedNicknames, nickname).Result()
 	if err != nil {
 		r.logger.Error("Redis error checking nickname ban, denying access (fail-safe)", "nickname", nickname, "err", err)
 		return true // Fail-safe: deny access on error
@@ -147,7 +146,7 @@ func (r *RedisBanMgr) ListBannedIPs() ([]string, error) {
 	ctx := context.Background()
 
 	// Get permanent bans
-	permanentIPs, err := r.client.SMembers(ctx, hotline.RedisKeyBannedIPs).Result()
+	permanentIPs, err := r.client.SMembers(ctx, RedisKeyBannedIPs).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -157,12 +156,12 @@ func (r *RedisBanMgr) ListBannedIPs() ([]string, error) {
 	var cursor uint64
 	for {
 		var keys []string
-		keys, cursor, err = r.client.Scan(ctx, cursor, hotline.RedisKeyTempBannedIPs+"*", 100).Result()
+		keys, cursor, err = r.client.Scan(ctx, cursor, RedisKeyTempBannedIPs+"*", 100).Result()
 		if err != nil {
 			return nil, err
 		}
 		for _, key := range keys {
-			ip := strings.TrimPrefix(key, hotline.RedisKeyTempBannedIPs)
+			ip := strings.TrimPrefix(key, RedisKeyTempBannedIPs)
 			tempIPs = append(tempIPs, ip)
 		}
 		if cursor == 0 {
@@ -187,14 +186,14 @@ func (r *RedisBanMgr) ListBannedIPs() ([]string, error) {
 // ListBannedUsernames returns all banned usernames
 func (r *RedisBanMgr) ListBannedUsernames() ([]string, error) {
 	ctx := context.Background()
-	return r.client.SMembers(ctx, hotline.RedisKeyBannedUsers).Result()
+	return r.client.SMembers(ctx, RedisKeyBannedUsers).Result()
 }
 
 // ListBannedNicknames returns all banned nicknames
 func (r *RedisBanMgr) ListBannedNicknames() ([]string, error) {
 	ctx := context.Background()
-	return r.client.SMembers(ctx, hotline.RedisKeyBannedNicknames).Result()
+	return r.client.SMembers(ctx, RedisKeyBannedNicknames).Result()
 }
 
 // Ensure RedisBanMgr implements the BanMgr interface
-var _ hotline.BanMgr = (*RedisBanMgr)(nil)
+var _ BanMgr = (*RedisBanMgr)(nil)

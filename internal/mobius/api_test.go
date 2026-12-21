@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -143,14 +143,14 @@ func (m *mockBanMgr) ListBannedNicknames() ([]string, error) {
 }
 
 type mockClientMgr struct {
-	clients []*hotline.ClientConn
+	clients []*ClientConn
 }
 
-func (m *mockClientMgr) List() []*hotline.ClientConn {
+func (m *mockClientMgr) List() []*ClientConn {
 	return m.clients
 }
 
-func (m *mockClientMgr) Get(id hotline.ClientID) *hotline.ClientConn {
+func (m *mockClientMgr) Get(id hotline.ClientID) *ClientConn {
 	for _, c := range m.clients {
 		if c.ID == id {
 			return c
@@ -159,7 +159,7 @@ func (m *mockClientMgr) Get(id hotline.ClientID) *hotline.ClientConn {
 	return nil
 }
 
-func (m *mockClientMgr) Add(cc *hotline.ClientConn) {
+func (m *mockClientMgr) Add(cc *ClientConn) {
 	m.clients = append(m.clients, cc)
 }
 
@@ -173,15 +173,15 @@ func (m *mockClientMgr) Delete(id hotline.ClientID) {
 }
 
 type mockCounter struct {
-	vals hotline.StatValues
+	vals StatValues
 }
 
-func (m *mockCounter) Increment(_ ...hotline.StatKey) {}
-func (m *mockCounter) Decrement(_ ...hotline.StatKey) {}
-func (m *mockCounter) Set(_ hotline.StatKey, _ int)   {}
-func (m *mockCounter) Max(_ hotline.StatKey, _ int)   {}
-func (m *mockCounter) Get(_ hotline.StatKey) int      { return 0 }
-func (m *mockCounter) Values() hotline.StatValues     { return m.vals }
+func (m *mockCounter) Increment(_ ...StatKey) {}
+func (m *mockCounter) Decrement(_ ...StatKey) {}
+func (m *mockCounter) Set(_ StatKey, _ int)   {}
+func (m *mockCounter) Max(_ StatKey, _ int)   {}
+func (m *mockCounter) Get(_ StatKey) int      { return 0 }
+func (m *mockCounter) Values() StatValues     { return m.vals }
 
 // --- Test helper ---
 
@@ -192,7 +192,7 @@ func newTestAPIServer(t *testing.T, apiKey string) (*APIServer, *mockBanMgr, *mo
 	clientMgr := &mockClientMgr{}
 	counter := &mockCounter{}
 
-	hlServer := &hotline.Server{
+	hlServer := &Server{
 		BanList:   banMgr,
 		ClientMgr: clientMgr,
 		Stats:     counter,
@@ -231,7 +231,7 @@ func newTestAPIServerWithReload(t *testing.T, apiKey string) (*APIServer, *bool)
 	clientMgr := &mockClientMgr{}
 	counter := &mockCounter{}
 
-	hlServer := &hotline.Server{
+	hlServer := &Server{
 		BanList:   banMgr,
 		ClientMgr: clientMgr,
 		Stats:     counter,
@@ -306,18 +306,18 @@ func TestOnlineHandler(t *testing.T) {
 	t.Run("returns JSON list of online users", func(t *testing.T) {
 		srv, _, clientMgr, _ := newTestAPIServer(t, "")
 
-		clientMgr.clients = []*hotline.ClientConn{
+		clientMgr.clients = []*ClientConn{
 			{
-				ID:         hotline.ClientID{0, 1},
+				ID:         hotline.ClientID(1),
 				RemoteAddr: "192.168.1.1:12345",
 				UserName:   []byte("nick1"),
-				Account:    &hotline.Account{Login: "user1"},
+				Account:    &Account{Login: "user1"},
 			},
 			{
-				ID:         hotline.ClientID{0, 2},
+				ID:         hotline.ClientID(2),
 				RemoteAddr: "10.0.0.1:54321",
 				UserName:   []byte("nick2"),
-				Account:    &hotline.Account{Login: "user2"},
+				Account:    &Account{Login: "user2"},
 			},
 		}
 
@@ -646,7 +646,7 @@ func TestShutdownHandler(t *testing.T) {
 func TestRenderStats(t *testing.T) {
 	t.Run("returns JSON stats", func(t *testing.T) {
 		srv, _, _, counter := newTestAPIServer(t, "")
-		counter.vals = hotline.StatValues{
+		counter.vals = StatValues{
 			CurrentlyConnected: 42,
 			DownloadCounter:    10,
 		}

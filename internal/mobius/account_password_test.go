@@ -2,10 +2,9 @@ package mobius
 
 import (
 	"encoding/binary"
-	"io"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -20,8 +19,8 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 	for _, bit := range []int{hotline.AccessModifyUser, hotline.AccessOpenUser, hotline.AccessNoAgreement} {
 		modAccess.Set(bit)
 	}
-	require.NoError(t, s.srv.AccountManager.Create(*hotline.NewAccount("mod", "Moderator", string(hotline.EncodeString([]byte("mod-pw"))), modAccess)))
-	require.NoError(t, s.srv.AccountManager.Create(*hotline.NewAccount("target", "Target", string(hotline.EncodeString([]byte("secret"))), hotline.AccessBitmap{})))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mod", "Moderator", string(hotline.EncodeString([]byte("mod-pw"))), modAccess)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("target", "Target", string(hotline.EncodeString([]byte("secret"))), hotline.AccessBitmap{})))
 	mod := connectE2E(t, s.addr, "mod", "mod-pw")
 
 	passwordIs := func(password string) bool {
@@ -31,7 +30,7 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 
 	reply := mod.roundTrip(newReq(hotline.TranGetUser, hotline.NewField(hotline.FieldUserLogin, []byte("target"))))
 	require.False(t, isError(reply))
-	placeholder := reply.GetField(hotline.FieldUserPassword).Data
+	placeholder := reply.Field(hotline.FieldUserPassword).Data
 	require.Equal(t, []byte(passwordPlaceholder), placeholder)
 
 	t.Run("SetUser", func(t *testing.T) {
@@ -55,7 +54,7 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 		}
 		block := binary.BigEndian.AppendUint16(nil, uint16(len(fields)))
 		for _, f := range fields {
-			encoded, err := io.ReadAll(&f)
+			encoded, err := f.MarshalBinary()
 			require.NoError(t, err)
 			block = append(block, encoded...)
 		}

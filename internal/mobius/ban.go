@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
 	"gopkg.in/yaml.v3"
 )
 
@@ -299,4 +298,38 @@ func (bf *BanFile) ListBannedNicknames() ([]string, error) {
 }
 
 // Ensure BanFile implements the BanMgr interface
-var _ hotline.BanMgr = (*BanFile)(nil)
+var _ BanMgr = (*BanFile)(nil)
+
+// BanDuration is the length of time for temporary bans.
+const BanDuration = 30 * time.Minute
+
+// Redis key constants for ban management
+const (
+	RedisKeyBannedIPs       = "mobius:banned:ips"
+	RedisKeyBannedUsers     = "mobius:banned:users"
+	RedisKeyBannedNicknames = "mobius:banned:nicknames"
+	RedisKeyTempBannedIPs   = "mobius:temp_banned:ips:"
+)
+
+type BanMgr interface {
+	Add(ip string, until *time.Time) error
+	IsBanned(ip string) (bool, *time.Time)
+
+	// IP banning
+	UnbanIP(ip string) error
+
+	// Username banning
+	BanUsername(username string) error
+	UnbanUsername(username string) error
+	IsUsernameBanned(username string) bool
+
+	// Nickname banning
+	BanNickname(nickname string) error
+	UnbanNickname(nickname string) error
+	IsNicknameBanned(nickname string) bool
+
+	// List operations
+	ListBannedIPs() ([]string, error)
+	ListBannedUsernames() ([]string, error)
+	ListBannedNicknames() ([]string, error)
+}

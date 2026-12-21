@@ -1,6 +1,0 @@
-Name: Halcyon's Test Server
-Description: Experimental Hotline server
-FileRoot: conFiles/
-EnableTrackerRegistration: false
-Trackers: 
-  - hltracker.com:5499

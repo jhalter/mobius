@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/charmap"
@@ -23,7 +23,7 @@ func requestDownload(t *testing.T, c *e2eClient) [4]byte {
 	))
 	require.False(t, isError(reply))
 	var refNum [4]byte
-	copy(refNum[:], reply.GetField(hotline.FieldRefNum).Data)
+	copy(refNum[:], reply.Field(hotline.FieldRefNum).Data)
 	return refNum
 }
 
@@ -103,7 +103,7 @@ func TestE2E_TransferReferenceNumbers(t *testing.T) {
 		admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 		victimID := findUserID(t, admin.roundTrip(newReq(hotline.TranGetUserNameList)), "victim")
 		// The e2e dispatcher has no handler for this reply type, so send without waiting for it.
-		require.NoError(t, admin.client.Send(newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, victimID[:]))))
+		require.NoError(t, admin.client.Send(newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, victimID.Bytes()))))
 		waitForSessionEnd(t, s, "victim")
 
 		assert.Empty(t, downloadOverTransferPort(t, s.xferAddr, refNum))
@@ -112,11 +112,11 @@ func TestE2E_TransferReferenceNumbers(t *testing.T) {
 
 // inspectingTransferMgr calls inspect with each transfer at the moment it is registered.
 type inspectingTransferMgr struct {
-	hotline.FileTransferMgr
-	inspect func(*hotline.FileTransfer)
+	FileTransferMgr
+	inspect func(*FileTransfer)
 }
 
-func (m inspectingTransferMgr) Add(ft *hotline.FileTransfer) {
+func (m inspectingTransferMgr) Add(ft *FileTransfer) {
 	m.inspect(ft)
 	m.FileTransferMgr.Add(ft)
 }
@@ -133,38 +133,38 @@ func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 	resumeData, err := frd.BinaryMarshal()
 	require.NoError(t, err)
 
-	var registered []*hotline.FileTransfer
-	cc := &hotline.ClientConn{
-		ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-		Account:               &hotline.Account{},
-		Server: &hotline.Server{
+	var registered []*FileTransfer
+	cc := &ClientConn{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Account:               &Account{},
+		Server: &Server{
 			TextDecoder: charmap.Macintosh.NewDecoder(),
 			TextEncoder: charmap.Macintosh.NewEncoder(),
-			FS:          &hotline.OSFileStore{},
+			FS:          &OSFileStore{},
 			FileTransferMgr: inspectingTransferMgr{
-				FileTransferMgr: hotline.NewMemFileTransferMgr(),
-				inspect: func(ft *hotline.FileTransfer) {
+				FileTransferMgr: NewMemFileTransferMgr(),
+				inspect: func(ft *FileTransfer) {
 					// Copy what is visible at registration time.
 					snapshot := *ft
 					registered = append(registered, &snapshot)
 				},
 			},
-			Config: hotline.Config{
+			Config: Config{
 				FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
 			},
 		},
 	}
 	cc.Account.Access.Set(hotline.AccessDownloadFile)
 
-	tr := hotline.NewTransaction(hotline.TranDownloadFile, [2]byte{0, 1},
+	tr := hotline.NewTransaction(hotline.TranDownloadFile,
 		hotline.NewField(hotline.FieldFileName, []byte("testfile-1k")),
 		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x00}),
 		hotline.NewField(hotline.FieldFileResumeData, resumeData),
 		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}),
 	)
-	res := HandleDownloadFile(cc, &tr)
+	res := HandleDownloadFile(cc, fromWire(tr))
 	require.Len(t, res, 1)
-	require.False(t, isError(res[0]))
+	require.False(t, isError(res[0].wire()))
 
 	require.Len(t, registered, 1)
 	require.NotNil(t, registered[0].FileResumeData, "resume data is set before registration")

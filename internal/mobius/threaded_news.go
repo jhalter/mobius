@@ -9,12 +9,12 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"gopkg.in/yaml.v3"
 )
 
 type ThreadedNewsYAML struct {
-	ThreadedNews hotline.ThreadedNews
+	ThreadedNews ThreadedNews
 
 	filePath string
 
@@ -54,11 +54,11 @@ func (n *ThreadedNewsYAML) CreateGrouping(newsPath []string, name string, t [2]b
 	if _, exists := cats[name]; exists {
 		return fmt.Errorf("news item %q already exists", name)
 	}
-	cats[name] = hotline.NewsCategoryListData15{
+	cats[name] = NewsGrouping{
 		Name:     name,
 		Type:     t,
-		Articles: map[uint32]*hotline.NewsArtData{},
-		SubCats:  make(map[string]hotline.NewsCategoryListData15),
+		Articles: map[uint32]*NewsArticle{},
+		SubCats:  make(map[string]NewsGrouping),
 	}
 
 	if err := n.writeFile(); err != nil {
@@ -71,26 +71,26 @@ func (n *ThreadedNewsYAML) CreateGrouping(newsPath []string, name string, t [2]b
 
 // bundleContentsLocked returns the map of items inside the bundle at newsPath, or the top level
 // when newsPath is empty, so a new item can be added to it. The caller must hold n.mu.
-func (n *ThreadedNewsYAML) bundleContentsLocked(newsPath []string) (map[string]hotline.NewsCategoryListData15, error) {
+func (n *ThreadedNewsYAML) bundleContentsLocked(newsPath []string) (map[string]NewsGrouping, error) {
 	if len(newsPath) == 0 {
 		if n.ThreadedNews.Categories == nil {
-			n.ThreadedNews.Categories = make(map[string]hotline.NewsCategoryListData15)
+			n.ThreadedNews.Categories = make(map[string]NewsGrouping)
 		}
 		return n.ThreadedNews.Categories, nil
 	}
 	parent, name, bundle, ok := n.feedCategoryLocked(newsPath)
-	if !ok || bundle.Type != hotline.NewsBundle {
+	if !ok || bundle.Type != newsBundle {
 		return nil, errNewsParentNotBundle
 	}
 	if bundle.SubCats == nil {
-		bundle.SubCats = make(map[string]hotline.NewsCategoryListData15)
+		bundle.SubCats = make(map[string]NewsGrouping)
 		parent[name] = bundle
 	}
 	return bundle.SubCats, nil
 }
 
 // NewsItem returns the item at newsPath, or a zero value when there is none.
-func (n *ThreadedNewsYAML) NewsItem(newsPath []string) hotline.NewsCategoryListData15 {
+func (n *ThreadedNewsYAML) NewsItem(newsPath []string) NewsGrouping {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -116,11 +116,11 @@ func (n *ThreadedNewsYAML) DeleteNewsItem(newsPath []string) error {
 	return nil
 }
 
-func (n *ThreadedNewsYAML) GetArticle(newsPath []string, articleID uint32) *hotline.NewsArtData {
+func (n *ThreadedNewsYAML) GetArticle(newsPath []string, articleID uint32) *NewsArticle {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	var cat hotline.NewsCategoryListData15
+	var cat NewsGrouping
 	cats := n.ThreadedNews.Categories
 
 	for _, fp := range newsPath {
@@ -136,16 +136,16 @@ func (n *ThreadedNewsYAML) GetArticle(newsPath []string, articleID uint32) *hotl
 	return art
 }
 
-func (n *ThreadedNewsYAML) GetCategories(paths []string) []hotline.NewsCategoryListData15 {
+func (n *ThreadedNewsYAML) GetCategories(paths []string) []NewsGrouping {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	var categories []hotline.NewsCategoryListData15
+	var categories []NewsGrouping
 	for _, c := range n.getCatByPath(paths) {
 		categories = append(categories, c)
 	}
 
-	slices.SortFunc(categories, func(a, b hotline.NewsCategoryListData15) int {
+	slices.SortFunc(categories, func(a, b NewsGrouping) int {
 		return cmp.Compare(
 			a.Name,
 			b.Name,
@@ -155,7 +155,7 @@ func (n *ThreadedNewsYAML) GetCategories(paths []string) []hotline.NewsCategoryL
 	return categories
 }
 
-func (n *ThreadedNewsYAML) getCatByPath(paths []string) map[string]hotline.NewsCategoryListData15 {
+func (n *ThreadedNewsYAML) getCatByPath(paths []string) map[string]NewsGrouping {
 	cats := n.ThreadedNews.Categories
 	for _, path := range paths {
 		cats = cats[path].SubCats
@@ -172,7 +172,7 @@ var errNotNewsCategory = errors.New("news path is not an existing news category"
 // 1-byte length the article list encodes it with.
 var errNewsArticleFieldTooLong = errors.New("news article title or poster exceeds 255 bytes")
 
-func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32, article hotline.NewsArtData) error {
+func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32, article NewsArticle) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -187,13 +187,13 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 	}
 
 	cats, catName, cat, ok := n.feedCategoryLocked(newsPath)
-	if !ok || cat.Type != hotline.NewsCategory {
+	if !ok || cat.Type != newsCategory {
 		return errNotNewsCategory
 	}
 
 	// Initialize Articles map if nil (e.g., from old YAML files)
 	if cat.Articles == nil {
-		cat.Articles = make(map[uint32]*hotline.NewsArtData)
+		cat.Articles = make(map[uint32]*NewsArticle)
 	}
 
 	parentID := parentArticleID
@@ -267,7 +267,7 @@ func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, _ 
 	}
 
 	_, _, cat, ok := n.feedCategoryLocked(newsPath)
-	if !ok || cat.Type != hotline.NewsCategory {
+	if !ok || cat.Type != newsCategory {
 		return errNotNewsCategory
 	}
 
@@ -289,7 +289,7 @@ func (n *ThreadedNewsYAML) ListArticles(newsPath []string) (hotline.NewsArtListD
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	var cat hotline.NewsCategoryListData15
+	var cat NewsGrouping
 	cats := n.ThreadedNews.Categories
 
 	for _, fp := range newsPath {
@@ -297,7 +297,7 @@ func (n *ThreadedNewsYAML) ListArticles(newsPath []string) (hotline.NewsArtListD
 		cats = cats[fp].SubCats
 	}
 
-	return cat.GetNewsArtListData()
+	return cat.articleList()
 }
 
 func (n *ThreadedNewsYAML) Reload() error {
@@ -310,7 +310,7 @@ func (n *ThreadedNewsYAML) Reload() error {
 	}
 	defer func() { _ = fh.Close() }()
 
-	n.ThreadedNews = hotline.ThreadedNews{}
+	n.ThreadedNews = ThreadedNews{}
 
 	return yaml.NewDecoder(fh).Decode(&n.ThreadedNews)
 }

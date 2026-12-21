@@ -14,18 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func mustReadAll(r io.Reader) []byte {
-	b, err := io.ReadAll(r)
-	if err != nil {
-		panic(err)
-	}
-	return b
-}
 
 // readUploadedFile polls for an uploaded file to appear under the server's Files tree (the upload
 // completes asynchronously on the transfer connection) and returns its data-fork content.
@@ -43,20 +35,23 @@ func readUploadedFile(t *testing.T, s *e2eServer, name string) []byte {
 	return nil
 }
 
-func newReq(tranType [2]byte, fields ...hotline.Field) hotline.Transaction {
-	return hotline.NewTransaction(tranType, [2]byte{0, 0}, fields...)
+func newReq(tranType hotline.TranType, fields ...hotline.Field) hotline.Transaction {
+	return hotline.NewTransaction(tranType, fields...)
 }
 
 func TestE2E_Handshake(t *testing.T) {
 	s := startE2EServer(t)
 
 	t.Run("valid handshake succeeds", func(t *testing.T) {
-		c := hotline.NewClient("probe", NewTestLogger())
 		conn, err := net.DialTimeout("tcp", s.addr, 5*time.Second)
 		require.NoError(t, err)
 		defer func() { _ = conn.Close() }()
-		c.Connection = conn
-		require.NoError(t, c.Handshake())
+		_, err = conn.Write([]byte(hotline.ClientHandshake))
+		require.NoError(t, err)
+		reply := make([]byte, len(hotline.ServerHandshake))
+		_, err = io.ReadFull(conn, reply)
+		require.NoError(t, err)
+		assert.Equal(t, []byte(hotline.ServerHandshake), reply)
 	})
 
 	t.Run("garbage handshake is rejected", func(t *testing.T) {
@@ -88,15 +83,15 @@ func TestE2E_Login(t *testing.T) {
 
 	t.Run("wrong password is rejected", func(t *testing.T) {
 		c := hotline.NewClient("baduser", NewTestLogger())
-		require.NoError(t, c.Connect(s.addr, e2eAdminLogin, "wrong-password"))
+		require.NoError(t, c.Connect(t.Context(), s.addr, e2eAdminLogin, "wrong-password"))
 		// The server replies to the login with an error, then closes the connection.
-		require.NoError(t, c.Connection.SetReadDeadline(time.Now().Add(3*time.Second)))
+		require.NoError(t, c.Conn().SetReadDeadline(time.Now().Add(3*time.Second)))
 		buf := make([]byte, 512)
-		n, err := c.Connection.Read(buf)
+		n, err := c.Conn().Read(buf)
 		if err == nil {
 			// If a reply was delivered it must be an error reply.
 			var reply hotline.Transaction
-			_, werr := reply.Write(buf[:n])
+			werr := reply.UnmarshalBinary(buf[:n])
 			if werr == nil {
 				assert.True(t, isError(reply), "login with wrong password should return an error reply")
 			}
@@ -123,27 +118,27 @@ func TestE2E_Chat(t *testing.T) {
 	)))
 
 	msg := bob.waitFor(hotline.TranChatMsg)
-	got := msg.GetField(hotline.FieldData)
+	got := msg.Field(hotline.FieldData)
 	require.NotNil(t, got)
 	assert.Contains(t, string(got.Data), "hello from alice")
 }
 
 // findUserID picks the user with the given display name out of a TranGetUserNameList reply.
-func findUserID(t *testing.T, reply hotline.Transaction, name string) [2]byte {
+func findUserID(t *testing.T, reply hotline.Transaction, name string) hotline.ClientID {
 	t.Helper()
 	for _, f := range reply.Fields {
 		if f.Type != hotline.FieldUsernameWithInfo {
 			continue
 		}
 		var u hotline.User
-		_, err := u.Write(f.Data)
+		err := u.UnmarshalBinary(f.Data)
 		require.NoError(t, err)
 		if u.Name == name {
 			return u.ID
 		}
 	}
 	t.Fatalf("user %q not in user list", name)
-	return [2]byte{}
+	return 0
 }
 
 func TestE2E_PrivateChat(t *testing.T) {
@@ -161,16 +156,16 @@ func TestE2E_PrivateChat(t *testing.T) {
 
 	// Alice opens a private chat with bob; the reply carries the new chat ID.
 	invite := alice.roundTrip(newReq(hotline.TranInviteNewChat,
-		hotline.NewField(hotline.FieldUserID, bobID[:]),
+		hotline.NewField(hotline.FieldUserID, bobID.Bytes()),
 	))
 	require.False(t, isError(invite))
-	chatIDField := invite.GetField(hotline.FieldChatID)
+	chatIDField := invite.Field(hotline.FieldChatID)
 	require.NotNil(t, chatIDField)
 	chatID := chatIDField.Data
 
 	// Bob receives the invitation, carrying the same chat ID.
 	inv := bob.waitFor(hotline.TranInviteToChat)
-	require.Equal(t, chatID, inv.GetField(hotline.FieldChatID).Data)
+	require.Equal(t, chatID, inv.Field(hotline.FieldChatID).Data)
 
 	// Bob joins; the join reply lists alice as an existing member.
 	join := bob.roundTrip(newReq(hotline.TranJoinChat,
@@ -181,7 +176,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 	for _, f := range join.Fields {
 		if f.Type == hotline.FieldUsernameWithInfo {
 			var u hotline.User
-			_, err := u.Write(f.Data)
+			err := u.UnmarshalBinary(f.Data)
 			require.NoError(t, err)
 			members = append(members, u.Name)
 		}
@@ -190,7 +185,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 
 	// Alice is notified that bob joined.
 	joined := alice.waitFor(hotline.TranNotifyChatChangeUser)
-	assert.Equal(t, chatID, joined.GetField(hotline.FieldChatID).Data)
+	assert.Equal(t, chatID, joined.Field(hotline.FieldChatID).Data)
 
 	// Alice sets the subject; bob is notified.
 	require.NoError(t, alice.client.Send(newReq(hotline.TranSetChatSubject,
@@ -198,7 +193,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 		hotline.NewField(hotline.FieldChatSubject, []byte("secret plans")),
 	)))
 	subj := bob.waitFor(hotline.TranNotifyChatSubject)
-	assert.Equal(t, "secret plans", string(subj.GetField(hotline.FieldChatSubject).Data))
+	assert.Equal(t, "secret plans", string(subj.Field(hotline.FieldChatSubject).Data))
 
 	// A message sent with the chat ID goes to the room's members (including the sender's echo),
 	// tagged with the chat ID.
@@ -207,29 +202,29 @@ func TestE2E_PrivateChat(t *testing.T) {
 		hotline.NewField(hotline.FieldData, []byte("psst")),
 	)))
 	msg := bob.waitFor(hotline.TranChatMsg)
-	assert.Equal(t, chatID, msg.GetField(hotline.FieldChatID).Data)
-	assert.Contains(t, string(msg.GetField(hotline.FieldData).Data), "psst")
+	assert.Equal(t, chatID, msg.Field(hotline.FieldChatID).Data)
+	assert.Contains(t, string(msg.Field(hotline.FieldData).Data), "psst")
 	echo := alice.waitFor(hotline.TranChatMsg)
-	assert.Contains(t, string(echo.GetField(hotline.FieldData).Data), "psst")
+	assert.Contains(t, string(echo.Field(hotline.FieldData).Data), "psst")
 
 	// Bob leaves; alice is notified.
 	require.NoError(t, bob.client.Send(newReq(hotline.TranLeaveChat,
 		hotline.NewField(hotline.FieldChatID, chatID),
 	)))
 	left := alice.waitFor(hotline.TranNotifyChatDeleteUser)
-	assert.Equal(t, chatID, left.GetField(hotline.FieldChatID).Data)
+	assert.Equal(t, chatID, left.Field(hotline.FieldChatID).Data)
 
 	// A declined invitation is announced to the chat's members.
 	invite2 := alice.roundTrip(newReq(hotline.TranInviteNewChat,
-		hotline.NewField(hotline.FieldUserID, bobID[:]),
+		hotline.NewField(hotline.FieldUserID, bobID.Bytes()),
 	))
 	require.False(t, isError(invite2))
 	inv2 := bob.waitFor(hotline.TranInviteToChat)
 	require.NoError(t, bob.client.Send(newReq(hotline.TranRejectChatInvite,
-		hotline.NewField(hotline.FieldChatID, inv2.GetField(hotline.FieldChatID).Data),
+		hotline.NewField(hotline.FieldChatID, inv2.Field(hotline.FieldChatID).Data),
 	)))
 	decline := alice.waitFor(hotline.TranChatMsg)
-	assert.Contains(t, string(decline.GetField(hotline.FieldData).Data), "bob declined invitation to chat")
+	assert.Contains(t, string(decline.Field(hotline.FieldData).Data), "bob declined invitation to chat")
 }
 
 func TestE2E_MessageBoard(t *testing.T) {
@@ -238,7 +233,7 @@ func TestE2E_MessageBoard(t *testing.T) {
 
 	reply := c.roundTrip(newReq(hotline.TranGetMsgs))
 	require.False(t, isError(reply))
-	data := reply.GetField(hotline.FieldData)
+	data := reply.Field(hotline.FieldData)
 	require.NotNil(t, data)
 	assert.Contains(t, string(data.Data), "Test News Post", "message board should return the fixture content")
 }
@@ -288,12 +283,12 @@ func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
 	for _, path := range [][]string{{"JunkCat"}, {"TestBundle", "JunkCat"}, {"TestBundle"}} {
 		reply := post(guest, "junk", path...)
 		require.True(t, isError(reply), "post to %v should be refused", path)
-		assert.Equal(t, ErrMsgPostNewsArticle, string(reply.GetField(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgPostNewsArticle, string(reply.Field(hotline.FieldError).Data))
 	}
 
 	reply := post(guest, strings.Repeat("A", 300), "TestCat")
 	require.True(t, isError(reply))
-	assert.Equal(t, ErrMsgNewsArticleTitleTooLong, string(reply.GetField(hotline.FieldError).Data))
+	assert.Equal(t, ErrMsgNewsArticleTitleTooLong, string(reply.Field(hotline.FieldError).Data))
 
 	assert.Equal(t, before, readNews(), "refused posts must not rewrite the news file")
 	cats := guest.roundTrip(newReq(hotline.TranGetNewsCatNameList,
@@ -322,7 +317,7 @@ func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
 	))
 	require.False(t, isError(list))
 	var nald hotline.NewsArtListData
-	_, err := nald.Write(list.GetField(hotline.FieldNewsArtListData).Data)
+	err := nald.UnmarshalBinary(list.Field(hotline.FieldNewsArtListData).Data)
 	require.NoError(t, err)
 	assert.Equal(t, 4, nald.Count, "the fixture's three articles plus the new post")
 	assert.Contains(t, string(nald.NewsArtList), "Hello from e2e")
@@ -348,14 +343,14 @@ func TestE2E_ThreadedNewsGroupingChecks(t *testing.T) {
 			hotline.NewField(hotline.FieldNewsCatName, []byte("JunkCat")),
 		))
 		require.True(t, isError(reply), "creating a category in %v should be refused", path)
-		assert.Equal(t, ErrMsgCreateNewsCategory, string(reply.GetField(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgCreateNewsCategory, string(reply.Field(hotline.FieldError).Data))
 
 		reply = admin.roundTrip(newReq(hotline.TranNewNewsFldr,
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
 			hotline.NewField(hotline.FieldFileName, []byte("JunkFolder")),
 		))
 		require.True(t, isError(reply), "creating a folder in %v should be refused", path)
-		assert.Equal(t, ErrMsgCreateNewsFolder, string(reply.GetField(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgCreateNewsFolder, string(reply.Field(hotline.FieldError).Data))
 	}
 
 	reply := admin.roundTrip(newReq(hotline.TranNewNewsCat,
@@ -369,7 +364,7 @@ func TestE2E_ThreadedNewsGroupingChecks(t *testing.T) {
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
 		))
 		require.True(t, isError(reply), "deleting %v should be refused", path)
-		assert.Equal(t, ErrMsgDeleteNewsItem, string(reply.GetField(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgDeleteNewsItem, string(reply.Field(hotline.FieldError).Data))
 	}
 	assert.Equal(t, before, readNews(), "refused changes must not rewrite the news file")
 
@@ -377,12 +372,12 @@ func TestE2E_ThreadedNewsGroupingChecks(t *testing.T) {
 		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestBundle")),
 		hotline.NewField(hotline.FieldNewsCatName, []byte("Fresh")),
 	))
-	require.False(t, isError(reply), string(reply.GetField(hotline.FieldError).Data))
+	require.False(t, isError(reply), string(reply.Field(hotline.FieldError).Data))
 	assert.Contains(t, string(readNews()), "Fresh")
 	reply = admin.roundTrip(newReq(hotline.TranDelNewsItem,
 		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestBundle", "Fresh")),
 	))
-	require.False(t, isError(reply), string(reply.GetField(hotline.FieldError).Data))
+	require.False(t, isError(reply), string(reply.Field(hotline.FieldError).Data))
 	assert.NotContains(t, string(readNews()), "Fresh")
 	assert.NotContains(t, string(readNews()), "Junk")
 }
@@ -415,7 +410,7 @@ func TestE2E_FileDownload(t *testing.T) {
 	))
 	require.False(t, isError(reply))
 
-	refField := reply.GetField(hotline.FieldRefNum)
+	refField := reply.Field(hotline.FieldRefNum)
 	require.NotNil(t, refField, "download reply must carry a reference number")
 	var refNum [4]byte
 	copy(refNum[:], refField.Data)
@@ -440,7 +435,7 @@ func TestE2E_FileUpload(t *testing.T) {
 	))
 	require.False(t, isError(reply))
 
-	refField := reply.GetField(hotline.FieldRefNum)
+	refField := reply.Field(hotline.FieldRefNum)
 	require.NotNil(t, refField)
 	var refNum [4]byte
 	copy(refNum[:], refField.Data)
@@ -470,7 +465,7 @@ func TestE2E_AccountAdmin(t *testing.T) {
 			hotline.NewField(hotline.FieldUserLogin, []byte("newbie")),
 		))
 		require.False(t, isError(get))
-		name := get.GetField(hotline.FieldUserName)
+		name := get.Field(hotline.FieldUserName)
 		require.NotNil(t, name)
 		assert.Equal(t, "New Bie", string(name.Data))
 
@@ -522,7 +517,7 @@ func TestE2E_ShutdownBroadcast(t *testing.T) {
 	go s.srv.Shutdown([]byte("server going down"))
 
 	msg := c.waitFor(hotline.TranDisconnectMsg)
-	data := msg.GetField(hotline.FieldData)
+	data := msg.Field(hotline.FieldData)
 	require.NotNil(t, data)
 	assert.Contains(t, string(data.Data), "server going down")
 }
@@ -537,11 +532,11 @@ func u32(v uint32) []byte {
 
 // buildUploadFFO assembles the flattened file object bytes a client streams during an upload:
 // FlatFileHeader + INFO fork header + info fork + DATA fork header + data fork. It mirrors the
-// layout hotline.flattenedFileObject.ReadFrom expects (that type is unexported, so we build the
-// bytes by hand from the exported information fork).
+// layout hotline.FlattenedFileObject.ReadFrom expects, built by hand so the test checks the wire
+// format independently of the encoder.
 func buildUploadFFO(name string, content []byte) []byte {
 	infoFork := hotline.NewFlatFileInformationFork(name, [8]byte{}, "TEXT", "TTXT")
-	infoBody := mustReadAll(&infoFork)
+	infoBody, _ := infoFork.MarshalBinary()
 
 	var buf bytes.Buffer
 	// FlatFileHeader: "FILP" + version 1 + 16 reserved + fork count 2.

@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
-	"github.com/jhalter/mobius/hotline/hltest"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"golang.org/x/text/encoding/charmap"
@@ -16,35 +15,35 @@ import (
 
 func TestHandleGetUserNameList(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name string
 		args args
-		want []hotline.Transaction
+		want []Transaction
 	}{
 		{
 			name: "replies with userlist transaction",
 			args: args{
-				cc: &hotline.ClientConn{
-					ID: [2]byte{0, 1},
-					Server: &hotline.Server{
+				cc: &ClientConn{
+					ID: 1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID:       [2]byte{0, 1},
+									ID:       1,
 									Icon:     []byte{0, 2},
-									Flags:    [2]byte{0, 3},
+									Flags:    3,
 									UserName: []byte{0, 4},
 								},
 								{
-									ID:       [2]byte{0, 2},
+									ID:       2,
 									Icon:     []byte{0, 2},
-									Flags:    [2]byte{0, 3},
+									Flags:    3,
 									UserName: []byte{0, 4},
 								},
 							},
@@ -53,12 +52,12 @@ func TestHandleGetUserNameList(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.Transaction{},
+				t: Transaction{},
 			},
-			want: []hotline.Transaction{
+			want: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields: []hotline.Field{
 						hotline.NewField(
 							hotline.FieldUsernameWithInfo,
@@ -83,34 +82,34 @@ func TestHandleGetUserNameList(t *testing.T) {
 
 func TestHandleDisconnectUser(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "without required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDelNewsArt,
-					[2]byte{0, 0},
+					0,
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to disconnect users.")),
 					},
@@ -120,14 +119,14 @@ func TestHandleDisconnectUser(t *testing.T) {
 		{
 			name: "when target user has 'cannot be disconnected' priv",
 			args: args{
-				cc: &hotline.ClientConn{
-					Server: &hotline.Server{
+				cc: &ClientConn{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("Get", hotline.ClientID{0x0, 0x1}).Return(&hotline.ClientConn{
-								Account: &hotline.Account{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("Get", hotline.ClientID(1)).Return(&ClientConn{
+								Account: &Account{
 									Login: "unnamed",
 									Access: func() hotline.AccessBitmap {
 										var bits hotline.AccessBitmap
@@ -140,7 +139,7 @@ func TestHandleDisconnectUser(t *testing.T) {
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDisconUser)
@@ -148,16 +147,16 @@ func TestHandleDisconnectUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDelNewsArt,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("unnamed is not allowed to be disconnected.")),
 					},
@@ -167,39 +166,39 @@ func TestHandleDisconnectUser(t *testing.T) {
 		{
 			name: "with temporary ban option",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("Get", hotline.ClientID{0x0, 0x1}).Return(&hotline.ClientConn{
-								ID:         hotline.ClientID{0x0, 0x1},
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("Get", hotline.ClientID(1)).Return(&ClientConn{
+								ID:         hotline.ClientID(1),
 								UserName:   []byte("baduser"),
 								RemoteAddr: "10.0.0.1:12345",
 								Connection: nopReadWriteCloser{},
-								Account: &hotline.Account{
+								Account: &Account{
 									Login: "baduser",
 									Access: func() hotline.AccessBitmap {
 										var bits hotline.AccessBitmap
 										return bits
 									}(),
 								},
-								Server: &hotline.Server{
-									ClientMgr: hotline.NewMemClientMgr(),
+								Server: &Server{
+									ClientMgr: NewMemClientMgr(),
 									Logger:    NewTestLogger(),
 								},
 							})
 							return &m
 						}(),
-						BanList: func() *hltest.MockBanMgr {
-							m := hltest.MockBanMgr{}
+						BanList: func() *MockBanMgr {
+							m := MockBanMgr{}
 							m.On("Add", "10.0.0.1", mock.AnythingOfType("*time.Time")).Return(nil)
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDisconUser)
@@ -207,16 +206,16 @@ func TestHandleDisconnectUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDisconnectUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 					hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
+					ClientID: 1,
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgTemporaryBan)),
@@ -224,46 +223,46 @@ func TestHandleDisconnectUser(t *testing.T) {
 					},
 				},
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
 		{
 			name: "with permanent ban option",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					Logger: NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("Get", hotline.ClientID{0x0, 0x1}).Return(&hotline.ClientConn{
-								ID:         hotline.ClientID{0x0, 0x1},
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("Get", hotline.ClientID(1)).Return(&ClientConn{
+								ID:         hotline.ClientID(1),
 								UserName:   []byte("baduser"),
 								RemoteAddr: "10.0.0.2:12345",
 								Connection: nopReadWriteCloser{},
-								Account: &hotline.Account{
+								Account: &Account{
 									Login: "baduser",
 									Access: func() hotline.AccessBitmap {
 										var bits hotline.AccessBitmap
 										return bits
 									}(),
 								},
-								Server: &hotline.Server{
-									ClientMgr: hotline.NewMemClientMgr(),
+								Server: &Server{
+									ClientMgr: NewMemClientMgr(),
 									Logger:    NewTestLogger(),
 								},
 							})
 							return &m
 						}(),
-						BanList: func() *hltest.MockBanMgr {
-							m := hltest.MockBanMgr{}
+						BanList: func() *MockBanMgr {
+							m := MockBanMgr{}
 							m.On("Add", "10.0.0.2", (*time.Time)(nil)).Return(nil)
 							return &m
 						}(),
 					},
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDisconUser)
@@ -271,16 +270,16 @@ func TestHandleDisconnectUser(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDisconnectUser,
-					[2]byte{0, 0},
+					0,
 					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 					hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
+					ClientID: 1,
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan)),
@@ -288,7 +287,7 @@ func TestHandleDisconnectUser(t *testing.T) {
 					},
 				},
 				{
-					IsReply: 0x01,
+					IsReply: true,
 				},
 			},
 		},
@@ -303,39 +302,39 @@ func TestHandleDisconnectUser(t *testing.T) {
 
 func TestHandleGetClientInfoText(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetClientInfoText, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetClientInfoText, 1,
 					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to get client info.")),
 					},
@@ -345,10 +344,10 @@ func TestHandleGetClientInfoText(t *testing.T) {
 		{
 			name: "with a valid user",
 			args: args{
-				cc: &hotline.ClientConn{
+				cc: &ClientConn{
 					UserName:   []byte("Testy McTest"),
 					RemoteAddr: "1.2.3.4:12345",
-					Account: &hotline.Account{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessGetClientInfo)
@@ -357,15 +356,15 @@ func TestHandleGetClientInfoText(t *testing.T) {
 						Name:  "test",
 						Login: "test",
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("Get", hotline.ClientID{0x0, 0x1}).Return(&hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("Get", hotline.ClientID(1)).Return(&ClientConn{
 								UserName:   []byte("Testy McTest"),
 								RemoteAddr: "1.2.3.4:12345",
-								Account: &hotline.Account{
+								Account: &Account{
 									Access: func() hotline.AccessBitmap {
 										var bits hotline.AccessBitmap
 										bits.Set(hotline.AccessGetClientInfo)
@@ -379,16 +378,16 @@ func TestHandleGetClientInfoText(t *testing.T) {
 							return &m
 						}(),
 					},
-					ClientFileTransferMgr: hotline.ClientFileTransferMgr{},
+					ClientFileTransferMgr: ClientFileTransferMgr{},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranGetClientInfoText, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranGetClientInfoText, 1,
 					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(
 							strings.ReplaceAll(`Nickname:   Testy McTest
@@ -434,19 +433,19 @@ None.
 
 func TestHandleTranAgreed(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "normal request flow",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDisconUser)
@@ -454,19 +453,19 @@ func TestHandleTranAgreed(t *testing.T) {
 							return bits
 						}()},
 					Icon:    []byte{0, 1},
-					Flags:   [2]byte{0, 1},
+					Flags:   1,
 					Version: []byte{0, 1},
-					ID:      [2]byte{0, 1},
+					ID:      1,
 					Logger:  NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						Config: hotline.Config{
+						Config: Config{
 							BannerFile: "Banner.jpg",
 						},
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								//{
 								//	ID:       [2]byte{0, 2},
 								//	UserName: []byte("UserB"),
@@ -477,24 +476,24 @@ func TestHandleTranAgreed(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranAgreed, [2]byte{},
+				t: NewTransaction(
+					hotline.TranAgreed, 0,
 					hotline.NewField(hotline.FieldUserName, []byte("username")),
 					hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 					hotline.NewField(hotline.FieldOptions, []byte{0, 0}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0, 0x7a},
+					ClientID: 1,
+					Type:     122,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldBannerType, []byte("JPEG")),
 					},
 				},
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields:   []hotline.Field{},
 				},
 			},
@@ -502,8 +501,8 @@ func TestHandleTranAgreed(t *testing.T) {
 		{
 			name: "without options field",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDisconUser)
@@ -511,19 +510,19 @@ func TestHandleTranAgreed(t *testing.T) {
 							return bits
 						}()},
 					Icon:    []byte{0, 1},
-					Flags:   [2]byte{0, 1},
+					Flags:   1,
 					Version: []byte{0, 1},
-					ID:      [2]byte{0, 1},
+					ID:      1,
 					Logger:  NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						Config: hotline.Config{
+						Config: Config{
 							BannerFile: "Banner.jpg",
 						},
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								//{
 								//	ID:       [2]byte{0, 2},
 								//	UserName: []byte("UserB"),
@@ -534,23 +533,23 @@ func TestHandleTranAgreed(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranAgreed, [2]byte{},
+				t: NewTransaction(
+					hotline.TranAgreed, 0,
 					hotline.NewField(hotline.FieldUserName, []byte("username")),
 					hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0, 0x7a},
+					ClientID: 1,
+					Type:     122,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldBannerType, []byte("JPEG")),
 					},
 				},
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields:   []hotline.Field{},
 				},
 			},
@@ -558,8 +557,8 @@ func TestHandleTranAgreed(t *testing.T) {
 		{
 			name: "with gif banner",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDisconUser)
@@ -567,41 +566,41 @@ func TestHandleTranAgreed(t *testing.T) {
 							return bits
 						}()},
 					Icon:    []byte{0, 1},
-					Flags:   [2]byte{0, 1},
+					Flags:   1,
 					Version: []byte{0, 1},
-					ID:      [2]byte{0, 1},
+					ID:      1,
 					Logger:  NewTestLogger(),
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						Config: hotline.Config{
+						Config: Config{
 							BannerFile: "Banner.gif",
 						},
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{})
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranAgreed, [2]byte{},
+				t: NewTransaction(
+					hotline.TranAgreed, 0,
 					hotline.NewField(hotline.FieldUserName, []byte("username")),
 					hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 					hotline.NewField(hotline.FieldOptions, []byte{0, 0}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0, 0x7a},
+					ClientID: 1,
+					Type:     122,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldBannerType, []byte("GIFf")),
 					},
 				},
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 					Fields:   []hotline.Field{},
 				},
 			},
@@ -617,51 +616,51 @@ func TestHandleTranAgreed(t *testing.T) {
 
 func TestHandleSetClientUserInfo(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when client does not have AccessAnyName",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					ID:       [2]byte{0, 1},
+					ID:       1,
 					UserName: []byte("Guest"),
-					Flags:    [2]byte{0, 1},
-					Server: &hotline.Server{
+					Flags:    1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 1},
+									ID: 1,
 								},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetClientUserInfo, [2]byte{},
+				t: NewTransaction(
+					hotline.TranSetClientUserInfo, 0,
 					hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 					hotline.NewField(hotline.FieldUserName, []byte("NOPE")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0x01, 0x2d},
+					ClientID: 1,
+					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
@@ -673,40 +672,40 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 		{
 			name: "when client has AccessAnyName and changes username",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessAnyName)
 							return bits
 						}(),
 					},
-					ID:       [2]byte{0, 1},
+					ID:       1,
 					UserName: []byte("Guest"),
-					Flags:    [2]byte{0, 1},
-					Server: &hotline.Server{
+					Flags:    1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 1},
+									ID: 1,
 								},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetClientUserInfo, [2]byte{},
+				t: NewTransaction(
+					hotline.TranSetClientUserInfo, 0,
 					hotline.NewField(hotline.FieldUserName, []byte("NewName")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0x01, 0x2d},
+					ClientID: 1,
+					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{}),
@@ -718,39 +717,39 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 		{
 			name: "when client updates icon with 4-byte data",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					ID:       [2]byte{0, 1},
+					ID:       1,
 					UserName: []byte("Guest"),
-					Flags:    [2]byte{0, 1},
-					Server: &hotline.Server{
+					Flags:    1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 1},
+									ID: 1,
 								},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetClientUserInfo, [2]byte{},
+				t: NewTransaction(
+					hotline.TranSetClientUserInfo, 0,
 					hotline.NewField(hotline.FieldUserIconID, []byte{0, 1, 0, 5}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0x01, 0x2d},
+					ClientID: 1,
+					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{0, 5}),
@@ -762,39 +761,39 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 		{
 			name: "when client updates icon with 2-byte data",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					ID:       [2]byte{0, 1},
+					ID:       1,
 					UserName: []byte("Guest"),
-					Flags:    [2]byte{0, 1},
-					Server: &hotline.Server{
+					Flags:    1,
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 1},
+									ID: 1,
 								},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetClientUserInfo, [2]byte{},
+				t: NewTransaction(
+					hotline.TranSetClientUserInfo, 0,
 					hotline.NewField(hotline.FieldUserIconID, []byte{0, 3}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0x01, 0x2d},
+					ClientID: 1,
+					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{0, 3}),
@@ -806,41 +805,41 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 		{
 			name: "when client sets user options with auto-reply",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					ID:       [2]byte{0, 1},
+					ID:       1,
 					UserName: []byte("Guest"),
-					Flags:    [2]byte{0, 1},
+					Flags:    1,
 					Version:  []byte{0x01, 0x03},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 1},
+									ID: 1,
 								},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetClientUserInfo, [2]byte{},
+				t: NewTransaction(
+					hotline.TranSetClientUserInfo, 0,
 					hotline.NewField(hotline.FieldOptions, []byte{0, 4}),
 					hotline.NewField(hotline.FieldAutomaticResponse, []byte("Away message")),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0x01, 0x2d},
+					ClientID: 1,
+					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{}),
@@ -852,40 +851,40 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 		{
 			name: "when client sets refuse private messages flag",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					ID:       [2]byte{0, 1},
+					ID:       1,
 					UserName: []byte("Guest"),
-					Flags:    [2]byte{0, 1},
+					Flags:    1,
 					Version:  []byte{0x01, 0x03},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{
 								{
-									ID: [2]byte{0, 1},
+									ID: 1,
 								},
 							})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranSetClientUserInfo, [2]byte{},
+				t: NewTransaction(
+					hotline.TranSetClientUserInfo, 0,
 					hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					Type:     [2]byte{0x01, 0x2d},
+					ClientID: 1,
+					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{}),
@@ -904,47 +903,47 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 }
 
 func TestHandleKeepAlive(t *testing.T) {
-	cc := &hotline.ClientConn{
-		ID: [2]byte{0, 1},
+	cc := &ClientConn{
+		ID: 1,
 	}
-	tran := &hotline.Transaction{
-		ID: [4]byte{0, 0, 0, 1},
+	tran := &Transaction{
+		ID: 1,
 	}
 
 	got := HandleKeepAlive(cc, tran)
 
 	assert.Len(t, got, 1)
-	assert.Equal(t, byte(1), got[0].IsReply)
+	assert.Equal(t, true, got[0].IsReply)
 	assert.Equal(t, tran.ID, got[0].ID)
 }
 
 func TestHandleUserBroadcast(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name string
 		args args
-		want []hotline.Transaction
+		want []Transaction
 	}{
 		{
 			name: "without broadcast access returns error",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{Access: hotline.AccessBitmap{}},
-					ID:      [2]byte{0, 1},
+				cc: &ClientConn{
+					Account: &Account{Access: hotline.AccessBitmap{}},
+					ID:      1,
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUserBroadcast, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUserBroadcast, 1,
 					hotline.NewField(hotline.FieldData, []byte("hello")),
 				),
 			},
-			want: []hotline.Transaction{
+			want: []Transaction{
 				{
-					ClientID:  [2]byte{0, 1},
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedSendBroadcast)),
 					},
@@ -954,32 +953,32 @@ func TestHandleUserBroadcast(t *testing.T) {
 		{
 			name: "with broadcast access sends broadcast and returns success",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessBroadcast)
 							return bits
 						}(),
 					},
-					ID: [2]byte{0, 1},
-					Server: &hotline.Server{
-						ClientMgr: func() *hltest.MockClientMgr {
-							m := hltest.MockClientMgr{}
-							m.On("List").Return([]*hotline.ClientConn{})
+					ID: 1,
+					Server: &Server{
+						ClientMgr: func() *MockClientMgr {
+							m := MockClientMgr{}
+							m.On("List").Return([]*ClientConn{})
 							return &m
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUserBroadcast, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUserBroadcast, 1,
 					hotline.NewField(hotline.FieldData, []byte("hello everyone")),
 				),
 			},
-			want: []hotline.Transaction{
+			want: []Transaction{
 				{
-					ClientID: [2]byte{0, 1},
-					IsReply:  0x01,
+					ClientID: 1,
+					IsReply:  true,
 				},
 			},
 		},
@@ -1018,13 +1017,13 @@ func (f *fakePresenceTracker) UserDisconnected(login, nickname, ip string) {
 	f.calls = append(f.calls, presenceCall{method: "UserDisconnected", login: login, nickname: nickname, ip: ip})
 }
 
-func newPresenceTestServer(presence hotline.PresenceTracker) *hotline.Server {
-	m := hltest.MockClientMgr{}
-	m.On("List").Return([]*hotline.ClientConn{})
-	return &hotline.Server{
+func newPresenceTestServer(presence PresenceTracker) *Server {
+	m := MockClientMgr{}
+	m.On("List").Return([]*ClientConn{})
+	return &Server{
 		TextDecoder: charmap.Macintosh.NewDecoder(),
 		TextEncoder: charmap.Macintosh.NewEncoder(),
-		Config:      hotline.Config{BannerFile: "Banner.jpg"},
+		Config:      Config{BannerFile: "Banner.jpg"},
 		ClientMgr:   &m,
 		Presence:    presence,
 	}
@@ -1034,8 +1033,8 @@ func TestHandleTranAgreed_NotifiesPresenceTracker(t *testing.T) {
 	presence := &fakePresenceTracker{}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil)).With("remote_addr", "192.168.1.1:12345")
-	cc := &hotline.ClientConn{
-		Account: &hotline.Account{
+	cc := &ClientConn{
+		Account: &Account{
 			Login: "alice",
 			Access: func() hotline.AccessBitmap {
 				var bits hotline.AccessBitmap
@@ -1043,15 +1042,15 @@ func TestHandleTranAgreed_NotifiesPresenceTracker(t *testing.T) {
 				return bits
 			}(),
 		},
-		ID:         [2]byte{0, 1},
+		ID:         1,
 		Version:    []byte{0, 1},
 		RemoteAddr: "192.168.1.1:12345",
 		Logger:     logger,
 		Server:     newPresenceTestServer(presence),
 	}
 
-	tr := hotline.NewTransaction(
-		hotline.TranAgreed, [2]byte{},
+	tr := NewTransaction(
+		hotline.TranAgreed, 0,
 		hotline.NewField(hotline.FieldUserName, []byte("Alice")),
 		hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 		hotline.NewField(hotline.FieldOptions, []byte{0, 0}),
@@ -1069,8 +1068,8 @@ func TestHandleTranAgreed_NotifiesPresenceTracker(t *testing.T) {
 
 func TestHandleSetClientUserInfo_NotifiesPresenceTracker(t *testing.T) {
 	presence := &fakePresenceTracker{}
-	cc := &hotline.ClientConn{
-		Account: &hotline.Account{
+	cc := &ClientConn{
+		Account: &Account{
 			Login: "alice",
 			Access: func() hotline.AccessBitmap {
 				var bits hotline.AccessBitmap
@@ -1078,15 +1077,15 @@ func TestHandleSetClientUserInfo_NotifiesPresenceTracker(t *testing.T) {
 				return bits
 			}(),
 		},
-		ID:         [2]byte{0, 1},
+		ID:         1,
 		UserName:   []byte("Alice"),
 		RemoteAddr: "192.168.1.1:12345",
 		Logger:     NewTestLogger(),
 		Server:     newPresenceTestServer(presence),
 	}
 
-	tr := hotline.NewTransaction(
-		hotline.TranSetClientUserInfo, [2]byte{},
+	tr := NewTransaction(
+		hotline.TranSetClientUserInfo, 0,
 		hotline.NewField(hotline.FieldUserName, []byte("Alice2")),
 	)
 

@@ -7,12 +7,10 @@ import (
 	"os"
 	"strings"
 	"unicode"
-
-	"github.com/jhalter/mobius/hotline"
 )
 
 // Startup replaces the startup records on interactive stdout only.
-func (l *ServerLog) Startup(srv *hotline.Server, version, configDir string) {
+func (l *ServerLog) Startup(srv *Server, version, configDir string) {
 	if !l.Logger.Enabled(context.Background(), slog.LevelInfo) {
 		return
 	}
@@ -35,7 +33,7 @@ func (l *ServerLog) Startup(srv *hotline.Server, version, configDir string) {
 	}
 }
 
-func startupBanner(srv *hotline.Server, version, configDir, host string, width int) string {
+func startupBanner(srv *Server, version, configDir, host string, width int) string {
 	var red, bold, reset string
 	if os.Getenv("NO_COLOR") == "" {
 		// Match the Hotline client's welcome banner (ANSI color 196).

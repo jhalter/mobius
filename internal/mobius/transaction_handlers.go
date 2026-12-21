@@ -1,11 +1,11 @@
 package mobius
 
 import (
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // Assign functions to handle specific Hotline transaction types
-func RegisterHandlers(srv *hotline.Server) {
+func RegisterHandlers(srv *Server) {
 	srv.HandleFunc(hotline.TranAgreed, HandleTranAgreed)
 	srv.HandleFunc(hotline.TranChatSend, HandleChatSend)
 	srv.HandleFunc(hotline.TranDelNewsArt, HandleDelNewsArt)
@@ -50,3 +50,13 @@ func RegisterHandlers(srv *hotline.Server) {
 	srv.HandleFunc(hotline.TranUserBroadcast, HandleUserBroadcast)
 	srv.HandleFunc(hotline.TranDownloadBanner, HandleDownloadBanner)
 }
+
+// HandlerFunc is the signature of a func to handle a Hotline transaction.
+type HandlerFunc func(*ClientConn, *Transaction) []Transaction
+
+func (s *Server) HandleFunc(tranType hotline.TranType, handler HandlerFunc) {
+	s.handlers[tranType] = handler
+}
+
+// The total size of a chat message data field is 8192 bytes.
+const LimitChatMsg = 8192

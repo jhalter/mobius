@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"golang.org/x/sync/singleflight"
 	textencoding "golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
@@ -27,15 +27,15 @@ type FeedNewsManager struct {
 }
 
 type configuredNewsFeed struct {
-	config   hotline.NewsFeedConfig
+	config   NewsFeedConfig
 	wirePath []string
 }
 
-var _ hotline.ThreadedNewsMgr = (*FeedNewsManager)(nil)
+var _ ThreadedNewsMgr = (*FeedNewsManager)(nil)
 
 func NewFeedNewsManager(
 	base *ThreadedNewsYAML,
-	feeds []hotline.NewsFeedConfig,
+	feeds []NewsFeedConfig,
 	logger *slog.Logger,
 	userAgent string,
 	clientEncoding string,
@@ -47,7 +47,7 @@ func NewFeedNewsManager(
 		logger = slog.Default()
 	}
 
-	normalized := &hotline.Config{NewsFeeds: slices.Clone(feeds)}
+	normalized := &Config{NewsFeeds: slices.Clone(feeds)}
 	if err := normalizeNewsFeedConfig(normalized); err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func (m *FeedNewsManager) refreshFeed(feed configuredNewsFeed) error {
 	return nil
 }
 
-func (m *FeedNewsManager) GetArticle(newsPath []string, articleID uint32) *hotline.NewsArtData {
+func (m *FeedNewsManager) GetArticle(newsPath []string, articleID uint32) *NewsArticle {
 	return m.base.GetArticle(newsPath, articleID)
 }
 
@@ -142,7 +142,7 @@ func (m *FeedNewsManager) DeleteArticle(newsPath []string, articleID uint32, rec
 	return m.base.DeleteArticle(newsPath, articleID, recursive)
 }
 
-func (m *FeedNewsManager) PostArticle(newsPath []string, parentArticleID uint32, article hotline.NewsArtData) error {
+func (m *FeedNewsManager) PostArticle(newsPath []string, parentArticleID uint32, article NewsArticle) error {
 	return m.base.PostArticle(newsPath, parentArticleID, article)
 }
 
@@ -150,11 +150,11 @@ func (m *FeedNewsManager) CreateGrouping(newsPath []string, name string, itemTyp
 	return m.base.CreateGrouping(newsPath, name, itemType)
 }
 
-func (m *FeedNewsManager) GetCategories(newsPath []string) []hotline.NewsCategoryListData15 {
+func (m *FeedNewsManager) GetCategories(newsPath []string) []NewsGrouping {
 	return m.base.GetCategories(newsPath)
 }
 
-func (m *FeedNewsManager) NewsItem(newsPath []string) hotline.NewsCategoryListData15 {
+func (m *FeedNewsManager) NewsItem(newsPath []string) NewsGrouping {
 	return m.base.NewsItem(newsPath)
 }
 
@@ -181,11 +181,11 @@ func encodeFeedPath(path []string, clientEncoding string) []string {
 	return encoded
 }
 
-func encodeFeedArticle(article hotline.NewsArtData, clientEncoding string) hotline.NewsArtData {
+func encodeFeedArticle(article NewsArticle, clientEncoding string) NewsArticle {
 	article.Title = truncateEncodedFeedText(article.Title, maxNewsStringBytes, clientEncoding)
 	article.Poster = truncateEncodedFeedText(article.Poster, maxNewsStringBytes, clientEncoding)
 	article.Data = truncateEncodedFeedText(article.Data, maxNewsBodyBytes, clientEncoding)
-	article.DataFlav = slices.Clone(hotline.NewsFlavor)
+	article.DataFlav = []byte(hotline.NewsFlavor)
 	return article
 }
 

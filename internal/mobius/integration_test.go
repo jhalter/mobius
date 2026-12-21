@@ -6,6 +6,7 @@ package mobius
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -16,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 )
 
 // e2eServer is a running in-process server plus the metadata tests need to connect to it.
 type e2eServer struct {
-	srv      *hotline.Server
+	srv      *Server
 	addr     string // session port, host:port
 	xferAddr string // file transfer port (session port + 1), host:port
 	cfgDir   string // tempdir holding the copied config + Files tree
@@ -42,7 +43,7 @@ func startE2EServer(t *testing.T) *e2eServer {
 }
 
 // startE2EServerWith is startE2EServer with a hook that adjusts the loaded config first.
-func startE2EServerWith(t *testing.T, configure func(*hotline.Config)) *e2eServer {
+func startE2EServerWith(t *testing.T, configure func(*Config)) *e2eServer {
 	t.Helper()
 
 	cfgDir := t.TempDir()
@@ -81,18 +82,18 @@ func startE2EServerWith(t *testing.T, configure func(*hotline.Config)) *e2eServe
 		adminAccess.Set(i)
 	}
 	obfuscatedPass := string(hotline.EncodeString([]byte(e2eAdminPass)))
-	require.NoError(t, am.Create(*hotline.NewAccount(e2eAdminLogin, "e2e admin", obfuscatedPass, adminAccess)))
+	require.NoError(t, am.Create(*NewAccount(e2eAdminLogin, "e2e admin", obfuscatedPass, adminAccess)))
 
 	for attempt := 0; attempt < 5; attempt++ {
-		port := findFreePortPairTest(t)
+		port := findFreePortPair(t)
 
-		srv, err := hotline.NewServer(
-			hotline.WithInterface("127.0.0.1"),
-			hotline.WithPort(port),
-			hotline.WithConfig(*cfg),
-			hotline.WithLogger(NewTestLogger()),
+		srv, err := NewServer(
+			WithInterface("127.0.0.1"),
+			WithPort(port),
+			WithConfig(*cfg),
+			WithLogger(NewTestLogger()),
 			// Disable per-IP connection throttling so multi-client tests don't pay 2s per connection.
-			hotline.WithConnectionRateLimit(rate.Inf, 1),
+			WithConnectionRateLimit(rate.Inf, 1),
 		)
 		require.NoError(t, err)
 
@@ -170,9 +171,8 @@ func waitForListener(t *testing.T, addr string, serveErr <-chan error) bool {
 	return false
 }
 
-// findFreePortPairTest finds a port p such that both p and p+1 are free on the loopback interface.
-// Duplicated from hotline/server_test.go's findFreePortPair (that copy is in-package and unexported).
-func findFreePortPairTest(t *testing.T) int {
+// findFreePortPair finds a port p such that both p and p+1 are free on the loopback interface.
+func findFreePortPair(t *testing.T) int {
 	t.Helper()
 	for attempt := 0; attempt < 50; attempt++ {
 		l0, err := net.Listen("tcp", "127.0.0.1:0")
@@ -221,9 +221,9 @@ type e2eClient struct {
 	cancel context.CancelFunc
 
 	mu       sync.Mutex
-	waiters  map[[4]byte]chan hotline.Transaction // reply ID -> waiter
-	incoming []hotline.Transaction                // unsolicited (IsReply==0) transactions
-	incCh    chan hotline.Transaction             // signals a new unsolicited transaction
+	waiters  map[uint32]chan hotline.Transaction // reply ID -> waiter
+	incoming []hotline.Transaction               // unsolicited (IsReply==0) transactions
+	incCh    chan hotline.Transaction            // signals a new unsolicited transaction
 }
 
 // connectE2E performs handshake + login and starts the read loop. It auto-replies to the agreement
@@ -242,7 +242,7 @@ func connectE2ENamed(t *testing.T, addr, name, login, pass string) *e2eClient {
 	ec := &e2eClient{
 		t:       t,
 		client:  c,
-		waiters: map[[4]byte]chan hotline.Transaction{},
+		waiters: map[uint32]chan hotline.Transaction{},
 		incCh:   make(chan hotline.Transaction, 64),
 	}
 
@@ -253,7 +253,7 @@ func connectE2ENamed(t *testing.T, addr, name, login, pass string) *e2eClient {
 		c.HandleFunc(tt2, ec.dispatch)
 	}
 
-	require.NoError(t, c.Connect(addr, login, pass))
+	require.NoError(t, c.Connect(t.Context(), addr, login, pass))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	ec.cancel = cancel
@@ -269,7 +269,7 @@ func connectE2ENamed(t *testing.T, addr, name, login, pass string) *e2eClient {
 
 // dispatchTypes is the set of transaction types the e2e dispatcher is registered for: every request
 // type the tests send (replies arrive re-typed to these) plus server-pushed types.
-var dispatchTypes = [][2]byte{
+var dispatchTypes = []hotline.TranType{
 	hotline.TranLogin, hotline.TranAgreed, hotline.TranShowAgreement,
 	hotline.TranChatSend, hotline.TranChatMsg,
 	hotline.TranGetMsgs, hotline.TranOldPostNews,
@@ -287,7 +287,7 @@ var dispatchTypes = [][2]byte{
 }
 
 func (ec *e2eClient) dispatch(_ context.Context, _ *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {
-	if t.IsReply == 1 {
+	if t.IsReply {
 		ec.mu.Lock()
 		ch := ec.waiters[t.ID]
 		delete(ec.waiters, t.ID)
@@ -302,9 +302,9 @@ func (ec *e2eClient) dispatch(_ context.Context, _ *hotline.Client, t *hotline.T
 	if t.Type == hotline.TranShowAgreement {
 		// Accept the agreement so login completes.
 		return []hotline.Transaction{
-			hotline.NewTransaction(hotline.TranAgreed, [2]byte{},
-				hotline.NewField(hotline.FieldUserName, []byte(ec.client.Pref.Username)),
-				hotline.NewField(hotline.FieldUserIconID, ec.client.Pref.IconBytes()),
+			hotline.NewTransaction(hotline.TranAgreed,
+				hotline.NewField(hotline.FieldUserName, []byte(ec.client.Username)),
+				hotline.NewField(hotline.FieldUserIconID, binary.BigEndian.AppendUint16(nil, ec.client.IconID)),
 				hotline.NewField(hotline.FieldOptions, []byte{0, 0}),
 			),
 		}, nil
@@ -343,7 +343,7 @@ func (ec *e2eClient) roundTrip(req hotline.Transaction) hotline.Transaction {
 // waitFor blocks until an unsolicited transaction of the given type arrives, or the test fails.
 // It polls the buffer on a short interval as well as waking on incCh, so a signal that races with
 // the buffer scan can never cause a lost wakeup.
-func (ec *e2eClient) waitFor(tranType [2]byte) hotline.Transaction {
+func (ec *e2eClient) waitFor(tranType hotline.TranType) hotline.Transaction {
 	ec.t.Helper()
 
 	deadline := time.After(15 * time.Second)
@@ -376,7 +376,7 @@ func (ec *e2eClient) waitFor(tranType [2]byte) hotline.Transaction {
 
 // isError reports whether a reply carries a Hotline error (non-zero ErrorCode).
 func isError(t hotline.Transaction) bool {
-	return t.ErrorCode != [4]byte{0, 0, 0, 0}
+	return t.ErrorCode != 0
 }
 
 // --- transfer-port helpers -------------------------------------------------------------------

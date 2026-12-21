@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
 	"github.com/jhalter/mobius/internal/mobius"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -316,7 +315,7 @@ func TestWarnDefaultAdminPassword(t *testing.T) {
 	assert.Contains(t, logs.String(), "default password")
 
 	logs.Reset()
-	admin.Password = hotline.HashAndSalt([]byte("something else"))
+	admin.Password = mobius.HashAndSalt([]byte("something else"))
 	warnDefaultAdminPassword(logger, admin)
 	assert.Empty(t, logs.String())
 

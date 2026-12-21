@@ -10,7 +10,6 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/jhalter/mobius/hotline"
 	"gopkg.in/yaml.v3"
 )
 
@@ -47,7 +46,7 @@ func ValidateLogin(login string) error {
 // YAMLAccountManager implements AccountManager interface using YAML files for persistence.
 // It maintains an in-memory cache of accounts and synchronizes with YAML files on disk.
 type YAMLAccountManager struct {
-	accounts   map[string]hotline.Account
+	accounts   map[string]Account
 	accountDir string
 
 	mu sync.Mutex
@@ -59,7 +58,7 @@ type YAMLAccountManager struct {
 func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 	accountMgr := YAMLAccountManager{
 		accountDir: accountDir,
-		accounts:   make(map[string]hotline.Account),
+		accounts:   make(map[string]Account),
 	}
 
 	matches, err := filepath.Glob(path.Join(accountDir, "*.yaml"))
@@ -72,7 +71,7 @@ func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 	}
 
 	for _, filePath := range matches {
-		var account hotline.Account
+		var account Account
 		fileContents, err := os.ReadFile(filePath)
 		if err != nil {
 			return nil, fmt.Errorf("read file: %v", err)
@@ -120,7 +119,7 @@ func (am *YAMLAccountManager) loginInUse(login, except string) bool {
 
 // Create adds a new account by writing it to a YAML file and updating the in-memory cache.
 // Returns an error if an account with the same login already exists.
-func (am *YAMLAccountManager) Create(account hotline.Account) error {
+func (am *YAMLAccountManager) Create(account Account) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
@@ -163,7 +162,7 @@ func (am *YAMLAccountManager) Create(account hotline.Account) error {
 // Update modifies an existing account with new data and optionally renames it.
 // If newLogin differs from account.Login, the account file is renamed accordingly. A rename
 // never replaces another account, including one whose login differs only in case.
-func (am *YAMLAccountManager) Update(account hotline.Account, newLogin string) error {
+func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
@@ -225,7 +224,7 @@ func (am *YAMLAccountManager) Update(account hotline.Account, newLogin string) e
 
 // Get retrieves an account by login from the in-memory cache.
 // Returns nil if the account is not found.
-func (am *YAMLAccountManager) Get(login string) *hotline.Account {
+func (am *YAMLAccountManager) Get(login string) *Account {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
@@ -238,11 +237,11 @@ func (am *YAMLAccountManager) Get(login string) *hotline.Account {
 }
 
 // List returns all accounts from the in-memory cache as a slice.
-func (am *YAMLAccountManager) List() []hotline.Account {
+func (am *YAMLAccountManager) List() []Account {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	var accounts []hotline.Account
+	var accounts []Account
 	for _, account := range am.accounts {
 		accounts = append(accounts, account)
 	}
@@ -270,4 +269,14 @@ func (am *YAMLAccountManager) Delete(login string) error {
 	delete(am.accounts, login)
 
 	return nil
+}
+
+// AccountManager provides an interface for managing user accounts,
+// including creation, retrieval, updates, and deletion operations.
+type AccountManager interface {
+	Create(account Account) error
+	Update(account Account, newLogin string) error
+	Get(login string) *Account
+	List() []Account
+	Delete(login string) error
 }

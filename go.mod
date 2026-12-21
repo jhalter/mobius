@@ -13,6 +13,7 @@ require (
 	github.com/aws/smithy-go v1.27.3
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/go-playground/validator/v10 v10.28.0
+	github.com/jhalter/go-hotline v0.0.0
 	github.com/mmcdole/gofeed v1.4.0
 	github.com/oleksandr/bonjour v0.0.0-20210301155756-30f43c61b915
 	github.com/redis/go-redis/v9 v9.17.0
@@ -72,3 +73,5 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 )
+
+replace github.com/jhalter/go-hotline => ../../../go-hotline

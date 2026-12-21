@@ -3,7 +3,7 @@ package mobius
 import (
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,19 +43,19 @@ func TestE2E_IconFieldCannotForgeUserListEntry(t *testing.T) {
 			continue
 		}
 		var u hotline.User
-		_, err := u.Write(f.Data)
+		err := u.UnmarshalBinary(f.Data)
 		require.NoError(t, err)
 		names = append(names, u.Name)
 		assert.Len(t, f.Data, 8+len(u.Name), "an entry is exactly its header and name")
 		if u.Name == "forger" {
-			assert.Zero(t, u.Flags[1]&0x02, "the admin flag must not be forged")
+			assert.Zero(t, u.Flags&0x02, "the admin flag must not be forged")
 		}
 	}
 	assert.ElementsMatch(t, []string{"forger", "observer"}, names)
 }
 
 func TestSetIcon(t *testing.T) {
-	cc := &hotline.ClientConn{}
+	cc := &ClientConn{}
 
 	cc.SetIcon([]byte{0x01, 0x02})
 	assert.Equal(t, []byte{0x01, 0x02}, cc.GetIcon())

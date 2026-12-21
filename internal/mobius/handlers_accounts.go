@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // HandleSetUser sets the information for a specific user in the server's list of allowed users.
@@ -20,15 +20,15 @@ import (
 //   - 110 User access    Required - User access privileges bitmap
 //
 // Fields used in the reply: None
-func HandleSetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleSetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessModifyUser) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedModifyAccounts)
 	}
 
-	login := t.GetField(hotline.FieldUserLogin).DecodeObfuscatedString()
-	userName := string(t.GetField(hotline.FieldUserName).Data)
+	login := t.Field(hotline.FieldUserLogin).DecodeObfuscatedString()
+	userName := string(t.Field(hotline.FieldUserName).Data)
 
-	newAccessLvl := t.GetField(hotline.FieldUserAccess).Data
+	newAccessLvl := t.Field(hotline.FieldUserAccess).Data
 
 	account := cc.Server.AccountManager.Get(login)
 	if account == nil {
@@ -48,12 +48,12 @@ func HandleSetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 
 	// If the password field is cleared in the Hotline edit user UI, the SetUser transaction does
 	// not include FieldUserPassword
-	if t.GetField(hotline.FieldUserPassword).Data == nil {
-		account.Password = hotline.HashAndSalt([]byte(""))
+	if t.Field(hotline.FieldUserPassword).Data == nil {
+		account.Password = HashAndSalt([]byte(""))
 	}
 
-	if newPass := t.GetField(hotline.FieldUserPassword).Data; newPass != nil && !passwordUnchanged(newPass) {
-		account.Password = hotline.HashAndSalt(newPass)
+	if newPass := t.Field(hotline.FieldUserPassword).Data; newPass != nil && !passwordUnchanged(newPass) {
+		account.Password = HashAndSalt(newPass)
 	}
 
 	err := cc.Server.AccountManager.Update(*account, account.Login)
@@ -69,7 +69,7 @@ func HandleSetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 
 // updateAccountSessions applies a saved account update to every matching session. Send
 // notifications immediately so a later failure in a batch cannot discard them.
-func updateAccountSessions(cc *hotline.ClientConn, previousLogin string, account hotline.Account) {
+func updateAccountSessions(cc *ClientConn, previousLogin string, account Account) {
 	for _, c := range cc.Server.ClientMgr.List() {
 		if current := c.GetAccount(); current == nil || current.Login != previousLogin {
 			continue
@@ -80,15 +80,15 @@ func updateAccountSessions(cc *hotline.ClientConn, previousLogin string, account
 		updated := account
 		c.SetAccount(&updated)
 		if account.Access.IsSet(hotline.AccessDisconUser) {
-			c.SetFlag(hotline.UserFlagAdmin, 1)
+			c.SetFlag(hotline.UserFlagAdmin, true)
 		} else {
-			c.SetFlag(hotline.UserFlagAdmin, 0)
+			c.SetFlag(hotline.UserFlagAdmin, false)
 		}
 
-		c.Send(hotline.NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
+		c.Send(NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
 		cc.SendAll(
 			hotline.TranNotifyChangeUser,
-			hotline.NewField(hotline.FieldUserID, c.ID[:]),
+			hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
 			hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
 			hotline.NewField(hotline.FieldUserName, c.GetUserName()),
 			hotline.NewField(hotline.FieldUserIconID, c.GetIcon()),
@@ -106,12 +106,12 @@ func updateAccountSessions(cc *hotline.ClientConn, previousLogin string, account
 //   - 105 User login     Account login (encoded, each character negated)
 //   - 106 User password  "x" if the account has a password, omitted otherwise
 //   - 110 User access    User access privileges bitmap
-func HandleGetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenUser) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewAccounts)
 	}
 
-	account := cc.Server.AccountManager.Get(string(t.GetField(hotline.FieldUserLogin).Data))
+	account := cc.Server.AccountManager.Get(string(t.Field(hotline.FieldUserLogin).Data))
 	if account == nil {
 		return cc.NewErrReply(t, ErrMsgAccountNotExist)
 	}
@@ -120,7 +120,7 @@ func HandleGetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 	// field back unchanged in SetUser would have the hash itself become the password.
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldUserName, []byte(account.Name)),
-		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString(t.GetField(hotline.FieldUserLogin).Data)),
+		hotline.NewField(hotline.FieldUserLogin, hotline.EncodeString(t.Field(hotline.FieldUserLogin).Data)),
 	}
 	if account.HasPassword() {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte(passwordPlaceholder)))
@@ -137,7 +137,7 @@ func HandleGetUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 //
 // Fields used in the reply:
 //   - 101 Data  Repeated - Serialized account data for each user
-func HandleListUsers(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleListUsers(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenUser) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewAccounts)
 	}
@@ -180,7 +180,7 @@ func HandleListUsers(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotl
 //
 // Fields used in the reply:
 // None
-func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	for _, field := range t.Fields {
 		var subFields []hotline.Field
 
@@ -199,7 +199,7 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 			scanner.Scan()
 
 			var field hotline.Field
-			if _, err := field.Write(scanner.Bytes()); err != nil {
+			if err := field.UnmarshalBinary(scanner.Bytes()); err != nil {
 				cc.Logger.Error("update user: parse sub-field", "err", err)
 				return cc.NewErrReply(t, ErrMsgUpdateAccount)
 			}
@@ -207,7 +207,7 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 		}
 
 		// A single FieldData subfield identifies a delete operation.
-		deleteLogin := hotline.GetField(hotline.FieldData, &subFields)
+		deleteLogin := findField(hotline.FieldData, subFields)
 		if len(subFields) == 1 && deleteLogin != nil {
 			if len(deleteLogin.Data) == 0 {
 				return cc.NewErrReply(t, ErrMsgUpdateAccount)
@@ -238,13 +238,13 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 					//					"You are logged in with an account which was deleted."
 
 					res = append(res,
-						hotline.NewTransaction(hotline.TranServerMsg, [2]byte{},
+						NewTransaction(hotline.TranServerMsg, 0,
 							hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
 							hotline.NewField(hotline.FieldChatOptions, []byte{0}),
 						),
 					)
 
-					go func(c *hotline.ClientConn) {
+					go func(c *ClientConn) {
 						time.Sleep(3 * time.Second)
 						c.Disconnect()
 					}(client)
@@ -255,13 +255,13 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 		}
 
 		// Validate required and fixed-width subfields before changing an account.
-		loginField := hotline.GetField(hotline.FieldUserLogin, &subFields)
+		loginField := findField(hotline.FieldUserLogin, subFields)
 		if loginField == nil || len(loginField.Data) == 0 {
 			return cc.NewErrReply(t, ErrMsgUpdateAccount)
 		}
-		nameField := hotline.GetField(hotline.FieldUserName, &subFields)
-		passwordField := hotline.GetField(hotline.FieldUserPassword, &subFields)
-		accessField := hotline.GetField(hotline.FieldUserAccess, &subFields)
+		nameField := findField(hotline.FieldUserName, subFields)
+		passwordField := findField(hotline.FieldUserPassword, subFields)
+		accessField := findField(hotline.FieldUserAccess, subFields)
 		if accessField != nil && len(accessField.Data) != len(hotline.AccessBitmap{}) {
 			return cc.NewErrReply(t, ErrMsgUpdateAccount)
 		}
@@ -271,8 +271,8 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 
 		// If FieldData is included, this is a rename operation where FieldData contains the login of the existing
 		// account and FieldUserLogin contains the new login.
-		if hotline.GetField(hotline.FieldData, &subFields) != nil {
-			loginToRename = string(hotline.EncodeString(hotline.GetField(hotline.FieldData, &subFields).Data))
+		if findField(hotline.FieldData, subFields) != nil {
+			loginToRename = string(hotline.EncodeString(findField(hotline.FieldData, subFields).Data))
 		}
 		userLogin := loginField.DecodeObfuscatedString()
 		if loginToRename != "" {
@@ -322,10 +322,10 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 			if passwordField != nil {
 				newPass := passwordField.Data
 				if !passwordUnchanged(newPass) {
-					acc.Password = hotline.HashAndSalt(newPass)
+					acc.Password = HashAndSalt(newPass)
 				}
 			} else {
-				acc.Password = hotline.HashAndSalt([]byte(""))
+				acc.Password = HashAndSalt([]byte(""))
 			}
 
 			if accessField != nil {
@@ -372,7 +372,7 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 			if passwordField != nil {
 				password = string(passwordField.Data)
 			}
-			account := hotline.NewAccount(
+			account := NewAccount(
 				userLogin,
 				name,
 				password,
@@ -398,12 +398,12 @@ func HandleUpdateUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 //   - 110 User access    Required - User access privileges bitmap
 //
 // Fields used in the reply: None
-func HandleNewUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleNewUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessCreateUser) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateAccounts)
 	}
 
-	login := t.GetField(hotline.FieldUserLogin).DecodeObfuscatedString()
+	login := t.Field(hotline.FieldUserLogin).DecodeObfuscatedString()
 
 	// If the account already exists, reply with an error.
 	if account := cc.Server.AccountManager.Get(login); account != nil {
@@ -415,14 +415,14 @@ func HandleNewUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 	}
 
 	var newAccess hotline.AccessBitmap
-	copy(newAccess[:], t.GetField(hotline.FieldUserAccess).Data)
+	copy(newAccess[:], t.Field(hotline.FieldUserAccess).Data)
 
 	// Prevent account from creating new account with greater permission
 	if !holdsAll(cc, newAccess) {
 		return cc.NewErrReply(t, ErrMsgAccountMoreAccess)
 	}
 
-	account := hotline.NewAccount(login, string(t.GetField(hotline.FieldUserName).Data), string(t.GetField(hotline.FieldUserPassword).Data), newAccess)
+	account := NewAccount(login, string(t.Field(hotline.FieldUserName).Data), string(t.Field(hotline.FieldUserPassword).Data), newAccess)
 
 	err := cc.Server.AccountManager.Create(*account)
 	if err != nil {
@@ -438,12 +438,12 @@ func HandleNewUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotlin
 //   - 105 User login  Required
 //
 // Fields used in the reply: None
-func HandleDeleteUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleDeleteUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessDeleteUser) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDeleteAccounts)
 	}
 
-	login := t.GetField(hotline.FieldUserLogin).DecodeObfuscatedString()
+	login := t.Field(hotline.FieldUserLogin).DecodeObfuscatedString()
 
 	target := cc.Server.AccountManager.Get(login)
 	if target == nil {
@@ -461,13 +461,13 @@ func HandleDeleteUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 	for _, client := range cc.Server.ClientMgr.List() {
 		if client.GetAccount().Login == login {
 			res = append(res,
-				hotline.NewTransaction(hotline.TranServerMsg, client.ID,
+				NewTransaction(hotline.TranServerMsg, client.ID,
 					hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
 					hotline.NewField(hotline.FieldChatOptions, []byte{2}),
 				),
 			)
 
-			go func(c *hotline.ClientConn) {
+			go func(c *ClientConn) {
 				time.Sleep(2 * time.Second)
 				c.Disconnect()
 			}(client)

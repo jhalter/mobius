@@ -2,11 +2,9 @@ package mobius
 
 import (
 	"encoding/binary"
-	"io"
-	"math/big"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // HandleUserBroadcast broadcasts a message to all users on the server.
@@ -17,14 +15,14 @@ import (
 //   - 101 Data  Required
 //
 // Fields used in the reply: None
-func HandleUserBroadcast(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleUserBroadcast(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessBroadcast) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedSendBroadcast)
 	}
 
 	cc.SendAll(
 		hotline.TranServerMsg,
-		hotline.NewField(hotline.FieldData, t.GetField(hotline.FieldData).Data),
+		hotline.NewField(hotline.FieldData, t.Field(hotline.FieldData).Data),
 		hotline.NewField(hotline.FieldChatOptions, []byte{0}),
 	)
 
@@ -41,12 +39,12 @@ func HandleUserBroadcast(cc *hotline.ClientConn, t *hotline.Transaction) (res []
 // Fields used in the reply:
 //   - 102 User name  User's display name
 //   - 101 Data       User info text string
-func HandleGetClientInfoText(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetClientInfoText(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessGetClientInfo) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedGetClientInfo)
 	}
 
-	clientID, ok := hotline.ClientIDFromBytes(t.GetField(hotline.FieldUserID).Data)
+	clientID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgInvalidUserID)
 	}
@@ -68,15 +66,15 @@ func HandleGetClientInfoText(cc *hotline.ClientConn, t *hotline.Transaction) (re
 //
 // Fields used in the reply:
 //   - 300 User name with info  Repeated - User information for each connected client
-func HandleGetUserNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	var fields []hotline.Field
 	for _, c := range cc.Server.ClientMgr.List() {
-		b, err := io.ReadAll(&hotline.User{
+		b, err := hotline.User{
 			ID:    c.ID,
-			Icon:  c.GetIcon(),
-			Flags: c.FlagBytes(),
+			Icon:  userListInt(c.GetIcon()),
+			Flags: c.GetFlags(),
 			Name:  string(c.GetUserName()),
-		})
+		}.MarshalBinary()
 		if err != nil {
 			cc.Logger.Error("get user name list: read user info", "err", err)
 			return cc.NewErrReply(t, ErrMsgGetUserList)
@@ -85,7 +83,7 @@ func HandleGetUserNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 		fields = append(fields, hotline.NewField(hotline.FieldUsernameWithInfo, b))
 	}
 
-	return []hotline.Transaction{cc.NewReply(t, fields...)}
+	return []Transaction{cc.NewReply(t, fields...)}
 }
 
 // HandleTranAgreed notifies the server that the user accepted the server agreement.
@@ -97,10 +95,10 @@ func HandleGetUserNameList(cc *hotline.ClientConn, t *hotline.Transaction) (res 
 //   - 215 Automatic response  Optional - Auto-response string if options field indicates this feature
 //
 // Fields used in the reply: None
-func HandleTranAgreed(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	if t.GetField(hotline.FieldUserName).Data != nil {
+func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
+	if t.Field(hotline.FieldUserName).Data != nil {
 		if cc.Authorize(hotline.AccessAnyName) {
-			cc.SetUserName(t.GetField(hotline.FieldUserName).Data)
+			cc.SetUserName(t.Field(hotline.FieldUserName).Data)
 		} else {
 			cc.SetUserName([]byte(cc.GetAccount().Name))
 		}
@@ -126,33 +124,32 @@ func HandleTranAgreed(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 		return res
 	}
 
-	cc.SetIcon(t.GetField(hotline.FieldUserIconID).Data)
+	cc.SetIcon(t.Field(hotline.FieldUserIconID).Data)
 
 	cc.Logger.Info("Agreement accepted", "name", string(cc.GetUserName()))
 
 	// the options field is only passed by the client versions > 1.2.3.
 	var opts uint16
-	if options := t.GetField(hotline.FieldOptions).Data; len(options) >= 2 {
+	if options := t.Field(hotline.FieldOptions).Data; len(options) >= 2 {
 		opts = binary.BigEndian.Uint16(options)
 	}
-	optBitmap := big.NewInt(int64(opts))
 
 	// Check refuse private PM option
-	cc.SetFlag(hotline.UserFlagRefusePM, optBitmap.Bit(hotline.UserOptRefusePM))
+	cc.SetFlag(hotline.UserFlagRefusePM, opts&hotline.UserOptRefusePM != 0)
 
 	// Check refuse private chat option
-	cc.SetFlag(hotline.UserFlagRefusePChat, optBitmap.Bit(hotline.UserOptRefuseChat))
+	cc.SetFlag(hotline.UserFlagRefusePChat, opts&hotline.UserOptRefuseChat != 0)
 
 	// Check auto response
-	if optBitmap.Bit(hotline.UserOptAutoResponse) == 1 {
-		cc.SetAutoReply(t.GetField(hotline.FieldAutomaticResponse).Data)
+	if opts&hotline.UserOptAutoResponse != 0 {
+		cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 	}
 
 	trans := cc.NotifyOthers(
-		hotline.NewTransaction(
-			hotline.TranNotifyChangeUser, [2]byte{0, 0},
+		NewTransaction(
+			hotline.TranNotifyChangeUser, 0,
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 		),
@@ -162,7 +159,7 @@ func HandleTranAgreed(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 	if cc.Server.Config.BannerFile != "" || cc.Server.Config.BannerDirectory != "" {
 		banner := cc.Banner()
 		if banner.TypeCode != "" {
-			res = append(res, hotline.NewTransaction(hotline.TranServerBanner, cc.ID, hotline.NewField(hotline.FieldBannerType, []byte(banner.TypeCode))))
+			res = append(res, NewTransaction(hotline.TranServerBanner, cc.ID, hotline.NewField(hotline.FieldBannerType, []byte(banner.TypeCode))))
 		}
 	}
 
@@ -181,12 +178,12 @@ func HandleTranAgreed(cc *hotline.ClientConn, t *hotline.Transaction) (res []hot
 //   - 101 Data      Optional
 //
 // Fields used in the reply: None
-func HandleDisconnectUser(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessDisconUser) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDisconnectUsers)
 	}
 
-	clientID, ok := hotline.ClientIDFromBytes(t.GetField(hotline.FieldUserID).Data)
+	clientID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgInvalidUserID)
 	}
@@ -202,10 +199,10 @@ func HandleDisconnectUser(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 	// If FieldOptions is set, then the client IP is banned in addition to disconnected.
 	// 00 01 = temporary ban
 	// 00 02 = permanent ban
-	if options := t.GetField(hotline.FieldOptions).Data; len(options) > 1 {
+	if options := t.Field(hotline.FieldOptions).Data; len(options) > 1 {
 		switch options[1] {
 		case 1:
-			banUntil := time.Now().Add(hotline.BanDuration)
+			banUntil := time.Now().Add(BanDuration)
 			ip := clientConn.IP()
 
 			if err := cc.Server.BanList.Add(ip, &banUntil); err != nil {
@@ -216,7 +213,7 @@ func HandleDisconnectUser(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 			// send message: "You are temporarily banned on this server"
 			cc.Logger.Info("Disconnect & temporarily ban user", "username", string(clientConn.GetUserName()))
 
-			res = append(res, hotline.NewTransaction(
+			res = append(res, NewTransaction(
 				hotline.TranServerMsg,
 				clientConn.ID,
 				hotline.NewField(hotline.FieldData, []byte(ErrMsgTemporaryBan)),
@@ -234,7 +231,7 @@ func HandleDisconnectUser(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 			// send message: "You are permanently banned on this server"
 			cc.Logger.Info("Disconnect & ban user", "username", string(clientConn.GetUserName()))
 
-			res = append(res, hotline.NewTransaction(
+			res = append(res, NewTransaction(
 				hotline.TranServerMsg,
 				clientConn.ID,
 				hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan)),
@@ -260,12 +257,12 @@ func HandleDisconnectUser(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 //   - 215 Automatic response  Optional - Auto-response string if options field indicates this feature
 //
 // Reply is not expected.
-func HandleSetClientUserInfo(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	cc.SetIcon(t.GetField(hotline.FieldUserIconID).Data)
+func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
+	cc.SetIcon(t.Field(hotline.FieldUserIconID).Data)
 	if cc.Authorize(hotline.AccessAnyName) {
 		oldNickname := string(cc.GetUserName())
-		newNickname := string(t.GetField(hotline.FieldUserName).Data)
-		cc.SetUserName(t.GetField(hotline.FieldUserName).Data)
+		newNickname := string(t.Field(hotline.FieldUserName).Data)
+		cc.SetUserName(t.Field(hotline.FieldUserName).Data)
 
 		login := cc.GetAccount().Login
 		ip := cc.IP()
@@ -289,30 +286,29 @@ func HandleSetClientUserInfo(cc *hotline.ClientConn, t *hotline.Transaction) (re
 	}
 
 	// the options field is only passed by the client versions > 1.2.3.
-	options := t.GetField(hotline.FieldOptions).Data
+	options := t.Field(hotline.FieldOptions).Data
 	if options != nil {
 		var opts uint16
 		if len(options) >= 2 {
 			opts = binary.BigEndian.Uint16(options)
 		}
-		optBitmap := big.NewInt(int64(opts))
 
-		cc.SetFlag(hotline.UserFlagRefusePM, optBitmap.Bit(hotline.UserOptRefusePM))
-		cc.SetFlag(hotline.UserFlagRefusePChat, optBitmap.Bit(hotline.UserOptRefuseChat))
+		cc.SetFlag(hotline.UserFlagRefusePM, opts&hotline.UserOptRefusePM != 0)
+		cc.SetFlag(hotline.UserFlagRefusePChat, opts&hotline.UserOptRefuseChat != 0)
 
 		// Check auto response
-		if optBitmap.Bit(hotline.UserOptAutoResponse) == 1 {
-			cc.SetAutoReply(t.GetField(hotline.FieldAutomaticResponse).Data)
+		if opts&hotline.UserOptAutoResponse != 0 {
+			cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 		} else {
 			cc.SetAutoReply([]byte{})
 		}
 	}
 
 	for _, c := range cc.Server.ClientMgr.List() {
-		res = append(res, hotline.NewTransaction(
+		res = append(res, NewTransaction(
 			hotline.TranNotifyChangeUser,
 			c.ID,
-			hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
@@ -327,7 +323,7 @@ func HandleSetClientUserInfo(cc *hotline.ClientConn, t *hotline.Transaction) (re
 // Fields used in the request: None
 //
 // Fields used in the reply: None
-func HandleKeepAlive(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleKeepAlive(cc *ClientConn, t *Transaction) (res []Transaction) {
 	res = append(res, cc.NewReply(t))
 
 	return res

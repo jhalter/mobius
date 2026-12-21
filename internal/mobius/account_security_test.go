@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,8 +33,8 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 		modAccess.Set(bit)
 	}
 	modPass := "mod-pw"
-	require.NoError(t, s.srv.AccountManager.Create(*hotline.NewAccount("mod", "Moderator", string(hotline.EncodeString([]byte(modPass))), modAccess)))
-	require.NoError(t, s.srv.AccountManager.Create(*hotline.NewAccount("weak", "Weak", "", hotline.AccessBitmap{})))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mod", "Moderator", string(hotline.EncodeString([]byte(modPass))), modAccess)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("weak", "Weak", "", hotline.AccessBitmap{})))
 
 	adminFile := filepath.Join(s.cfgDir, "Users", e2eAdminLogin+".yaml")
 	adminBefore, err := os.ReadFile(adminFile)
@@ -174,8 +174,8 @@ func TestYAMLAccountManager_RenameSafety(t *testing.T) {
 	assert.ErrorIs(t, am.Update(guest, "admin"), ErrAccountExists)
 	assert.ErrorIs(t, am.Update(guest, "ADMIN"), ErrAccountExists)
 	assert.ErrorIs(t, am.Update(guest, "../escaped"), ErrInvalidLogin)
-	assert.ErrorIs(t, am.Create(*hotline.NewAccount("Admin", "", "", hotline.AccessBitmap{})), ErrAccountExists)
-	assert.ErrorIs(t, am.Create(*hotline.NewAccount("../escaped", "", "", hotline.AccessBitmap{})), ErrInvalidLogin)
+	assert.ErrorIs(t, am.Create(*NewAccount("Admin", "", "", hotline.AccessBitmap{})), ErrAccountExists)
+	assert.ErrorIs(t, am.Create(*NewAccount("../escaped", "", "", hotline.AccessBitmap{})), ErrInvalidLogin)
 
 	after, err := os.ReadFile(filepath.Join(dir, "admin.yaml"))
 	require.NoError(t, err)

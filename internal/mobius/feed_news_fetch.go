@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/mmcdole/gofeed"
 	xhtml "golang.org/x/net/html"
 )
@@ -31,7 +31,7 @@ var errFeedResponseTooLarge = errors.New("feed response exceeds 2 MiB")
 
 type normalizedFeedItem struct {
 	identity    string
-	article     hotline.NewsArtData
+	article     NewsArticle
 	publishedAt time.Time
 	sourceIndex int
 }
@@ -189,11 +189,11 @@ func normalizeSyndicationFeed(feed *gofeed.Feed, fetchedAt time.Time) ([]normali
 		poster := feedItemPoster(item, feed, "News Feed")
 		items = append(items, normalizedFeedItem{
 			identity: identity,
-			article: hotline.NewsArtData{
+			article: NewsArticle{
 				Title:    title,
 				Poster:   poster,
 				Date:     hotline.NewNewsTime(publishedAt),
-				DataFlav: slices.Clone(hotline.NewsFlavor),
+				DataFlav: []byte(hotline.NewsFlavor),
 				Data:     feedArticleBody(item, rawBody),
 			},
 			publishedAt: publishedAt,

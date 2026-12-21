@@ -3,9 +3,8 @@ package mobius
 import (
 	"bytes"
 	"fmt"
-	"io"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 )
 
 // HandleChatSend sends a chat message to the chat.
@@ -18,7 +17,7 @@ import (
 //   - 101 Data          Chat message string
 //
 // Reply is not expected.
-func HandleChatSend(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessSendChat) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedParticipateChat)
 	}
@@ -26,22 +25,22 @@ func HandleChatSend(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 	// Truncate long usernames
 	// %13.13s: This means a string that is right-aligned in a field of 13 characters.
 	// If the string is longer than 13 characters, it will be truncated to 13 characters.
-	formattedMsg := fmt.Sprintf("\r%13.13s:  %s", cc.GetUserName(), t.GetField(hotline.FieldData).Data)
+	formattedMsg := fmt.Sprintf("\r%13.13s:  %s", cc.GetUserName(), t.Field(hotline.FieldData).Data)
 
 	// By holding the option key, Hotline chat allows users to send /me formatted messages like:
 	// *** Halcyon does stuff
 	// This is indicated by the presence of the optional field FieldChatOptions set to a value of 1.
 	// Most clients do not send this option for normal chat messages.
-	if t.GetField(hotline.FieldChatOptions).Data != nil && bytes.Equal(t.GetField(hotline.FieldChatOptions).Data, []byte{0, 1}) {
-		formattedMsg = fmt.Sprintf("\r*** %s %s", cc.GetUserName(), t.GetField(hotline.FieldData).Data)
+	if t.Field(hotline.FieldChatOptions).Data != nil && bytes.Equal(t.Field(hotline.FieldChatOptions).Data, []byte{0, 1}) {
+		formattedMsg = fmt.Sprintf("\r*** %s %s", cc.GetUserName(), t.Field(hotline.FieldData).Data)
 	}
 
 	// Truncate the message to the limit.  This does not handle the edge case of a string ending on multibyte character.
-	formattedMsg = formattedMsg[:min(len(formattedMsg), hotline.LimitChatMsg)]
+	formattedMsg = formattedMsg[:min(len(formattedMsg), LimitChatMsg)]
 
 	// The ChatID field is used to identify messages as belonging to a private chat.
 	// All clients *except* Frogblast omit this field for public chat, but Frogblast sends a value of 00 00 00 00.
-	chatID := t.GetField(hotline.FieldChatID).Data
+	chatID := t.Field(hotline.FieldChatID).Data
 	if chatID != nil && !bytes.Equal([]byte{0, 0, 0, 0}, chatID) {
 		privChatID, ok := hotline.ChatIDFromBytes(chatID)
 		if !ok {
@@ -50,7 +49,7 @@ func HandleChatSend(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 
 		// send the message to all connected clients of the private chat
 		for _, c := range cc.Server.ChatMgr.Members(privChatID) {
-			res = append(res, hotline.NewTransaction(
+			res = append(res, NewTransaction(
 				hotline.TranChatMsg,
 				c.ID,
 				hotline.NewField(hotline.FieldChatID, chatID),
@@ -67,7 +66,7 @@ func HandleChatSend(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 		}
 		// Skip clients that do not have the read chat permission.
 		if c.Authorize(hotline.AccessReadChat) {
-			res = append(res, hotline.NewTransaction(hotline.TranChatMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(formattedMsg))))
+			res = append(res, NewTransaction(hotline.TranChatMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(formattedMsg))))
 		}
 	}
 	//cc.Server.mux.Unlock()
@@ -84,32 +83,32 @@ func HandleChatSend(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 //   - 214 Quoting message  Optional
 //
 // Fields used in the reply: None
-func HandleSendInstantMsg(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessSendPrivMsg) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedSendPrivateMsg)
 	}
 
-	msg := t.GetField(hotline.FieldData)
-	userID := t.GetField(hotline.FieldUserID)
+	msg := t.Field(hotline.FieldData)
+	userID := t.Field(hotline.FieldUserID)
 
 	targetID, ok := hotline.ClientIDFromBytes(userID.Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgInvalidUserID)
 	}
 
-	reply := hotline.NewTransaction(
+	reply := NewTransaction(
 		hotline.TranServerMsg,
 		targetID,
 		hotline.NewField(hotline.FieldData, msg.Data),
 		hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-		hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+		hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 		hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
 	)
 
 	// Later versions of Hotline include the original message in the FieldQuotingMsg field so
 	//  the receiving client can display both the received message and what it is in reply to
-	if t.GetField(hotline.FieldQuotingMsg).Data != nil {
-		reply.Fields = append(reply.Fields, hotline.NewField(hotline.FieldQuotingMsg, t.GetField(hotline.FieldQuotingMsg).Data))
+	if t.Field(hotline.FieldQuotingMsg).Data != nil {
+		reply.Fields = append(reply.Fields, hotline.NewField(hotline.FieldQuotingMsg, t.Field(hotline.FieldQuotingMsg).Data))
 	}
 
 	otherClient := cc.Server.ClientMgr.Get(targetID)
@@ -122,12 +121,12 @@ func HandleSendInstantMsg(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 	// Check if target user has "Refuse private messages" flag
 	if otherClient.IsFlagSet(hotline.UserFlagRefusePM) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranServerMsg,
 				cc.ID,
 				hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(otherClient.GetUserName()), "private messages"))),
 				hotline.NewField(hotline.FieldUserName, otherClient.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, otherClient.ID[:]),
+				hotline.NewField(hotline.FieldUserID, otherClient.ID.Bytes()),
 				hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
 			),
 		)
@@ -138,12 +137,12 @@ func HandleSendInstantMsg(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 	// Respond with auto reply if other client has it enabled
 	if len(otherClient.GetAutoReply()) > 0 {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranServerMsg,
 				cc.ID,
 				hotline.NewField(hotline.FieldData, otherClient.GetAutoReply()),
 				hotline.NewField(hotline.FieldUserName, otherClient.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, otherClient.ID[:]),
+				hotline.NewField(hotline.FieldUserID, otherClient.ID.Bytes()),
 				hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
 			),
 		)
@@ -163,13 +162,13 @@ func HandleSendInstantMsg(cc *hotline.ClientConn, t *hotline.Transaction) (res [
 //   - 112 User flags    Inviting user's flags
 //   - 102 User name     Inviting user's name
 //   - 114 Chat ID       New chat room identifier
-func HandleInviteNewChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenChat) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedRequestPrivateChat)
 	}
 
 	// Client to Invite
-	targetID, ok := hotline.ClientIDFromBytes(t.GetField(hotline.FieldUserID).Data)
+	targetID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgInvalidUserID)
 	}
@@ -185,23 +184,23 @@ func HandleInviteNewChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []
 
 	if targetClient.IsFlagSet(hotline.UserFlagRefusePChat) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranServerMsg,
 				cc.ID,
 				hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(targetClient.GetUserName()), "private chats"))),
 				hotline.NewField(hotline.FieldUserName, targetClient.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, targetClient.ID[:]),
+				hotline.NewField(hotline.FieldUserID, targetClient.ID.Bytes()),
 				hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
 			),
 		)
 	} else {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranInviteToChat,
 				targetID,
-				hotline.NewField(hotline.FieldChatID, newChatID[:]),
+				hotline.NewField(hotline.FieldChatID, newChatID.Bytes()),
 				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			),
 		)
 	}
@@ -209,9 +208,9 @@ func HandleInviteNewChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []
 	return append(
 		res,
 		cc.NewReply(t,
-			hotline.NewField(hotline.FieldChatID, newChatID[:]),
+			hotline.NewField(hotline.FieldChatID, newChatID.Bytes()),
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 		),
@@ -225,17 +224,17 @@ func HandleInviteNewChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []
 //   - 114 Chat ID  Required
 //
 // Reply is not expected.
-func HandleInviteToChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
+func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenChat) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedRequestPrivateChat)
 	}
 
 	// Client to Invite
-	targetID, ok := hotline.ClientIDFromBytes(t.GetField(hotline.FieldUserID).Data)
+	targetID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgInvalidUserID)
 	}
-	chatID := t.GetField(hotline.FieldChatID).Data
+	chatID := t.Field(hotline.FieldChatID).Data
 
 	targetClient := cc.Server.ClientMgr.Get(targetID)
 	if targetClient == nil {
@@ -245,23 +244,23 @@ func HandleInviteToChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 	// Honour "Refuse private chat" as HandleInviteNewChat does: tell the inviter instead.
 	if targetClient.IsFlagSet(hotline.UserFlagRefusePChat) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranServerMsg,
 				cc.ID,
 				hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(targetClient.GetUserName()), "private chats"))),
 				hotline.NewField(hotline.FieldUserName, targetClient.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, targetClient.ID[:]),
+				hotline.NewField(hotline.FieldUserID, targetClient.ID.Bytes()),
 				hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
 			),
 		)
 	} else {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranInviteToChat,
 				targetID,
 				hotline.NewField(hotline.FieldChatID, chatID),
 				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			),
 		)
 	}
@@ -271,7 +270,7 @@ func HandleInviteToChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 			t,
 			hotline.NewField(hotline.FieldChatID, chatID),
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 		),
@@ -284,8 +283,8 @@ func HandleInviteToChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []h
 //   - 114 Chat ID  Required
 //
 // Reply is not expected.
-func HandleRejectChatInvite(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.GetField(hotline.FieldChatID).Data)
+func HandleRejectChatInvite(cc *ClientConn, t *Transaction) (res []Transaction) {
+	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		cc.Logger.Error("reject chat invite: invalid chat ID")
 		return res
@@ -293,10 +292,10 @@ func HandleRejectChatInvite(cc *hotline.ClientConn, t *hotline.Transaction) (res
 
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranChatMsg,
 				c.ID,
-				hotline.NewField(hotline.FieldChatID, chatID[:]),
+				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
 				hotline.NewField(hotline.FieldData, fmt.Appendf(nil, "%s declined invitation to chat", cc.GetUserName())),
 			),
 		)
@@ -313,8 +312,8 @@ func HandleRejectChatInvite(cc *hotline.ClientConn, t *hotline.Transaction) (res
 // Fields used in the reply:
 //   - 115 Chat subject         Current chat room subject
 //   - 300 User name with info  Repeated - User information for each chat member
-func HandleJoinChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.GetField(hotline.FieldChatID).Data)
+func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
+	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgInvalidChatID)
 	}
@@ -322,12 +321,12 @@ func HandleJoinChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 	// Send TranNotifyChatChangeUser to current members of the chat to inform of new user
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranNotifyChatChangeUser,
 				c.ID,
-				hotline.NewField(hotline.FieldChatID, chatID[:]),
+				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
 				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 				hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 				hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 			),
@@ -340,12 +339,12 @@ func HandleJoinChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 
 	replyFields := []hotline.Field{hotline.NewField(hotline.FieldChatSubject, []byte(subject))}
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
-		b, err := io.ReadAll(&hotline.User{
+		b, err := hotline.User{
 			ID:    c.ID,
-			Icon:  c.GetIcon(),
-			Flags: c.FlagBytes(),
+			Icon:  userListInt(c.GetIcon()),
+			Flags: c.GetFlags(),
 			Name:  string(c.GetUserName()),
-		})
+		}.MarshalBinary()
 		if err != nil {
 			cc.Logger.Error("join chat: read member info", "err", err)
 			return cc.NewErrReply(t, ErrMsgJoinChat)
@@ -362,8 +361,8 @@ func HandleJoinChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotli
 //   - 114 Chat ID  Required
 //
 // Reply is not expected.
-func HandleLeaveChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.GetField(hotline.FieldChatID).Data)
+func HandleLeaveChat(cc *ClientConn, t *Transaction) (res []Transaction) {
+	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		cc.Logger.Error("leave chat: invalid chat ID")
 		return res
@@ -374,11 +373,11 @@ func HandleLeaveChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotl
 	// Notify members of the private chat that the user has left
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranNotifyChatDeleteUser,
 				c.ID,
-				hotline.NewField(hotline.FieldChatID, chatID[:]),
-				hotline.NewField(hotline.FieldUserID, cc.ID[:]),
+				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
+				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			),
 		)
 	}
@@ -393,23 +392,23 @@ func HandleLeaveChat(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotl
 //   - 115 Chat subject  Required - Chat subject string
 //
 // Reply is not expected.
-func HandleSetChatSubject(cc *hotline.ClientConn, t *hotline.Transaction) (res []hotline.Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.GetField(hotline.FieldChatID).Data)
+func HandleSetChatSubject(cc *ClientConn, t *Transaction) (res []Transaction) {
+	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		cc.Logger.Error("set chat subject: invalid chat ID")
 		return res
 	}
 
-	cc.Server.ChatMgr.SetSubject(chatID, string(t.GetField(hotline.FieldChatSubject).Data))
+	cc.Server.ChatMgr.SetSubject(chatID, string(t.Field(hotline.FieldChatSubject).Data))
 
 	// Notify chat members of new subject.
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
 		res = append(res,
-			hotline.NewTransaction(
+			NewTransaction(
 				hotline.TranNotifyChatSubject,
 				c.ID,
-				hotline.NewField(hotline.FieldChatID, chatID[:]),
-				hotline.NewField(hotline.FieldChatSubject, t.GetField(hotline.FieldChatSubject).Data),
+				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
+				hotline.NewField(hotline.FieldChatSubject, t.Field(hotline.FieldChatSubject).Data),
 			),
 		)
 	}

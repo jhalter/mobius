@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	textencoding "golang.org/x/text/encoding"
@@ -43,26 +43,26 @@ func testFeedResponse(status int, body string, headers map[string]string) *http.
 	return response
 }
 
-func testNewsFeedConfig(url string, path ...string) hotline.NewsFeedConfig {
-	return hotline.NewsFeedConfig{CategoryPath: path, URL: url}
+func testNewsFeedConfig(url string, path ...string) NewsFeedConfig {
+	return NewsFeedConfig{CategoryPath: path, URL: url}
 }
 
 func addTestNewsCategory(t *testing.T, base *ThreadedNewsYAML, path []string, name string) {
 	t.Helper()
-	require.NoError(t, base.CreateGrouping(path, name, hotline.NewsCategory))
+	require.NoError(t, base.CreateGrouping(path, name, newsCategory))
 }
 
 func newTestFeedNewsManager(
 	t *testing.T,
 	base *ThreadedNewsYAML,
-	config hotline.NewsFeedConfig,
+	config NewsFeedConfig,
 	transport http.RoundTripper,
 	encoding string,
 ) *FeedNewsManager {
 	t.Helper()
 	manager, err := NewFeedNewsManager(
 		base,
-		[]hotline.NewsFeedConfig{config},
+		[]NewsFeedConfig{config},
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		"mobius-test",
 		encoding,
@@ -74,7 +74,7 @@ func newTestFeedNewsManager(
 	return manager
 }
 
-func feedState(t *testing.T, base *ThreadedNewsYAML, path ...string) *hotline.NewsFeedCategoryState {
+func feedState(t *testing.T, base *ThreadedNewsYAML, path ...string) *NewsFeedCategoryState {
 	t.Helper()
 	state := base.NewsItem(path).FeedState
 	require.NotNil(t, state)
@@ -121,8 +121,8 @@ func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 
 	// Imported roots are completely ordinary: local roots, replies, and deletion
 	// all use the conventional manager.
-	require.NoError(t, manager.PostArticle([]string{"Afterglow Releases"}, 0, hotline.NewsArtData{Title: "Local root"}))
-	require.NoError(t, manager.PostArticle([]string{"Afterglow Releases"}, rootID, hotline.NewsArtData{Title: "Reply"}))
+	require.NoError(t, manager.PostArticle([]string{"Afterglow Releases"}, 0, NewsArticle{Title: "Local root"}))
+	require.NoError(t, manager.PostArticle([]string{"Afterglow Releases"}, rootID, NewsArticle{Title: "Reply"}))
 	require.NoError(t, manager.DeleteArticle([]string{"Afterglow Releases"}, rootID, true))
 	assert.Nil(t, manager.GetArticle([]string{"Afterglow Releases"}, rootID))
 
@@ -361,7 +361,7 @@ func TestFeedNewsManager_ArticleListLimitPersistsFittingPrefixAndRetries(t *test
 	require.NoError(t, err)
 	assert.Greater(t, list.Count, 0)
 	assert.Less(t, list.Count, 300)
-	encoded, err := io.ReadAll(&list)
+	encoded, err := list.MarshalBinary()
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(encoded), 65535)
 	state := feedState(t, base, "Releases")
@@ -378,11 +378,11 @@ func TestFeedNewsManager_ValidatesExistingOrdinaryTarget(t *testing.T) {
 	base := newTestThreadedNews(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	_, err := NewFeedNewsManager(base, []hotline.NewsFeedConfig{testNewsFeedConfig(testFeedURL, "Missing")}, logger, "test", "utf8")
+	_, err := NewFeedNewsManager(base, []NewsFeedConfig{testNewsFeedConfig(testFeedURL, "Missing")}, logger, "test", "utf8")
 	require.ErrorContains(t, err, "does not exist")
-	_, err = NewFeedNewsManager(base, []hotline.NewsFeedConfig{testNewsFeedConfig(testFeedURL, "Archive")}, logger, "test", "utf8")
+	_, err = NewFeedNewsManager(base, []NewsFeedConfig{testNewsFeedConfig(testFeedURL, "Archive")}, logger, "test", "utf8")
 	require.ErrorContains(t, err, "ordinary news category")
-	_, err = NewFeedNewsManager(base, []hotline.NewsFeedConfig{
+	_, err = NewFeedNewsManager(base, []NewsFeedConfig{
 		testNewsFeedConfig("https://example.com/one.xml", "General"),
 		testNewsFeedConfig("https://example.com/two.xml", "General"),
 	}, logger, "test", "utf8")

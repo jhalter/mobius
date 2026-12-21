@@ -3,13 +3,12 @@ package mobius
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,16 +47,16 @@ func TestHandleMoveFileDestination(t *testing.T) {
 		{name: "UTF-8 filename conflict", fileName: "Café", encoding: "utf8", destination: "file", wantError: encodedConflict},
 		{name: "partial upload with forks", destination: "partial", wantError: conflict},
 		{name: "partial file alone", destination: "entry", entryName: "%s.incomplete", wantError: conflict},
-		{name: "resource fork alone", destination: "entry", entryName: hotline.RsrcForkNameTemplate, wantError: conflict},
-		{name: "info fork alone", destination: "entry", entryName: hotline.InfoForkNameTemplate, wantError: conflict},
+		{name: "resource fork alone", destination: "entry", entryName: RsrcForkNameTemplate, wantError: conflict},
+		{name: "info fork alone", destination: "entry", entryName: InfoForkNameTemplate, wantError: conflict},
 		{name: "folder onto partial upload", isDir: true, destination: "partial", wantError: conflict},
-		{name: "folder onto info fork", isDir: true, destination: "entry", entryName: hotline.InfoForkNameTemplate, wantError: conflict},
+		{name: "folder onto info fork", isDir: true, destination: "entry", entryName: InfoForkNameTemplate, wantError: conflict},
 		{name: "broken alias", destination: "entry", entryName: "%s", alias: true, wantError: conflict},
 		{name: "folder onto broken alias", isDir: true, destination: "entry", entryName: "%s", alias: true, wantError: conflict},
 		{name: "broken partial alias", destination: "entry", entryName: "%s.incomplete", alias: true, wantError: conflict},
-		{name: "broken resource alias", destination: "entry", entryName: hotline.RsrcForkNameTemplate, alias: true, wantError: conflict},
-		{name: "broken info alias", destination: "entry", entryName: hotline.InfoForkNameTemplate, alias: true, wantError: conflict},
-		{name: "fork lookup error", lookupEntry: hotline.InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: ErrMsgMoveFile},
+		{name: "broken resource alias", destination: "entry", entryName: RsrcForkNameTemplate, alias: true, wantError: conflict},
+		{name: "broken info alias", destination: "entry", entryName: InfoForkNameTemplate, alias: true, wantError: conflict},
+		{name: "fork lookup error", lookupEntry: InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: ErrMsgMoveFile},
 		{name: "alias lookup error", readLinkErr: fs.ErrPermission, wantError: ErrMsgMoveFile},
 		{name: "backend without alias support", readLinkErr: &fs.PathError{Op: "readlink", Err: errors.ErrUnsupported}},
 	}
@@ -94,7 +93,7 @@ func TestHandleMoveFileDestination(t *testing.T) {
 				delete(destinationFiles, completePath)
 				if !tt.isDir {
 					// A completed source need not have its own partial upload.
-					partialPath := filepath.Join(sourceDir, fileName+hotline.IncompleteFileSuffix)
+					partialPath := filepath.Join(sourceDir, fileName+IncompleteFileSuffix)
 					require.NoError(t, os.Remove(partialPath))
 					delete(sourceFiles, partialPath)
 				}
@@ -110,7 +109,7 @@ func TestHandleMoveFileDestination(t *testing.T) {
 			}
 
 			store := &moveDestinationTestStore{
-				FileStore:   &hotline.OSFileStore{},
+				FileStore:   &OSFileStore{},
 				destination: filepath.Join(destinationDir, fileName),
 				lookupErr:   tt.lookupErr,
 				readLinkErr: tt.readLinkErr,
@@ -119,15 +118,15 @@ func TestHandleMoveFileDestination(t *testing.T) {
 			if tt.lookupEntry != "" {
 				store.lookupPath = filepath.Join(destinationDir, fmt.Sprintf(tt.lookupEntry, fileName))
 			}
-			srv, err := hotline.NewServer(
-				hotline.WithConfig(hotline.Config{FileRoot: filepath.Join(root, "unused-global-root"), Encoding: encoding}),
-				hotline.WithFileStore(store),
-				hotline.WithLogger(NewTestLogger()),
+			srv, err := NewServer(
+				WithConfig(Config{FileRoot: filepath.Join(root, "unused-global-root"), Encoding: encoding}),
+				WithFileStore(store),
+				WithLogger(NewTestLogger()),
 			)
 			require.NoError(t, err)
 			cc := srv.NewClientConn(nil, "127.0.0.1:1")
 			cc.Logger = srv.Logger
-			cc.Account = &hotline.Account{FileRoot: root}
+			cc.Account = &Account{FileRoot: root}
 			if !tt.denied {
 				if tt.isDir {
 					cc.Account.Access.Set(hotline.AccessMoveFolder)
@@ -137,7 +136,7 @@ func TestHandleMoveFileDestination(t *testing.T) {
 			}
 			encodedName, err := cc.TextEncoder().String(fileName)
 			require.NoError(t, err)
-			req := hotline.NewTransaction(hotline.TranMoveFile, cc.ID,
+			req := NewTransaction(hotline.TranMoveFile, cc.ID,
 				hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
 				hotline.NewField(hotline.FieldFilePath, hotline.EncodeFilePath("source")),
 				hotline.NewField(hotline.FieldFileNewPath, hotline.EncodeFilePath(filepath.Base(destinationDir))),
@@ -148,9 +147,9 @@ func TestHandleMoveFileDestination(t *testing.T) {
 			require.Len(t, replies, 1)
 			assert.Equal(t, req.ID, replies[0].ID)
 			assert.Equal(t, cc.ID, replies[0].ClientID)
-			assert.Equal(t, uint8(1), replies[0].IsReply)
+			assert.Equal(t, true, replies[0].IsReply)
 			if tt.wantError != "" {
-				assert.Equal(t, [4]byte{0, 0, 0, 1}, replies[0].ErrorCode)
+				assert.Equal(t, uint32(1), replies[0].ErrorCode)
 				encodedError, err := cc.TextEncoder().String(tt.wantError)
 				require.NoError(t, err)
 				assert.Equal(t, []hotline.Field{hotline.NewField(hotline.FieldError, []byte(encodedError))}, replies[0].Fields)
@@ -181,7 +180,7 @@ func TestHandleMoveFileDestination(t *testing.T) {
 				return
 			}
 
-			assert.Equal(t, [4]byte{}, replies[0].ErrorCode)
+			assert.Equal(t, uint32(0), replies[0].ErrorCode)
 			assert.Empty(t, replies[0].Fields)
 			for name, want := range sourceFiles {
 				rel, err := filepath.Rel(sourceDir, name)
@@ -207,11 +206,11 @@ func writeMoveTestItem(t *testing.T, dir, name string, isDir bool, content strin
 		files[filepath.Join(dir, name, "child.txt")] = []byte(content)
 	} else {
 		files[filepath.Join(dir, name)] = []byte(content)
-		files[filepath.Join(dir, name+hotline.IncompleteFileSuffix)] = []byte(content + " partial")
+		files[filepath.Join(dir, name+IncompleteFileSuffix)] = []byte(content + " partial")
 		files[filepath.Join(dir, ".rsrc_"+name)] = []byte(content + " resource")
 		info := hotline.NewFlatFileInformationFork(name, [8]byte{}, "TEXT", "TEXT")
 		require.NoError(t, info.SetComment([]byte(content)))
-		data, err := io.ReadAll(&info)
+		data, err := info.MarshalBinary()
 		require.NoError(t, err)
 		files[filepath.Join(dir, ".info_"+name)] = data
 	}
@@ -222,7 +221,7 @@ func writeMoveTestItem(t *testing.T, dir, name string, isDir bool, content strin
 }
 
 type moveDestinationTestStore struct {
-	hotline.FileStore
+	FileStore
 	destination       string
 	lookupPath        string
 	lookupErr         error

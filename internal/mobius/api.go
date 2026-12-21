@@ -8,8 +8,6 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
-
-	"github.com/jhalter/mobius/hotline"
 )
 
 // OnlineLister returns the list of currently online users. It is implemented by
@@ -41,7 +39,7 @@ func (lrw *logResponseWriter) Write(b []byte) (int, error) {
 // APIServer provides REST API endpoints for managing a Hotline server.
 // It supports user management, banning operations, and server administration.
 type APIServer struct {
-	hlServer *hotline.Server
+	hlServer *Server
 	online   OnlineLister
 	logger   *slog.Logger
 	mux      *http.ServeMux
@@ -69,7 +67,7 @@ func (srv *APIServer) logMiddleware(next http.Handler) http.Handler {
 
 // NewAPIServer creates a new APIServer instance with the specified configuration.
 // It sets up all API routes and middleware.
-func NewAPIServer(hlServer *hotline.Server, online OnlineLister, reloadFunc func(), logger *slog.Logger, apiKey string) *APIServer {
+func NewAPIServer(hlServer *Server, online OnlineLister, reloadFunc func(), logger *slog.Logger, apiKey string) *APIServer {
 	srv := APIServer{
 		hlServer: hlServer,
 		online:   online,

@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/charmap"
@@ -22,14 +22,14 @@ func rawFilePath(items ...string) []byte {
 
 // fileSecurityClient returns a client with every file permission except UploadAnywhere and
 // ViewDropBoxes, over an in-memory library.
-func fileSecurityClient(t *testing.T) (*hotline.ClientConn, *hotline.MemFileStore) {
+func fileSecurityClient(t *testing.T) (*ClientConn, *MemFileStore) {
 	t.Helper()
-	store := hotline.NewMemFileStore()
+	store := NewMemFileStore()
 	require.NoError(t, store.WriteFile("Files/Public/Team Drop Box/doc.txt", []byte("secret"), 0644))
 	require.NoError(t, store.WriteFile("Files/Public/readme.txt", []byte("hello"), 0644))
 	require.NoError(t, store.Mkdir("Files/Public/Uploads", 0755))
 
-	account := &hotline.Account{Login: "user"}
+	account := &Account{Login: "user"}
 	for _, bit := range []int{
 		hotline.AccessDeleteFile, hotline.AccessUploadFile, hotline.AccessDownloadFile,
 		hotline.AccessRenameFile, hotline.AccessMoveFile, hotline.AccessCreateFolder,
@@ -39,14 +39,14 @@ func fileSecurityClient(t *testing.T) (*hotline.ClientConn, *hotline.MemFileStor
 	} {
 		account.Access.Set(bit)
 	}
-	return &hotline.ClientConn{
+	return &ClientConn{
 		Account:               account,
 		Logger:                NewTestLogger(),
-		ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-		Server: &hotline.Server{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Server: &Server{
 			FS:              store,
-			FileTransferMgr: hotline.NewMemFileTransferMgr(),
-			Config:          hotline.Config{FileRoot: "Files"},
+			FileTransferMgr: NewMemFileTransferMgr(),
+			Config:          Config{FileRoot: "Files"},
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
 		},
@@ -93,7 +93,7 @@ func TestReadPathRejectsMultiComponentNames(t *testing.T) {
 func TestUploadRestrictionCannotBeBypassed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		handler hotline.HandlerFunc
+		handler HandlerFunc
 		kind    hotline.TranType
 		extra   []hotline.Field
 	}{
@@ -104,13 +104,13 @@ func TestUploadRestrictionCannotBeBypassed(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			upload := func(filePath []byte) hotline.Transaction {
+			upload := func(filePath []byte) Transaction {
 				cc, _ := fileSecurityClient(t)
 				fields := append([]hotline.Field{
 					hotline.NewField(hotline.FieldFileName, []byte("evil")),
 					hotline.NewField(hotline.FieldFilePath, filePath),
 				}, tc.extra...)
-				tr := hotline.NewTransaction(tc.kind, cc.ID, fields...)
+				tr := NewTransaction(tc.kind, cc.ID, fields...)
 				reply := tc.handler(cc, &tr)
 				require.Len(t, reply, 1)
 				return reply[0]
@@ -135,7 +135,7 @@ func TestRenameCannotMoveItems(t *testing.T) {
 	for _, fileName := range []string{"Team Drop Box/doc.txt", `Team Drop Box\doc.txt`, "../Public/readme.txt"} {
 		t.Run(fileName, func(t *testing.T) {
 			cc, store := fileSecurityClient(t)
-			tr := hotline.NewTransaction(hotline.TranSetFileInfo, cc.ID,
+			tr := NewTransaction(hotline.TranSetFileInfo, cc.ID,
 				hotline.NewField(hotline.FieldFilePath, rawFilePath("Public")),
 				hotline.NewField(hotline.FieldFileName, []byte(fileName)),
 				hotline.NewField(hotline.FieldFileNewName, []byte("stolen.txt")),
@@ -156,7 +156,7 @@ func TestRenameCannotMoveItems(t *testing.T) {
 func TestItemRequestsRequireAName(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		handler hotline.HandlerFunc
+		handler HandlerFunc
 		kind    hotline.TranType
 		fields  []hotline.Field
 	}{
@@ -172,7 +172,7 @@ func TestItemRequestsRequireAName(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc, store := fileSecurityClient(t)
-			tr := hotline.NewTransaction(tc.kind, cc.ID, tc.fields...)
+			tr := NewTransaction(tc.kind, cc.ID, tc.fields...)
 			reply := tc.handler(cc, &tr)
 			require.Len(t, reply, 1)
 			assert.NotZero(t, reply[0].ErrorCode)
@@ -189,7 +189,7 @@ func TestNewFolderRejectsMultiComponentNames(t *testing.T) {
 	for _, name := range []string{"..", "a/b", `..\escape`, "Public/Team Drop Box/new"} {
 		t.Run(name, func(t *testing.T) {
 			cc, store := fileSecurityClient(t)
-			tr := hotline.NewTransaction(hotline.TranNewFolder, cc.ID,
+			tr := NewTransaction(hotline.TranNewFolder, cc.ID,
 				hotline.NewField(hotline.FieldFileName, []byte(name)))
 			reply := HandleNewFolder(cc, &tr)
 			require.Len(t, reply, 1)
@@ -200,7 +200,7 @@ func TestNewFolderRejectsMultiComponentNames(t *testing.T) {
 	}
 
 	cc, store := fileSecurityClient(t)
-	tr := hotline.NewTransaction(hotline.TranNewFolder, cc.ID,
+	tr := NewTransaction(hotline.TranNewFolder, cc.ID,
 		hotline.NewField(hotline.FieldFilePath, rawFilePath("Public")),
 		hotline.NewField(hotline.FieldFileName, []byte("New Folder")))
 	reply := HandleNewFolder(cc, &tr)

@@ -6,35 +6,35 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jhalter/mobius/hotline"
+	"github.com/jhalter/go-hotline"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/text/encoding/charmap"
 )
 
 func TestHandleUploadFile(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when request is valid and user has Upload Anywhere permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Server: &hotline.Server{
+				cc: &ClientConn{
+					Server: &Server{
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
 						TextEncoder:     charmap.Macintosh.NewEncoder(),
-						FS:              &hotline.OSFileStore{},
-						FileTransferMgr: hotline.NewMemFileTransferMgr(),
-						Config: hotline.Config{
+						FS:              &OSFileStore{},
+						FileTransferMgr: NewMemFileTransferMgr(),
+						Config: Config{
 							FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
 						}},
-					ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-					Account: &hotline.Account{
+					ClientFileTransferMgr: NewClientFileTransferMgr(),
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessUploadFile)
@@ -43,8 +43,8 @@ func TestHandleUploadFile(t *testing.T) {
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUploadFile, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUploadFile, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
 					hotline.NewField(hotline.FieldFilePath, []byte{
 						0x00, 0x01,
@@ -54,9 +54,9 @@ func TestHandleUploadFile(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldRefNum, []byte{0x52, 0xfd, 0xfc, 0x07}), // rand.Seed(1)
 					},
@@ -66,16 +66,16 @@ func TestHandleUploadFile(t *testing.T) {
 		{
 			name: "when user does not have required access",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUploadFile, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUploadFile, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
 					hotline.NewField(hotline.FieldFilePath, []byte{
 						0x00, 0x01,
@@ -85,10 +85,10 @@ func TestHandleUploadFile(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to upload files.")), // rand.Seed(1)
 					},
@@ -108,19 +108,19 @@ func TestHandleUploadFile(t *testing.T) {
 // exists, the handler should fall back to a normal upload reply (reference number,
 // no resume-data field) rather than discarding the reply and returning nothing.
 func TestHandleUploadFile_resumeFallbackWhenNoPartialFile(t *testing.T) {
-	cc := &hotline.ClientConn{
+	cc := &ClientConn{
 		Logger: NewTestLogger(),
-		Server: &hotline.Server{
+		Server: &Server{
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
-			FS:              &hotline.OSFileStore{},
-			FileTransferMgr: hotline.NewMemFileTransferMgr(),
-			Config: hotline.Config{
+			FS:              &OSFileStore{},
+			FileTransferMgr: NewMemFileTransferMgr(),
+			Config: Config{
 				FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
 			},
 		},
-		ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-		Account: &hotline.Account{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Account: &Account{
 			Access: func() hotline.AccessBitmap {
 				var bits hotline.AccessBitmap
 				bits.Set(hotline.AccessUploadFile)
@@ -129,8 +129,8 @@ func TestHandleUploadFile_resumeFallbackWhenNoPartialFile(t *testing.T) {
 			}(),
 		},
 	}
-	tr := hotline.NewTransaction(
-		hotline.TranUploadFile, [2]byte{0, 1},
+	tr := NewTransaction(
+		hotline.TranUploadFile, 1,
 		hotline.NewField(hotline.FieldFileName, []byte("doesNotExistYet")),
 		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x66, 0x6f, 0x6f}), // "foo"
 		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}),                          // request resume
@@ -141,45 +141,45 @@ func TestHandleUploadFile_resumeFallbackWhenNoPartialFile(t *testing.T) {
 	if len(gotRes) != 1 {
 		t.Fatalf("expected 1 reply transaction, got %d", len(gotRes))
 	}
-	if gotRes[0].ErrorCode != [4]byte{} {
+	if gotRes[0].ErrorCode != 0 {
 		t.Errorf("expected a non-error reply, got error code %v", gotRes[0].ErrorCode)
 	}
-	if gotRes[0].GetField(hotline.FieldRefNum).Data == nil {
+	if gotRes[0].Field(hotline.FieldRefNum).Data == nil {
 		t.Errorf("expected a reference number field in the reply")
 	}
-	if gotRes[0].GetField(hotline.FieldFileResumeData).Data != nil {
+	if gotRes[0].Field(hotline.FieldFileResumeData).Data != nil {
 		t.Errorf("expected no resume data field when there is no partial file to resume")
 	}
 }
 
 func TestHandleDownloadFile(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
+					Server: &Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
 				},
-				t: hotline.NewTransaction(hotline.TranDownloadFile, [2]byte{0, 1}),
+				t: NewTransaction(hotline.TranDownloadFile, 1),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to download files.")),
 					},
@@ -189,35 +189,35 @@ func TestHandleDownloadFile(t *testing.T) {
 		{
 			name: "with a valid file",
 			args: args{
-				cc: &hotline.ClientConn{
-					ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					ClientFileTransferMgr: NewClientFileTransferMgr(),
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDownloadFile)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
 						TextEncoder:     charmap.Macintosh.NewEncoder(),
-						FS:              &hotline.OSFileStore{},
-						FileTransferMgr: hotline.NewMemFileTransferMgr(),
-						Config: hotline.Config{
+						FS:              &OSFileStore{},
+						FileTransferMgr: NewMemFileTransferMgr(),
+						Config: Config{
 							FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
 						},
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDownloadFile,
-					[2]byte{0, 1},
+					1,
 					hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
 					hotline.NewField(hotline.FieldFilePath, []byte{0x0, 0x00}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldRefNum, []byte{0x52, 0xfd, 0xfc, 0x07}),
 						hotline.NewField(hotline.FieldWaitingCount, []byte{0x00, 0x00}),
@@ -230,28 +230,28 @@ func TestHandleDownloadFile(t *testing.T) {
 		{
 			name: "when client requests to resume 1k test file at offset 256",
 			args: args{
-				cc: &hotline.ClientConn{
-					ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					ClientFileTransferMgr: NewClientFileTransferMgr(),
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessDownloadFile)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
+					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						FS:          &hotline.OSFileStore{},
+						FS:          &OSFileStore{},
 
-						// FS: func() *hltest.MockFileStore {
+						// FS: func() *MockFileStore {
 						// 	path, _ := os.Getwd()
 						// 	testFile, err := os.Open(path + "/test/config/Files/testfile-1k")
 						// 	if err != nil {
 						// 		panic(err)
 						// 	}
 						//
-						// 	mfi := &hltest.MockFileInfo{}
+						// 	mfi := &MockFileInfo{}
 						// 	mfi.On("Mode").Return(fs.FileMode(0))
 						// 	mfs := &MockFileStore{}
 						// 	mfs.On("Stat", "/fakeRoot/Files/testfile.txt").Return(mfi, nil)
@@ -261,16 +261,16 @@ func TestHandleDownloadFile(t *testing.T) {
 						//
 						// 	return mfs
 						// }(),
-						FileTransferMgr: hotline.NewMemFileTransferMgr(),
-						Config: hotline.Config{
+						FileTransferMgr: NewMemFileTransferMgr(),
+						Config: Config{
 							FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
 						},
 						//Accounts: map[string]*Account{},
 					},
 				},
-				t: hotline.NewTransaction(
+				t: NewTransaction(
 					hotline.TranDownloadFile,
-					[2]byte{0, 1},
+					1,
 					hotline.NewField(hotline.FieldFileName, []byte("testfile-1k")),
 					hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x00}),
 					hotline.NewField(
@@ -295,9 +295,9 @@ func TestHandleDownloadFile(t *testing.T) {
 					),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldRefNum, []byte{0x52, 0xfd, 0xfc, 0x07}),
 						hotline.NewField(hotline.FieldWaitingCount, []byte{0x00, 0x00}),
@@ -318,30 +318,30 @@ func TestHandleDownloadFile(t *testing.T) {
 
 func TestHandleDownloadBanner(t *testing.T) {
 	t.Run("returns banner transfer info", func(t *testing.T) {
-		srv := &hotline.Server{
-			FileTransferMgr: hotline.NewMemFileTransferMgr(),
+		srv := &Server{
+			FileTransferMgr: NewMemFileTransferMgr(),
 		}
 		srv.SetBanner([]byte("test-banner-data"))
 
-		cc := &hotline.ClientConn{
-			ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
+		cc := &ClientConn{
+			ClientFileTransferMgr: NewClientFileTransferMgr(),
 			Server:                srv,
 		}
-		tran := hotline.NewTransaction(hotline.TranDownloadBanner, [2]byte{0, 1})
+		tran := NewTransaction(hotline.TranDownloadBanner, 1)
 
 		gotRes := HandleDownloadBanner(cc, &tran)
 
 		assert.Len(t, gotRes, 1)
-		assert.Equal(t, byte(0x01), gotRes[0].IsReply)
+		assert.Equal(t, true, gotRes[0].IsReply)
 
 		// Verify transfer size field matches banner length
-		transferSizeField := gotRes[0].GetField(hotline.FieldTransferSize)
+		transferSizeField := gotRes[0].Field(hotline.FieldTransferSize)
 		assert.NotNil(t, transferSizeField)
 		gotSize := binary.BigEndian.Uint32(transferSizeField.Data)
 		assert.Equal(t, uint32(len("test-banner-data")), gotSize)
 
 		// Verify refnum field is present
-		refNumField := gotRes[0].GetField(hotline.FieldRefNum)
+		refNumField := gotRes[0].Field(hotline.FieldRefNum)
 		assert.NotNil(t, refNumField)
 		assert.Len(t, refNumField.Data, 4)
 	})
@@ -349,24 +349,24 @@ func TestHandleDownloadBanner(t *testing.T) {
 
 func TestHandleUploadFolder(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required access",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUploadFldr, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUploadFldr, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
 					hotline.NewField(hotline.FieldFilePath, []byte{
 						0x00, 0x01,
@@ -376,10 +376,10 @@ func TestHandleUploadFolder(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to upload folders.")),
 					},
@@ -389,21 +389,21 @@ func TestHandleUploadFolder(t *testing.T) {
 		{
 			name: "when user has upload access but not upload anywhere and path is not upload dir",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessUploadFolder)
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
-						Config:      hotline.Config{FileRoot: "/fakeRoot"},
+					Server: &Server{
+						Config:      Config{FileRoot: "/fakeRoot"},
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUploadFldr, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUploadFldr, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("myFolder")),
 					hotline.NewField(hotline.FieldFilePath, []byte{
 						0x00, 0x01,
@@ -413,10 +413,10 @@ func TestHandleUploadFolder(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("Cannot accept upload of the folder \"myFolder\" because you are only allowed to upload to the \"Uploads\" folder.")),
 					},
@@ -426,9 +426,9 @@ func TestHandleUploadFolder(t *testing.T) {
 		{
 			name: "when user has upload access and upload anywhere permission",
 			args: args{
-				cc: &hotline.ClientConn{
-					ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					ClientFileTransferMgr: NewClientFileTransferMgr(),
+					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
 							bits.Set(hotline.AccessUploadFolder)
@@ -436,14 +436,14 @@ func TestHandleUploadFolder(t *testing.T) {
 							return bits
 						}(),
 					},
-					Server: &hotline.Server{
-						FileTransferMgr: hotline.NewMemFileTransferMgr(),
-						Config:          hotline.Config{FileRoot: "/fakeRoot"},
+					Server: &Server{
+						FileTransferMgr: NewMemFileTransferMgr(),
+						Config:          Config{FileRoot: "/fakeRoot"},
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranUploadFldr, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranUploadFldr, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("myFolder")),
 					hotline.NewField(hotline.FieldFilePath, []byte{
 						0x00, 0x01,
@@ -455,9 +455,9 @@ func TestHandleUploadFolder(t *testing.T) {
 					hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 0, 0, 5}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply: 0x01,
+					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldRefNum, []byte{0, 0, 0, 0}), // placeholder, TranAssertEqual strips this
 					},
@@ -474,24 +474,24 @@ func TestHandleUploadFolder(t *testing.T) {
 
 func TestHandleDownloadFolder(t *testing.T) {
 	type args struct {
-		cc *hotline.ClientConn
-		t  hotline.Transaction
+		cc *ClientConn
+		t  Transaction
 	}
 	tests := []struct {
 		name    string
 		args    args
-		wantRes []hotline.Transaction
+		wantRes []Transaction
 	}{
 		{
 			name: "when user does not have required access",
 			args: args{
-				cc: &hotline.ClientConn{
-					Account: &hotline.Account{
+				cc: &ClientConn{
+					Account: &Account{
 						Access: hotline.AccessBitmap{},
 					},
 				},
-				t: hotline.NewTransaction(
-					hotline.TranDownloadFldr, [2]byte{0, 1},
+				t: NewTransaction(
+					hotline.TranDownloadFldr, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
 					hotline.NewField(hotline.FieldFilePath, []byte{
 						0x00, 0x01,
@@ -501,10 +501,10 @@ func TestHandleDownloadFolder(t *testing.T) {
 					}),
 				),
 			},
-			wantRes: []hotline.Transaction{
+			wantRes: []Transaction{
 				{
-					IsReply:   0x01,
-					ErrorCode: [4]byte{0, 0, 0, 1},
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldError, []byte("You are not allowed to download folders.")),
 					},
@@ -530,36 +530,36 @@ func TestHandleDownloadFolder_withAccess(t *testing.T) {
 	err = os.WriteFile(filepath.Join(dlDir, "file.txt"), []byte("hello"), 0644)
 	assert.NoError(t, err)
 
-	cc := &hotline.ClientConn{
-		ClientFileTransferMgr: hotline.NewClientFileTransferMgr(),
-		Account: &hotline.Account{
+	cc := &ClientConn{
+		ClientFileTransferMgr: NewClientFileTransferMgr(),
+		Account: &Account{
 			Access: func() hotline.AccessBitmap {
 				var bits hotline.AccessBitmap
 				bits.Set(hotline.AccessDownloadFolder)
 				return bits
 			}(),
 		},
-		Server: &hotline.Server{
-			FS:              &hotline.OSFileStore{},
+		Server: &Server{
+			FS:              &OSFileStore{},
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
-			FileTransferMgr: hotline.NewMemFileTransferMgr(),
-			Config:          hotline.Config{FileRoot: tmpDir},
+			FileTransferMgr: NewMemFileTransferMgr(),
+			Config:          Config{FileRoot: tmpDir},
 		},
 	}
 
-	tran := hotline.NewTransaction(
-		hotline.TranDownloadFldr, [2]byte{0, 1},
+	tran := NewTransaction(
+		hotline.TranDownloadFldr, 1,
 		hotline.NewField(hotline.FieldFileName, []byte("testFolder")),
 		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x00}),
 	)
 
 	gotRes := HandleDownloadFolder(cc, &tran)
 	assert.Len(t, gotRes, 1)
-	assert.Equal(t, byte(0x01), gotRes[0].IsReply)
+	assert.Equal(t, true, gotRes[0].IsReply)
 
 	// Verify expected fields are present
-	assert.NotNil(t, gotRes[0].GetField(hotline.FieldRefNum))
-	assert.NotNil(t, gotRes[0].GetField(hotline.FieldTransferSize))
-	assert.NotNil(t, gotRes[0].GetField(hotline.FieldFolderItemCount))
+	assert.NotNil(t, gotRes[0].Field(hotline.FieldRefNum))
+	assert.NotNil(t, gotRes[0].Field(hotline.FieldTransferSize))
+	assert.NotNil(t, gotRes[0].Field(hotline.FieldFolderItemCount))
 }
