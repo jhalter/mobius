@@ -39,8 +39,8 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		},
 	}
 
-	resume := func(offset uint32) hotline.Field {
-		frd := hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: offset}}}
+	resume := func(forks ...hotline.ForkInfo) hotline.Field {
+		frd := hotline.FileResumeData{Forks: forks}
 		b, err := frd.MarshalBinary()
 		require.NoError(t, err)
 		return hotline.NewField(hotline.FieldFileResumeData, b)
@@ -69,29 +69,31 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		return size, out.Bytes()
 	}
 
-	t.Run("a download sends three forks", func(t *testing.T) {
-		size, sent := download(t)
-		assert.Equal(t, uint32(len(sent)), size)
-		var ffo hotline.FlattenedFileObject
-		n, err := ffo.ReadFrom(bytes.NewReader(sent))
-		require.NoError(t, err)
-		assert.Equal(t, uint16(3), ffo.ForkCount)
-		rest := sent[n:]
-		assert.Equal(t, data, rest[:len(data)])
-		assert.Equal(t, "MACR", string(rest[len(data):len(data)+4]))
-		assert.Equal(t, rsrc, rest[len(data)+16:])
-	})
-
-	t.Run("a resume sends the rest of the data fork only", func(t *testing.T) {
-		size, sent := download(t, resume(4))
-		assert.Equal(t, uint32(len(sent)), size)
-		var ffo hotline.FlattenedFileObject
-		n, err := ffo.ReadFrom(bytes.NewReader(sent))
-		require.NoError(t, err)
-		assert.Equal(t, uint16(2), ffo.ForkCount)
-		assert.Equal(t, uint32(6), ffo.FlatFileDataForkHeader.DataSize)
-		assert.Equal(t, data[4:], sent[n:])
-	})
+	data4 := hotline.ForkInfo{Fork: hotline.ForkTypeDATA, Offset: 4}
+	dataDone := hotline.ForkInfo{Fork: hotline.ForkTypeDATA, Offset: 10}
+	rsrc2 := hotline.ForkInfo{Fork: hotline.ForkTypeMACR, Offset: 2}
+	rsrcDone := hotline.ForkInfo{Fork: hotline.ForkTypeMACR, Offset: 4}
+	for _, tc := range []struct {
+		name               string
+		forks              []hotline.ForkInfo
+		wantData, wantRsrc []byte
+	}{
+		{"fresh download", nil, data, rsrc},
+		{"data only offset", []hotline.ForkInfo{data4}, data[4:], rsrc},
+		{"resource only offset", []hotline.ForkInfo{rsrc2}, data, rsrc[2:]},
+		{"resource first", []hotline.ForkInfo{rsrc2, data4}, data[4:], rsrc[2:]},
+		{"data complete", []hotline.ForkInfo{dataDone, rsrc2}, data[10:], rsrc[2:]},
+		{"both complete", []hotline.ForkInfo{dataDone, rsrcDone}, data[10:], rsrc[4:]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fields []hotline.Field
+			if tc.forks != nil {
+				fields = append(fields, resume(tc.forks...))
+			}
+			size, sent := download(t, fields...)
+			checkDownloadForks(t, size, sent, tc.wantData, tc.wantRsrc)
+		})
+	}
 
 	t.Run("a preview sends the data fork only", func(t *testing.T) {
 		size, sent := download(t, hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))
@@ -99,17 +101,48 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		assert.Equal(t, data, sent)
 	})
 
-	t.Run("a resume past the end of the file is refused", func(t *testing.T) {
-		req := NewTransaction(hotline.TranDownloadFile, 1,
-			hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
-			hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
-			resume(11),
-		)
-		res := HandleDownloadFile(cc, &req)
-		require.Len(t, res, 1)
-		assert.NotZero(t, res[0].ErrorCode)
-		assert.Equal(t, ErrMsgFileResumeData, string(res[0].Field(hotline.FieldError).Data))
+	t.Run("a resumed preview sends only the remaining data", func(t *testing.T) {
+		size, sent := download(t, resume(rsrc2, data4), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))
+		assert.Equal(t, uint32(len(sent)), size)
+		assert.Equal(t, data[4:], sent)
 	})
+
+	for _, invalid := range []hotline.ForkInfo{
+		{Fork: hotline.ForkTypeDATA, Offset: 11},
+		{Fork: hotline.ForkTypeMACR, Offset: 5},
+	} {
+		t.Run("offset past end of "+string(invalid.Fork), func(t *testing.T) {
+			req := NewTransaction(hotline.TranDownloadFile, 1,
+				hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
+				hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
+				resume(invalid),
+			)
+			res := HandleDownloadFile(cc, &req)
+			require.Len(t, res, 1)
+			assert.NotZero(t, res[0].ErrorCode)
+			assert.Equal(t, ErrMsgFileResumeData, string(res[0].Field(hotline.FieldError).Data))
+		})
+	}
+}
+
+// Hotline Server 1.9.1 sends a MACR header even when no resource bytes remain.
+func checkDownloadForks(t *testing.T, size uint32, sent, data, rsrc []byte) {
+	t.Helper()
+	require.Equal(t, uint32(len(sent)), size)
+	var ffo hotline.FlattenedFileObject
+	n, err := ffo.ReadFrom(bytes.NewReader(sent))
+	require.NoError(t, err)
+	require.Equal(t, uint16(3), ffo.ForkCount)
+	assert.Equal(t, hotline.ForkTypeDATA, ffo.FlatFileDataForkHeader.ForkType)
+	assert.Equal(t, uint32(len(data)), ffo.FlatFileDataForkHeader.DataSize)
+	rest := sent[n:]
+	require.Len(t, rest, len(data)+16+len(rsrc))
+	assert.Equal(t, data, rest[:len(data)])
+	var header hotline.FlatFileForkHeader
+	require.NoError(t, header.UnmarshalBinary(rest[len(data):len(data)+16]))
+	assert.Equal(t, hotline.ForkTypeMACR, header.ForkType)
+	assert.Equal(t, uint32(len(rsrc)), header.DataSize)
+	assert.Equal(t, rsrc, rest[len(data)+16:])
 }
 
 // bigRsrcStore reports the resource fork at rsrc as 4 GiB and 7 bytes.
@@ -140,15 +173,6 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("rsrc"), 0o644))
 	store := bigRsrcStore{FileStore: &OSFileStore{}, rsrc: rsrcPath(root, "a.txt")}
 
-	f, err := NewFile(store, filepath.Join(root, "a.txt"), 0)
-	require.NoError(t, err, "the file can still be listed and managed")
-	f.prepareDownload(false)
-	_, err = f.Ffo.TransferSize()
-	require.Error(t, err, "but not downloaded with its size wrapped")
-	f.prepareDownload(true)
-	_, err = f.Ffo.TransferSize()
-	require.NoError(t, err, "a resume, which sends no resource fork, is not refused for it")
-
 	var access hotline.AccessBitmap
 	access.Set(hotline.AccessDownloadFile)
 	cc := &ClientConn{
@@ -168,6 +192,14 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 		hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
 	)
 	res := HandleDownloadFile(cc, &req)
+	require.Len(t, res, 1)
+	assert.NotZero(t, res[0].ErrorCode)
+	assert.Equal(t, ErrMsgDownloadFile, string(res[0].Field(hotline.FieldError).Data))
+
+	resume, err := (hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 2}}}).MarshalBinary()
+	require.NoError(t, err)
+	req.Fields = append(req.Fields, hotline.NewField(hotline.FieldFileResumeData, resume))
+	res = HandleDownloadFile(cc, &req)
 	require.Len(t, res, 1)
 	assert.NotZero(t, res[0].ErrorCode)
 	assert.Equal(t, ErrMsgDownloadFile, string(res[0].Field(hotline.FieldError).Data))

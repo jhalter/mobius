@@ -31,16 +31,12 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	filePath := t.Field(hotline.FieldFilePath).Data
 	resumeData := t.Field(hotline.FieldFileResumeData).Data
 
-	var dataOffset int64
-	var frd hotline.FileResumeData
+	var resume *hotline.FileResumeData
 	if resumeData != nil {
-		if err := frd.UnmarshalBinary(t.Field(hotline.FieldFileResumeData).Data); err != nil {
+		resume = &hotline.FileResumeData{}
+		if err := resume.UnmarshalBinary(resumeData); err != nil {
 			cc.Logger.Error("download file: unmarshal resume data", "err", err)
 			return cc.NewErrReply(t, ErrMsgFileResumeData)
-		}
-		// TODO: handle rsrc fork offset
-		if len(frd.Forks) > 0 {
-			dataOffset = int64(frd.Forks[0].Offset)
 		}
 	}
 
@@ -50,7 +46,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	hlFile, err := NewFile(cc.ReadFileStore(), fullFilePath, dataOffset)
+	hlFile, err := newDownloadFile(cc.ReadFileStore(), fullFilePath, resume)
 	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
@@ -62,9 +58,8 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("download file: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
-	hlFile.prepareDownload(resumeData != nil)
 
-	// The offset is already left out of the data fork's size.
+	// Both fork headers already give the remaining sizes.
 	xferSize, err := hlFile.Ffo.TransferSize()
 	if err != nil {
 		cc.Logger.Error("download file: transfer size", "err", err)
@@ -89,9 +84,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		filePath,
 		be32(xferSize),
 		func(ft *FileTransfer) {
-			if resumeData != nil {
-				ft.FileResumeData = &frd
-			}
+			ft.FileResumeData = resume
 			ft.Options = options
 		},
 	)

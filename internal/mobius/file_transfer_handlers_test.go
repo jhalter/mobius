@@ -82,9 +82,7 @@ func flatFileBytes(name string, data, rsrc []byte) []byte {
 	return b
 }
 
-// writeInfoFork writes a valid .info_<name> sidecar so that NewFile reports a
-// 3-fork file (ForkCount == 3), which is what gates the resource fork being
-// sent during a folder download.
+// writeInfoFork writes a valid .info_<name> sidecar.
 func writeInfoFork(t *testing.T, dir, name string) {
 	t.Helper()
 	info := hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
@@ -209,7 +207,7 @@ type downloadedFile struct {
 // readFolderDownloadHeader reads one FileHeader (Size[2] then Size bytes of
 // Type[2] + FilePath) and returns the decoded relative name and whether it is a
 // directory.
-func readFolderDownloadHeader(t *testing.T, conn net.Conn) (name string, isDir bool) {
+func readFolderDownloadHeader(t *testing.T, conn io.Reader) (name string, isDir bool) {
 	t.Helper()
 	var sizeBuf [2]byte
 	_, err := io.ReadFull(conn, sizeBuf[:])
@@ -343,7 +341,7 @@ func TestFolderDownloadAliases(t *testing.T) {
 			}()
 			got := runFolderDownloadClient(t, client, 1)
 			require.NoError(t, <-errCh)
-			require.Equal(t, []downloadedFile{{name: "doc.txt", data: []byte("abc")}}, got)
+			require.Equal(t, []downloadedFile{{name: "doc.txt", data: []byte("abc"), rsrc: []byte{}}}, got)
 		})
 	}
 }
@@ -358,7 +356,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 		root := filepath.Join(dir, "share")
 		require.NoError(t, os.Mkdir(root, 0755))
 		require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("aaa"), 0644))
-		// Give a.txt a resource fork (info sidecar flips ForkCount to 3).
+		// Give a.txt a resource fork and an information fork.
 		require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("RRRR"), 0644))
 		writeInfoFork(t, root, "a.txt")
 		require.NoError(t, os.Mkdir(filepath.Join(root, "sub"), 0755))
@@ -395,66 +393,32 @@ func TestDownloadFolderHandler(t *testing.T) {
 		assert.Equal(t, []byte("bbbbb"), byName[filepath.Join("sub", "b.txt")].data)
 	})
 
-	t.Run("honors a resume request for a file", func(t *testing.T) {
-		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+	t.Run("resumes each fork from its own offset", func(t *testing.T) {
+		store := NewMemFileStore()
+		require.NoError(t, store.WriteFile("share/a.txt", []byte("0123456789"), 0644))
+		require.NoError(t, store.WriteFile(rsrcPath("share", "a.txt"), []byte("RSRC"), 0644))
+		frd := hotline.FileResumeData{Forks: []hotline.ForkInfo{
+			{Fork: hotline.ForkTypeMACR, Offset: 2},
+			{Fork: hotline.ForkTypeDATA, Offset: 4},
+		}}
+		resume, err := frd.MarshalBinary()
+		require.NoError(t, err)
+		actions := append(hotline.FolderActionSendFile.Bytes(), hotline.FolderActionResumeFile.Bytes()...)
+		actions = binary.BigEndian.AppendUint16(actions, uint16(len(resume)))
+		actions = append(actions, resume...)
+		actions = append(actions, hotline.FolderActionNextFile.Bytes()...)
 
-		root := filepath.Join(dir, "share")
-		require.NoError(t, os.Mkdir(root, 0755))
-		fileData := []byte("0123456789")
-		require.NoError(t, os.WriteFile(filepath.Join(root, "big.txt"), fileData, 0644))
-
-		serverConn, clientConn := net.Pipe()
-		require.NoError(t, clientConn.SetDeadline(time.Now().Add(10*time.Second)))
-
+		var out bytes.Buffer
 		ft := &FileTransfer{bytesSentCounter: &WriteCounter{}}
-		errCh := make(chan error, 1)
-		go func() {
-			errCh <- DownloadFolderHandler(serverConn, root, ft, fileStore, logger, true)
-			_ = serverConn.Close()
-		}()
-
-		// Pre-walk action.
-		_, err := clientConn.Write(hotline.FolderActionSendFile.Bytes())
-		require.NoError(t, err)
-
-		name, isDir := readFolderDownloadHeader(t, clientConn)
-		require.Equal(t, "big.txt", name)
+		rw := readWriter{r: bytes.NewReader(actions), w: &out}
+		require.NoError(t, DownloadFolderHandler(rw, "share", ft, store, logger, true))
+		name, isDir := readFolderDownloadHeader(t, &out)
+		require.Equal(t, "a.txt", name)
 		require.False(t, isDir)
-
-		// Ask to resume the file from offset 5.
-		_, err = clientConn.Write(hotline.FolderActionResumeFile.Bytes())
-		require.NoError(t, err)
-
-		frd := hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 5}}}
-		resumeBytes, err := frd.MarshalBinary()
-		require.NoError(t, err)
-		lenBuf := make([]byte, 2)
-		binary.BigEndian.PutUint16(lenBuf, uint16(len(resumeBytes)))
-		_, err = clientConn.Write(append(lenBuf, resumeBytes...))
-		require.NoError(t, err)
-
-		// Server replies with the transfer size, the flattened file object, and
-		// the rest of the data fork.
-		var xferSize [4]byte
-		_, err = io.ReadFull(clientConn, xferSize[:])
-		require.NoError(t, err)
-
-		var ffo hotline.FlattenedFileObject
-		n, err := ffo.ReadFrom(clientConn)
-		require.NoError(t, err)
-		assert.Equal(t, uint16(2), ffo.ForkCount, "a resume sends the data fork only")
-		data := make([]byte, ffo.FlatFileDataForkHeader.DataSize)
-		_, err = io.ReadFull(clientConn, data)
-		require.NoError(t, err)
-		assert.Equal(t, uint32(n)+uint32(len(data)), binary.BigEndian.Uint32(xferSize[:]), "the transfer size counts what is sent")
-
-		// Advance past the (single) file so the walk completes.
-		_, err = clientConn.Write(hotline.FolderActionNextFile.Bytes())
-		require.NoError(t, err)
-
-		require.NoError(t, <-errCh)
-		assert.Equal(t, fileData[5:], data)
+		var size uint32
+		require.NoError(t, binary.Read(&out, binary.BigEndian, &size))
+		checkDownloadForks(t, size, out.Bytes(), []byte("456789"), []byte("RC"))
+		assert.Equal(t, int64(8), ft.bytesSentCounter.Total)
 	})
 }
 

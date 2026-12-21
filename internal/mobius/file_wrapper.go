@@ -26,12 +26,34 @@ type File struct {
 	dataPath       string // path to the file data fork
 	dataOffset     int64
 	rsrcPath       string // path to the file resource fork
+	rsrcOffset     int64
 	infoPath       string // path to the file information fork
 	incompletePath string // path to partially transferred temp file
 	Ffo            *hotline.FlattenedFileObject
 }
 
+// newDownloadFile applies resume entries by fork type. The information fork is always sent
+// in full, and a missing entry means the client has none of that fork.
+func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData) (*File, error) {
+	var dataOffset, rsrcOffset int64
+	if resume != nil {
+		for _, entry := range resume.Forks {
+			switch entry.Fork {
+			case hotline.ForkTypeDATA:
+				dataOffset = int64(entry.Offset)
+			case hotline.ForkTypeMACR:
+				rsrcOffset = int64(entry.Offset)
+			}
+		}
+	}
+	return newFile(fs, path, dataOffset, rsrcOffset)
+}
+
 func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {
+	return newFile(fs, path, dataOffset, 0)
+}
+
+func newFile(fs FileStore, path string, dataOffset, rsrcOffset int64) (*File, error) {
 	dir := filepath.Dir(path)
 	fName := filepath.Base(path)
 	f := File{
@@ -40,6 +62,7 @@ func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {
 		path:           dir,
 		dataPath:       path,
 		dataOffset:     dataOffset,
+		rsrcOffset:     rsrcOffset,
 		rsrcPath:       filepath.Join(dir, fmt.Sprintf(RsrcForkNameTemplate, fName)),
 		infoPath:       filepath.Join(dir, fmt.Sprintf(InfoForkNameTemplate, fName)),
 		incompletePath: filepath.Join(dir, fName+IncompleteFileSuffix),
@@ -67,7 +90,7 @@ func (f *File) TotalSize() uint32 {
 
 	info, err = f.fs.Stat(f.rsrcPath)
 	if err == nil {
-		s += info.Size()
+		s += info.Size() - f.rsrcOffset
 	}
 
 	return uint32(min(s, math.MaxUint32))
@@ -222,17 +245,6 @@ func (f *File) dataLeft(size int64) (int64, error) {
 	return size - f.dataOffset, nil
 }
 
-// prepareDownload sets the fork count a download of f announces. A fresh download sends the
-// resource fork header and resource fork after the data fork, as Hotline Server 1.9 does, so it
-// announces 3 forks. A resume sends the rest of the data fork only, so it announces 2.
-func (f *File) prepareDownload(resume bool) {
-	if resume {
-		f.Ffo.ForkCount = 2
-	} else {
-		f.Ffo.ForkCount = 3
-	}
-}
-
 func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 	var dataSize int64
 	var mTime hotline.FileTime
@@ -263,7 +275,8 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		ft, _ = fileTypeFromInfo(fileInfo)
 	}
 
-	f.Ffo.ForkCount = 2
+	// Hotline Server 1.9.1 includes the MACR header even on resume and even if it is empty.
+	f.Ffo.ForkCount = 3
 
 	// An empty info fork file counts as none: an upload that stops before its info fork arrives
 	// leaves one behind, and the file must stay listable and retryable.
@@ -275,8 +288,6 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 	}
 	if len(infoFork) > 0 {
-		f.Ffo.ForkCount = 3
-
 		err = f.Ffo.FlatFileInformationFork.UnmarshalBinary(infoFork)
 		if err != nil {
 			return nil, fmt.Errorf("error copying FlatFileInformationFork: %w", err)
@@ -298,7 +309,14 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		ForkType: hotline.ForkTypeDATA,
 		DataSize: clamp32(dataSize),
 	}
-	f.Ffo.FlatFileResForkHeader = hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: clamp32(f.rsrcForkSize())}
+	rsrcSize := f.rsrcForkSize()
+	if f.rsrcOffset > rsrcSize {
+		return nil, fmt.Errorf("%w: offset %d, resource fork %d bytes", ErrResumeOffset, f.rsrcOffset, rsrcSize)
+	}
+	f.Ffo.FlatFileResForkHeader = hotline.FlatFileForkHeader{
+		ForkType: hotline.ForkTypeMACR,
+		DataSize: clamp32(rsrcSize - f.rsrcOffset),
+	}
 
 	return f.Ffo, nil
 }

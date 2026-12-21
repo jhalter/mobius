@@ -446,19 +446,11 @@ func (fu *folderUpload) FormattedPath() (string, error) {
 }
 
 func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, fs FileStore, rLogger *slog.Logger, preserveForks bool) error {
-	var dataOffset int64
-	if fileTransfer.FileResumeData != nil && len(fileTransfer.FileResumeData.Forks) > 0 {
-		dataOffset = int64(fileTransfer.FileResumeData.Forks[0].Offset)
-	}
-
 	fs = fileTransfer.ClientConn.storeForReads(fs, fileTransfer.FileRoot)
-	// The flattened file object gives the size of the data left to send, as the transfer size in
-	// the download reply counts it.
-	hlFile, err := NewFile(fs, fullPath, dataOffset)
+	hlFile, err := newDownloadFile(fs, fullPath, fileTransfer.FileResumeData)
 	if err != nil {
 		return fmt.Errorf("reading file header: %w", err)
 	}
-	hlFile.prepareDownload(fileTransfer.FileResumeData != nil)
 
 	// The download reply announced the transfer size, and the download may have waited in the
 	// queue since: a file that changed meanwhile no longer matches what the client expects.
@@ -491,21 +483,23 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	}
 	defer func() { _ = file.Close() }() // read-only: a close error loses nothing
 
-	br := bufio.NewReader(file)
-	if _, err := br.Discard(int(dataOffset)); err != nil {
-		return fmt.Errorf("seek to resume offsent: %v", err)
+	if err := sendFork(w, file, hlFile.dataOffset, hlFile.Ffo.FlatFileDataForkHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
+		return fmt.Errorf("send data fork: %w", err)
 	}
 
-	// Send the size announced, even if the file has changed since.
-	if _, err = io.CopyN(w, io.TeeReader(br, fileTransfer.bytesSentCounter), int64(hlFile.Ffo.FlatFileDataForkHeader.DataSize)); err != nil {
-		return fmt.Errorf("send data fork: %v", err)
-	}
-
-	// A preview is the data fork alone, and a resume announces only the data fork.
-	if fileTransfer.Options != nil || hlFile.Ffo.ForkCount != 3 {
-		return nil
+	if fileTransfer.Options != nil {
+		return nil // a preview sends only the data fork
 	}
 	return sendRsrcFork(w, hlFile, fileTransfer.bytesSentCounter)
+}
+
+// sendFork skips the bytes the client already has and sends exactly the advertised remainder.
+func sendFork(w io.Writer, r io.Reader, offset int64, size uint32, counter io.Writer) error {
+	if _, err := io.CopyN(io.Discard, r, offset); err != nil {
+		return fmt.Errorf("skip to resume offset: %w", err)
+	}
+	_, err := io.CopyN(w, io.TeeReader(r, counter), int64(size))
+	return err
 }
 
 // sendRsrcFork writes the resource fork header the flattened file object of hlFile gives, then
@@ -523,7 +517,7 @@ func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
 		return fmt.Errorf("open resource fork: %w", err)
 	}
 	defer func() { _ = rFile.Close() }() // read-only: a close error loses nothing
-	if _, err := io.CopyN(w, io.TeeReader(rFile, counter), int64(header.DataSize)); err != nil {
+	if err := sendFork(w, rFile, hlFile.rsrcOffset, header.DataSize, counter); err != nil {
 		return fmt.Errorf("send resource fork: %w", err)
 	}
 	return nil
@@ -666,11 +660,6 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return nil
 		}
 
-		hlFile, err := NewFile(fileStore, walkPath, 0)
-		if err != nil {
-			return err
-		}
-
 		fileHeader := hotline.FileHeader{
 			Path:     hotline.NewFilePath(strings.Split(filepath.ToSlash(subPath), "/")...),
 			IsFolder: info.IsDir(),
@@ -684,12 +673,10 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return err
 		}
 
-		var dataOffset int64
-		resume := false
+		var resume *hotline.FileResumeData
 
 		switch hotline.FolderAction(binary.BigEndian.Uint16(nextAction)) {
 		case hotline.FolderActionResumeFile:
-			resume = true
 			// get size of resumeData
 			resumeDataByteLen := make([]byte, 2)
 			if _, err := io.ReadFull(rwc, resumeDataByteLen); err != nil {
@@ -702,12 +689,9 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 				return err
 			}
 
-			var frd hotline.FileResumeData
-			if err := frd.UnmarshalBinary(resumeDataBytes); err != nil {
+			resume = &hotline.FileResumeData{}
+			if err := resume.UnmarshalBinary(resumeDataBytes); err != nil {
 				return err
-			}
-			if len(frd.Forks) > 0 {
-				dataOffset = int64(frd.Forks[0].Offset)
 			}
 		case hotline.FolderActionNextFile:
 			// client asked to skip this file
@@ -718,15 +702,9 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return nil
 		}
 
-		if dataOffset > 0 {
-			// The flattened file object gives the size of the data left to send.
-			if hlFile, err = NewFile(fileStore, walkPath, dataOffset); err != nil {
-				return err
-			}
-		}
-		if resume {
-			// A resume sends the rest of the data fork only.
-			hlFile.Ffo.ForkCount = 2
+		hlFile, err := newDownloadFile(fileStore, walkPath, resume)
+		if err != nil {
+			return err
 		}
 		transferSize, err := hlFile.Ffo.TransferSize()
 		if err != nil {
@@ -754,12 +732,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		if err != nil {
 			return fmt.Errorf("error opening file: %w", err)
 		}
-		if _, err := io.CopyN(io.Discard, file, dataOffset); err != nil {
-			_ = file.Close()
-			return fmt.Errorf("skip to the resume offset: %w", err)
-		}
-
-		if _, err = io.CopyN(rwc, io.TeeReader(file, fileTransfer.bytesSentCounter), int64(hlFile.Ffo.FlatFileDataForkHeader.DataSize)); err != nil {
+		if err := sendFork(rwc, file, hlFile.dataOffset, hlFile.Ffo.FlatFileDataForkHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
 			_ = file.Close()
 			return fmt.Errorf("error sending file: %w", err)
 		}
@@ -767,10 +740,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return fmt.Errorf("error closing file: %w", err)
 		}
 
-		if hlFile.Ffo.ForkCount == 3 {
-			if err := sendRsrcFork(rwc, hlFile, fileTransfer.bytesSentCounter); err != nil {
-				return err
-			}
+		if err := sendRsrcFork(rwc, hlFile, fileTransfer.bytesSentCounter); err != nil {
+			return err
 		}
 
 		// Read the client's Next Action request.  This is always 3, I think?
