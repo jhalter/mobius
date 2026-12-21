@@ -19,7 +19,8 @@ var ConfigSearchOrder = []string{
 }
 
 func LoadConfig(path string) (*Config, error) {
-	var config Config
+	// Settings whose default is not the zero value; the file overrides them.
+	config := Config{MaxTransactionsPerMinute: defaultMaxTransactionsPerMinute}
 
 	yamlFile, err := os.ReadFile(path)
 	if err != nil {
@@ -149,6 +150,7 @@ type Config struct {
 	MaxDownloads              int              `yaml:"MaxDownloads" validate:"min=0"`                      // Global simultaneous download limit
 	MaxDownloadsPerClient     int              `yaml:"MaxDownloadsPerClient" validate:"min=0"`             // Per client simultaneous download limit
 	MaxConnectionsPerIP       int              `yaml:"MaxConnectionsPerIP" validate:"min=0"`               // Max connections per IP
+	MaxTransactionsPerMinute  int              `yaml:"MaxTransactionsPerMinute" validate:"min=0"`          // Transactions a session may send in a minute before it is banned for flooding
 	PreserveResourceForks     bool             `yaml:"PreserveResourceForks"`                              // Enable preservation of file info and resource forks in sidecar files
 	IgnoreFiles               []string         `yaml:"IgnoreFiles"`                                        // List of regular expression for filtering files from the file list
 	EnableBonjour             bool             `yaml:"EnableBonjour"`                                      // Enable service announcement on local network with Bonjour

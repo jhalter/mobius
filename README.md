@@ -108,6 +108,7 @@ Every setting in [`config.yaml`](cmd/mobius-hotline-server/mobius/config/config.
 | `Name`, `Description` | How the server appears on trackers |
 | `EnableTrackerRegistration`, `Trackers` | List the server on public trackers |
 | `MaxDownloads`, `MaxDownloadsPerClient`, `MaxConnectionsPerIP` | Download queueing and connection limits |
+| `MaxTransactionsPerMinute` | Requests a client may send in a minute before it is banned for flooding (default 120) |
 | `Encoding` | `macintosh` for classic clients (default), or `utf8` |
 | `EnableBonjour` | Announce the server on the local network |
 

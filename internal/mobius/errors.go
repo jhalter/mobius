@@ -74,6 +74,7 @@ const (
 	// Ban messages
 	ErrMsgTemporaryBan = "You are temporarily banned on this server"
 	ErrMsgPermanentBan = "You are permanently banned on this server"
+	ErrMsgFloodBan     = "You have been temporarily banned for flooding the server"
 	ErrMsgSaveBan      = "Error saving ban. User was not disconnected."
 
 	// General error messages

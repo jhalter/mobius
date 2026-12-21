@@ -33,6 +33,10 @@ malformed transactions have distinct reasons; resets and timeouts keep the under
 The server reads client requests of up to 64 KiB (65,536 bytes, header included). A client that
 sends a larger one is disconnected, and the event has `reason=transaction_too_large`. The limit
 does not apply to file transfers, which use their own connection.
+
+A client that exceeds `MaxTransactionsPerMinute` is banned with a `Banning client for flooding`
+WARN event, and its connection closes with `reason=transaction_flood`.
+
 Payloads and passwords are not included in these diagnostics.
 
 ### Authentication and agreement

@@ -94,6 +94,13 @@ MaxDownloadsPerClient: 0
 # are not counted.
 MaxConnectionsPerIP: 0
 
+# Maximum transactions a session may send in a minute; 0 for no limit. A client
+# that sends more is disconnected and its IP address is banned for 30 minutes.
+# Everything a client sends counts, such as chat messages, folder listings and
+# keepalives, but not file contents. If omitted, defaults to 120, the limit of
+# the original Hotline server.
+MaxTransactionsPerMinute: 120
+
 # List of Regular Expression filters for the Files list
 IgnoreFiles:
   - '^\.'     # Ignore all files starting with ".".  Leave this set if you are using the PreserveResourceForks option.

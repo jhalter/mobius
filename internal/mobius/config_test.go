@@ -234,7 +234,7 @@ NewsFeeds:
 }
 
 func TestLoadConfig_NegativeLimitsRejected(t *testing.T) {
-	for _, key := range []string{"MaxDownloads", "MaxDownloadsPerClient", "MaxConnectionsPerIP"} {
+	for _, key := range []string{"MaxDownloads", "MaxDownloadsPerClient", "MaxConnectionsPerIP", "MaxTransactionsPerMinute"} {
 		t.Run(key, func(t *testing.T) {
 			configPath := filepath.Join(t.TempDir(), "config.yaml")
 			content := "Name: \"Test\"\nDescription: \"Test\"\nFileRoot: \"files\"\n" + key + ": -1\n"
@@ -253,6 +253,18 @@ func writeTestConfig(t *testing.T, extra string) string {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("Name: Test\nDescription: Test\nFileRoot: files\n"+extra), 0644))
 	return path
+}
+
+func TestLoadConfig_MaxTransactionsPerMinute(t *testing.T) {
+	for extra, want := range map[string]int{
+		"":                                120, // configs from before the setting existed
+		"MaxTransactionsPerMinute: 0\n":   0,
+		"MaxTransactionsPerMinute: 500\n": 500,
+	} {
+		config, err := LoadConfig(writeTestConfig(t, extra))
+		require.NoError(t, err)
+		assert.Equal(t, want, config.MaxTransactionsPerMinute, "config %q", extra)
+	}
 }
 
 func TestLoadConfig_BannerURL(t *testing.T) {

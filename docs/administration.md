@@ -51,6 +51,20 @@ folder whose name contains `Drop Box`, in any case, is a Drop Box.
 - Accounts with `ViewDropBoxes` still need the usual file or folder download permission to
   download from it.
 
+## Flood protection
+
+A client that sends more than `MaxTransactionsPerMinute` transactions in a minute is told so and
+disconnected, and its IP address is banned for 30 minutes. The default, 120, is the original
+Hotline server's limit. Set it to `0` in `config.yaml` for no limit.
+
+The limit applies to each session, whatever its account, and counts everything a client sends:
+chat, folder listings, download requests, keepalives, and so on. File contents are not counted.
+
+The ban covers the whole address, so it also affects other users behind the same router, and
+every user if clients reach the server through a proxy that hides their addresses. Raise or turn
+off the limit in that case. To lift a ban early, use the [HTTP API](http-api.md) to unban the
+address, or edit `Banlist.yaml` and reload.
+
 ## Applying changes
 
 Restart the server after editing `config.yaml`.

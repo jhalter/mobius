@@ -1077,6 +1077,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 
 	// Scan for new transactions and handle them as they come in.
 	log.stage = "session"
+	flood := floodCounter{limit: s.Config.MaxTransactionsPerMinute}
 	for scanner.Scan() {
 		// Copy the scanner bytes to a new slice to it to avoid a data race when the scanner re-uses the buffer.
 		tmpBuf := make([]byte, len(scanner.Bytes()))
@@ -1088,6 +1089,11 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		}
 
 		log.requests++
+		if flood.exceeded(time.Now()) {
+			log.reason = "transaction_flood"
+			s.banForFlooding(ctx, c)
+			return nil
+		}
 		if c.handleTransaction(t) {
 			log.handled++
 		}
