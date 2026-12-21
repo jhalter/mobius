@@ -12,13 +12,14 @@ import (
 )
 
 // maxWaitingPerClient bounds how many downloads one session may have waiting for a slot. Queued
-// downloads do not expire, and a client that cancels one while it waits does not tell the
-// server, so without a bound one session could grow the queue indefinitely.
+// downloads do not expire, and not every client tells the server when it cancels one that is
+// waiting (see HandleCancelDownload), so without a bound one session could grow the queue
+// indefinitely.
 const maxWaitingPerClient = 50
 
 // defaultClaimTimeout is how long a download that has its slot may go unclaimed. Clients connect
 // within moments of hearing they may start; a download whose client never does, such as one
-// cancelled in the client while it waited, would otherwise hold the slot.
+// cancelled without telling the server, would otherwise hold the slot.
 const defaultClaimTimeout = 60 * time.Second
 
 // ErrDownloadQueueFull is returned for a download that would wait while its session already has

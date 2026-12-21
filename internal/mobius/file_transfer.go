@@ -3,6 +3,7 @@ package mobius
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -35,6 +36,9 @@ var (
 	// ErrTransferExpired is returned by Claim for a reference number that went unused for longer
 	// than the pending transfer lifetime.
 	ErrTransferExpired = errors.New("transfer reference expired")
+
+	// ErrTransferCancelled is returned for a download that its client cancelled.
+	ErrTransferCancelled = errors.New("download cancelled by the client")
 )
 
 const (
@@ -270,6 +274,19 @@ type FileTransfer struct {
 	// queue is the download's place in the download queue, shared by copies of the transfer. It
 	// is nil for transfers that are not limited.
 	queue *downloadTicket
+
+	// ctx ends when the client cancels the download. Both are nil for a FileTransfer that was not
+	// made by newFileTransfer, which cannot be cancelled.
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// cancelled returns a channel that is closed when the client cancels the transfer.
+func (ft *FileTransfer) cancelled() <-chan struct{} {
+	if ft.ctx == nil {
+		return nil
+	}
+	return ft.ctx.Done()
 }
 
 // WriteCounter counts the number of bytes written to it.
@@ -317,6 +334,7 @@ func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot st
 		ClientConn:       cc,
 		bytesSentCounter: &WriteCounter{},
 	}
+	ft.ctx, ft.cancel = context.WithCancel(context.Background())
 	if transferType == BannerDownload {
 		ft.bannerData = cc.Banner().Data
 		ft.TransferSize = make([]byte, 4)

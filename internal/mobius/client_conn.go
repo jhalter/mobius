@@ -394,6 +394,33 @@ func (cftm *ClientFileTransferMgr) Get(ftType FileTransferType) []FileTransfer {
 	return transfers
 }
 
+// download returns the file or folder download with the given reference number, or nil.
+func (cftm *ClientFileTransferMgr) download(id FileTransferID) *FileTransfer {
+	cftm.mu.RLock()
+	defer cftm.mu.RUnlock()
+
+	if ft, ok := cftm.transfers[FileDownload][id]; ok {
+		return ft
+	}
+	return cftm.transfers[FolderDownload][id]
+}
+
+// CancelDownload stops cc's download with the given reference number and frees its place in the
+// download queue. It reports whether cc had such a download.
+func (cc *ClientConn) CancelDownload(id FileTransferID) bool {
+	ft := cc.ClientFileTransferMgr.download(id)
+	if ft == nil {
+		return false
+	}
+	// Cancel first: a connection that claims the transfer from here on sees that it is cancelled.
+	if ft.cancel != nil {
+		ft.cancel()
+	}
+	cc.Server.withdrawTransfer(ft)
+	cc.Server.downloadQueue().Release(ft)
+	return true
+}
+
 func (cftm *ClientFileTransferMgr) Delete(ftType FileTransferType, id FileTransferID) {
 	cftm.mu.Lock()
 	defer cftm.mu.Unlock()

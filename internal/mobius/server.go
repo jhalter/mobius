@@ -468,6 +468,10 @@ func (s *Server) ServeFileTransfers(ctx context.Context, ln net.Listener) error 
 				if errors.Is(err, errFileTransferRequest) || errors.Is(err, errFileTransferReference) {
 					level = slog.LevelDebug
 				}
+				if errors.Is(err, ErrTransferCancelled) {
+					s.Logger.Info("Download cancelled by client", "remote_addr", conn.RemoteAddr().String())
+					return
+				}
 				s.Logger.Log(ctx, level, "file transfer error",
 					"remote_addr", conn.RemoteAddr().String(),
 					"local_addr", conn.LocalAddr().String(), "err", err)
@@ -1106,7 +1110,7 @@ var errFileTransferRequest = errors.New("error reading file transfer")
 var errFileTransferReference = errors.New("invalid transaction ID")
 
 // handleFileTransfer receives a client net.Conn from the file transfer server, performs the requested transfer type, then closes the connection
-func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) error {
+func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err error) {
 	defer dontPanic(s.Logger)
 
 	// The first 16 bytes contain the file transfer. Bound the wait for them so idle connections
@@ -1133,12 +1137,29 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) erro
 		// Wait a few seconds before closing the connection: this is a workaround for problems
 		// observed with Windows clients where the client must initiate close of the TCP connection before
 		// the server does.  This is gross and seems unnecessary.  TODO: Revisit?
-		// Skipped during shutdown, when it would only delay process exit.
+		// Skipped during shutdown, when it would only delay process exit, and for a cancelled
+		// download, whose connection is already closed.
 		select {
 		case <-ctx.Done():
+		case <-fileTransfer.cancelled():
 		case <-time.After(3 * time.Second):
 		}
 	}()
+
+	// Cancelling a download closes its connection, which interrupts a read or write under way.
+	if fileTransfer.ctx != nil {
+		stop := context.AfterFunc(fileTransfer.ctx, func() {
+			if c, ok := rwc.(io.Closer); ok {
+				_ = c.Close()
+			}
+		})
+		defer func() {
+			// Report the cause rather than the I/O error it led to.
+			if !stop() {
+				err = ErrTransferCancelled
+			}
+		}()
+	}
 
 	// Disconnect drops a session's pending transfers, but one may be claimed just before that.
 	// Comparing pointers also rejects a newer session that reused the client ID.

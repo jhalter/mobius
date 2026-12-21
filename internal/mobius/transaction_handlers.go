@@ -7,6 +7,7 @@ import (
 // Assign functions to handle specific Hotline transaction types
 func RegisterHandlers(srv *Server) {
 	srv.HandleFunc(hotline.TranAgreed, HandleTranAgreed)
+	srv.HandleFunc(hotline.TranCancelDownload, HandleCancelDownload)
 	srv.HandleFunc(hotline.TranChatSend, HandleChatSend)
 	srv.HandleFunc(hotline.TranDelNewsArt, HandleDelNewsArt)
 	srv.HandleFunc(hotline.TranDelNewsItem, HandleDelNewsItem)

@@ -315,6 +315,22 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	return res
 }
 
+// HandleCancelDownload cancels one of the sender's own file or folder downloads, whether it is
+// waiting in the download queue, waiting for its transfer connection, or being sent. As in
+// Hotline Server 1.9.1, a reference number that names none of them is ignored, and the reply is
+// the same either way.
+//
+// Fields used in the request:
+//   - 107 Reference number  From the reply to the download request
+//
+// Fields used in the reply: None
+func HandleCancelDownload(cc *ClientConn, t *Transaction) (res []Transaction) {
+	if ref := t.Field(hotline.FieldRefNum).Data; len(ref) == len(FileTransferID{}) {
+		cc.CancelDownload(FileTransferID(ref))
+	}
+	return append(res, cc.NewReply(t))
+}
+
 // HandleDownloadBanner requests a new banner from the server.
 //
 // Fields used in the request: None
