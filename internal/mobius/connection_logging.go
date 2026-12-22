@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"syscall"
 	"time"
 
 	"github.com/jhalter/hotline"
@@ -84,7 +83,7 @@ func connectionCloseReason(err error) (slog.Level, string) {
 		return slog.LevelWarn, "invalid_handshake"
 	case errors.Is(err, errInvalidTransaction):
 		return slog.LevelWarn, "invalid_transaction"
-	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+	case isConnReset(err):
 		return slog.LevelInfo, "connection_reset"
 	case errors.Is(err, net.ErrClosed):
 		return slog.LevelInfo, "connection_closed"
