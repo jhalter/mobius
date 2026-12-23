@@ -41,13 +41,6 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # Release notes start at the last final release, so the notes for v1.2.0
-      # also cover the changes in its release candidates.
-      - name: Find the previous final release
-        id: previous
-        run: |
-          tag="$(git describe --tags --abbrev=0 --exclude '*-*' "$GITHUB_REF_NAME^")"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -57,7 +50,3 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          # A release candidate and the final release can be tags on the same
-          # commit, so name the tag instead of letting GoReleaser choose one.
-          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
-          GORELEASER_PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
