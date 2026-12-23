@@ -112,7 +112,7 @@ Every setting in [`config.yaml`](cmd/mobius-hotline-server/mobius/config/config.
 | `Encoding` | `macintosh` for classic clients (default), or `utf8` |
 | `EnableBonjour` | Announce the server on the local network |
 
-Restart the server after editing `config.yaml`. See the [server administration guide](docs/administration.md) for managing accounts and reloading other changes without a restart.
+You can [reload feed mappings](docs/feed-backed-news.md) without disconnecting clients. Other changes to `config.yaml` require a restart. See the [server administration guide](docs/administration.md) for details.
 
 ## Running the server
 

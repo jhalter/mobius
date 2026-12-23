@@ -51,17 +51,22 @@ func (n *ThreadedNewsYAML) feedValidators(newsPath []string, sourceURL string) (
 	}, nil
 }
 
-func (n *ThreadedNewsYAML) importFeedArticles(
-	newsPath []string,
-	sourceURL string,
+func (m *FeedNewsManager) importFeedArticles(
+	feed *configuredNewsFeed,
 	etag string,
 	lastModified string,
 	items []normalizedFeedItem,
 ) (feedImportResult, error) {
+	n := m.base
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	parent, name, original, ok := n.feedCategoryLocked(newsPath)
+	// A reload may have replaced or removed this mapping during the HTTP request.
+	if m.feeds[newsPathKey(feed.wirePath)] != feed {
+		return feedImportResult{}, nil
+	}
+	sourceURL := feed.config.URL
+	parent, name, original, ok := n.feedCategoryLocked(feed.wirePath)
 	if !ok {
 		return feedImportResult{}, errors.New("feed target category no longer exists")
 	}

@@ -48,10 +48,12 @@ Without `-api-key`, the API accepts every request.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/stats` | Server statistics |
-| `POST` | `/api/v1/reload` | Reload the agreement, message board, news, ban list, banners, and TLS certificate (same as `SIGHUP`) |
+| `POST` | `/api/v1/reload` | Reload the agreement, message board, threaded news and feed mappings, ban list, banners, and TLS certificate (same as `SIGHUP`) |
 | `POST` | `/api/v1/shutdown` | Send the request body to connected users as a message, then shut down |
 
-Changes to `config.yaml` itself need a restart.
+Reload applies [`NewsFeeds`](feed-backed-news.md) from `config.yaml` along with
+`ThreadedNews.yaml`. Other settings in `config.yaml` require a restart. The API returns
+HTTP 200 even if a component fails to reload. Check the server log for errors.
 
 ## Examples
 

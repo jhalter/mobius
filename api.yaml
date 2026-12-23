@@ -197,10 +197,12 @@ paths:
   /api/v1/reload:
     post:
       summary: Reload server configuration
-      description: Triggers a reload of the server configuration
+      description: >-
+        Reloads the same components as SIGHUP, including threaded news and its
+        NewsFeeds mappings. Other settings in config.yaml require a restart.
       responses:
         '200':
-          description: Configuration reloaded successfully
+          description: Reload completed. Check server logs for individual component errors.
           content:
             application/json:
               schema:

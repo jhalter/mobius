@@ -72,6 +72,7 @@ NewsDelimiter: ""
 # Atom feeds. Opening a mapped category checks its source and imports unseen
 # entries as ordinary root articles in ThreadedNews.yaml. The complete category
 # path must already exist. Feed formats are detected automatically.
+# Apply NewsFeeds changes with SIGHUP or POST /api/v1/reload.
 #
 # NewsFeeds:
 #   - CategoryPath: ["Software Updates", "Afterglow"]

@@ -13,10 +13,8 @@ reply, and delete any article.
 ## Configure a category
 
 First, create the target as an ordinary news category with a Hotline client.
-Every component in `CategoryPath`, including the final category, must already
-exist before the server starts.
-
-Then add a mapping to `config.yaml` and restart Mobius:
+Every component in `CategoryPath`, including the final category, must exist
+when Mobius starts or reloads. Then add a mapping to `config.yaml` as shown below.
 
 ```yaml
 NewsFeeds:
@@ -34,6 +32,21 @@ cannot contain embedded credentials. Only one feed may map to a category.
 Mobius detects RSS and Atom automatically. Sparkle appcasts are RSS; GitHub's
 `releases.atom` endpoints are Atom. JSON Feed and provider-specific APIs are not
 supported.
+
+## Applying changes
+
+After adding, changing, or removing a mapping, call [`POST /api/v1/reload`](http-api.md)
+or send `SIGHUP`. Connected clients can open the category immediately. Mobius
+checks the feed when a client opens the category. Removing a mapping leaves
+previously imported articles in place.
+
+If you edit both `ThreadedNews.yaml` and `config.yaml`, finish writing both
+files before reloading. Mobius validates the configuration and checks the
+mappings against the new news tree before applying either change. If a file
+fails to load or a mapping is invalid, Mobius keeps the previous tree and
+mappings and logs `Error reloading threaded news`. Correct the files and
+reload again. Other settings in `config.yaml`, including `Encoding`, still
+require a restart.
 
 ## Import behavior
 

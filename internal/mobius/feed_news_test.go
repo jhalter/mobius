@@ -460,3 +460,55 @@ func TestEncodeFeedTextDoesNotSplitUTF8(t *testing.T) {
 	encoded := truncateEncodedFeedText(value, 255, "utf8")
 	assert.True(t, bytes.Equal([]byte(encoded), []byte(strings.Repeat("é", 127))))
 }
+
+func TestFeedNewsManager_ReloadDuringFetch(t *testing.T) {
+	base := newTestThreadedNews(t)
+	addTestNewsCategory(t, base, nil, "Releases")
+	const replacement = "https://example.com/new.xml"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		title := "New"
+		if r.URL.String() == testFeedURL {
+			close(started)
+			select {
+			case <-release:
+			case <-time.After(5 * time.Second):
+				t.Error("reload blocked on the old feed")
+				return nil, errors.New("timed out waiting for reload")
+			}
+			title = "Old"
+		}
+		return testFeedResponse(http.StatusOK, rssFixture(title, title, "Sat, 22 Aug 2026 18:09:55 -0700"), nil), nil
+	}), "utf8")
+	path := []string{"Releases"}
+	done := make(chan error, 1)
+	go func() {
+		_, err := manager.ListArticles(path)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the initial feed request did not start")
+	}
+	config := "Name: Test\nDescription: Test server\nFileRoot: Files\nNewsFeeds:\n  - CategoryPath: [Releases]\n    URL: " + replacement
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(base.filePath), "config.yaml"), []byte(config), 0600))
+	require.NoError(t, manager.Reload())
+
+	// A new request must not join the old URL's in-flight fetch.
+	list, err := manager.ListArticles(path)
+	require.NoError(t, err)
+	require.Len(t, list.Articles, 1)
+	assert.Equal(t, "New", list.Articles[0].Title)
+	unblock()
+	require.NoError(t, <-done)
+
+	// A late response must not add the old article or overwrite the new validators.
+	reopened, err := NewThreadedNewsYAML(base.filePath)
+	require.NoError(t, err)
+	assert.Len(t, reopened.NewsItem(path).Articles, 1)
+	assert.Equal(t, replacement, feedState(t, reopened, path...).SourceURL)
+}

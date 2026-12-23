@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -19,16 +20,16 @@ import (
 // behavior because imported entries are ordinary ThreadedNews.yaml articles.
 type FeedNewsManager struct {
 	base     *ThreadedNewsYAML
-	feeds    map[string]configuredNewsFeed
+	feeds    map[string]*configuredNewsFeed // guarded by base.mu alongside the news tree
 	logger   *slog.Logger
 	fetcher  *feedFetcher
 	encoding string
-	refresh  singleflight.Group
 }
 
 type configuredNewsFeed struct {
 	config   NewsFeedConfig
 	wirePath []string
+	refresh  singleflight.Group
 }
 
 var _ ThreadedNewsMgr = (*FeedNewsManager)(nil)
@@ -47,39 +48,74 @@ func NewFeedNewsManager(
 		logger = slog.Default()
 	}
 
+	encoding := normalizedFeedEncodingName(clientEncoding)
+	mappings, err := buildNewsFeeds(base, feeds, encoding)
+	if err != nil {
+		return nil, err
+	}
+	return &FeedNewsManager{
+		base:     base,
+		feeds:    mappings,
+		logger:   logger,
+		fetcher:  newFeedFetcher(userAgent),
+		encoding: encoding,
+	}, nil
+}
+
+func buildNewsFeeds(base *ThreadedNewsYAML, feeds []NewsFeedConfig, encoding string) (map[string]*configuredNewsFeed, error) {
 	normalized := &Config{NewsFeeds: slices.Clone(feeds)}
 	if err := normalizeNewsFeedConfig(normalized); err != nil {
 		return nil, err
 	}
-
-	manager := &FeedNewsManager{
-		base:     base,
-		feeds:    make(map[string]configuredNewsFeed, len(feeds)),
-		logger:   logger,
-		fetcher:  newFeedFetcher(userAgent),
-		encoding: normalizedFeedEncodingName(clientEncoding),
-	}
+	mappings := make(map[string]*configuredNewsFeed, len(feeds))
 	for _, config := range normalized.NewsFeeds {
-		wirePath := encodeFeedPath(config.CategoryPath, manager.encoding)
+		wirePath := encodeFeedPath(config.CategoryPath, encoding)
 		key := newsPathKey(wirePath)
-		if _, exists := manager.feeds[key]; exists {
-			return nil, fmt.Errorf("NewsFeeds categories collide after %s encoding", manager.encoding)
+		if _, exists := mappings[key]; exists {
+			return nil, fmt.Errorf("NewsFeeds categories collide after %s encoding", encoding)
 		}
 		if err := base.validateFeedCategory(wirePath); err != nil {
 			return nil, fmt.Errorf("NewsFeeds category %q: %w", strings.Join(config.CategoryPath, "/"), err)
 		}
-		manager.feeds[key] = configuredNewsFeed{config: config, wirePath: wirePath}
+		mappings[key] = &configuredNewsFeed{config: config, wirePath: wirePath}
 	}
-	return manager, nil
+	return mappings, nil
+}
+
+// Reload publishes the news tree and its feed mappings together. Serialize the
+// disk reads with posts and imports so a concurrent write cannot be lost.
+func (m *FeedNewsManager) Reload() error {
+	m.base.mu.Lock()
+	defer m.base.mu.Unlock()
+
+	config, err := LoadConfig(filepath.Join(filepath.Dir(m.base.filePath), "config.yaml"))
+	if err != nil {
+		return fmt.Errorf("config.yaml: %w", err)
+	}
+	candidate, err := NewThreadedNewsYAML(m.base.filePath)
+	if err != nil {
+		return fmt.Errorf("ThreadedNews.yaml: %w", err)
+	}
+	// Other settings, including the wire encoding, remain fixed until restart.
+	mappings, err := buildNewsFeeds(candidate, config.NewsFeeds, m.encoding)
+	if err != nil {
+		return err
+	}
+	m.base.ThreadedNews = candidate.ThreadedNews
+	m.feeds = mappings
+	return nil
 }
 
 func (m *FeedNewsManager) ListArticles(newsPath []string) (hotline.NewsArtListData, error) {
-	feed, mapped := m.feeds[newsPathKey(newsPath)]
-	if !mapped {
+	key := newsPathKey(newsPath)
+	m.base.mu.Lock()
+	feed := m.feeds[key]
+	m.base.mu.Unlock()
+	if feed == nil {
 		return m.base.ListArticles(newsPath)
 	}
 
-	_, err, _ := m.refresh.Do(newsPathKey(newsPath), func() (any, error) {
+	_, err, _ := feed.refresh.Do(key, func() (any, error) {
 		return nil, m.refreshFeed(feed)
 	})
 	if err != nil {
@@ -91,7 +127,7 @@ func (m *FeedNewsManager) ListArticles(newsPath []string) (hotline.NewsArtListDa
 	return m.base.ListArticles(newsPath)
 }
 
-func (m *FeedNewsManager) refreshFeed(feed configuredNewsFeed) error {
+func (m *FeedNewsManager) refreshFeed(feed *configuredNewsFeed) error {
 	validators, err := m.base.feedValidators(feed.wirePath, feed.config.URL)
 	if err != nil {
 		return err
@@ -115,13 +151,7 @@ func (m *FeedNewsManager) refreshFeed(feed configuredNewsFeed) error {
 		items[i] = item
 		items[i].article = encodeFeedArticle(item.article, m.encoding)
 	}
-	imported, err := m.base.importFeedArticles(
-		feed.wirePath,
-		feed.config.URL,
-		result.etag,
-		result.lastModified,
-		items,
-	)
+	imported, err := m.importFeedArticles(feed, result.etag, result.lastModified, items)
 	if err != nil {
 		return err
 	}

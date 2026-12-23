@@ -15,6 +15,7 @@ var (
 	_ Reloader = (*FlatNews)(nil)
 	_ Reloader = (*BanFile)(nil)
 	_ Reloader = (*ThreadedNewsYAML)(nil)
+	_ Reloader = (*FeedNewsManager)(nil)
 	_ Reloader = (*Agreement)(nil)
 	_ Reloader = (*CertificateManager)(nil)
 	_ Reloader = (*BannerReloader)(nil)

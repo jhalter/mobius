@@ -203,28 +203,12 @@ func main() {
 	srv.MessageBoard = messageBoard
 	reloaders = append(reloaders, namedReloader{"message board", messageBoard})
 
-	threadedNews, err := mobius.NewThreadedNewsYAML(path.Join(*configDir, "ThreadedNews.yaml"))
+	news, err := loadThreadedNews(*configDir, srv)
 	if err != nil {
 		slogger.Error("Error loading news", "err", err)
 		os.Exit(1)
 	}
-	reloaders = append(reloaders, namedReloader{"threaded news", threadedNews})
-
-	srv.ThreadedNewsMgr = threadedNews
-	if len(config.NewsFeeds) > 0 {
-		feedNews, err := mobius.NewFeedNewsManager(
-			threadedNews,
-			config.NewsFeeds,
-			slogger,
-			"mobius-hotline-server/"+version,
-			config.Encoding,
-		)
-		if err != nil {
-			slogger.Error("Error configuring feed-backed news", "err", err)
-			os.Exit(1)
-		}
-		srv.ThreadedNewsMgr = feedNews
-	}
+	reloaders = append(reloaders, namedReloader{"threaded news", news})
 
 	srv.AccountManager, err = mobius.NewYAMLAccountManager(path.Join(*configDir, "Users/"))
 	if err != nil {
@@ -315,6 +299,20 @@ func newReloadFunc(reloaders []namedReloader, logger *slog.Logger) func() {
 			}
 		}
 	}
+}
+
+// Install the feed manager even when the first mapping will be added by reload.
+func loadThreadedNews(configDir string, srv *mobius.Server) (*mobius.FeedNewsManager, error) {
+	base, err := mobius.NewThreadedNewsYAML(path.Join(configDir, "ThreadedNews.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	news, err := mobius.NewFeedNewsManager(base, srv.Config.NewsFeeds, srv.Logger, "mobius-hotline-server/"+version, srv.Config.Encoding)
+	if err != nil {
+		return nil, err
+	}
+	srv.ThreadedNewsMgr = news
+	return news, nil
 }
 
 // loadBanners uses the embedded GIF on startup if an upgraded configuration

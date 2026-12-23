@@ -67,12 +67,13 @@ address, or edit `Banlist.yaml` and reload.
 
 ## Applying changes
 
-Restart the server after editing `config.yaml`.
+Only `NewsFeeds` can be reloaded from `config.yaml`. Restart the server to apply other settings.
 
 Send `SIGHUP`, or use [`POST /api/v1/reload`](http-api.md), to reload these without a restart:
 
 - the agreement
-- the message board and threaded news
+- the message board
+- threaded news and [feed mappings](feed-backed-news.md)
 - the ban list
 - [banners](banners.md)
 - the [TLS](tls.md) certificate

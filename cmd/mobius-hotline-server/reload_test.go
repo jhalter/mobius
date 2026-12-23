@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,4 +344,85 @@ func TestReloadFuncContinuesAfterError(t *testing.T) {
 	assert.True(t, called)
 	assert.Contains(t, logs.String(), "Error reloading broken component")
 	assert.Contains(t, logs.String(), "test failure")
+}
+
+func TestReloadNewsFeeds(t *testing.T) {
+	dir := t.TempDir()
+	newsPath := filepath.Join(dir, "ThreadedNews.yaml")
+	configPath := filepath.Join(dir, "config.yaml")
+	const settings = "Name: Test\nDescription: Test server\nFileRoot: Files\n"
+	require.NoError(t, os.WriteFile(newsPath, []byte("Categories: {}\n"), 0600))
+	require.NoError(t, os.WriteFile(configPath, []byte(settings), 0600))
+	config, err := mobius.LoadConfig(configPath)
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	srv := &mobius.Server{Config: *config, Logger: logger}
+	news, err := loadThreadedNews(dir, srv)
+	require.NoError(t, err)
+	reload := newReloadFunc([]namedReloader{{"threaded news", news}}, logger)
+	api := mobius.NewAPIServer(srv, nil, reload, logger, "")
+	postReload := func() {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		api.ReloadHandler(reload)(rr, httptest.NewRequest(http.MethodPost, "/api/v1/reload", nil))
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.JSONEq(t, `{"msg":"config reloaded"}`, rr.Body.String())
+	}
+
+	var requests atomic.Int32
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>1</id><title>v1</title></entry></feed>`)
+	}))
+	defer feed.Close()
+
+	// Add the very first feed and its nested category in the same reload.
+	const tree = `Categories:
+  Release News:
+    Name: Release News
+    Type: [0, 2]
+    SubCats:
+      Client:
+        Name: Client
+        Type: [0, 3]
+        Articles: {}
+`
+	mapping := "NewsFeeds:\n  - CategoryPath: [Release News, Client]\n    URL: " + feed.URL + "\n"
+	require.NoError(t, os.WriteFile(newsPath, []byte(tree), 0600))
+	require.NoError(t, os.WriteFile(configPath, []byte(settings+mapping), 0600))
+	postReload()
+	assert.Zero(t, requests.Load(), "only opening the category should fetch the feed")
+	checkArticles := func(wantRequests int32) {
+		t.Helper()
+		list, err := srv.ThreadedNewsMgr.ListArticles([]string{"Release News", "Client"})
+		require.NoError(t, err)
+		require.Len(t, list.Articles, 1, logs.String())
+		assert.Equal(t, "v1", list.Articles[0].Title)
+		assert.Equal(t, wantRequests, requests.Load())
+	}
+	checkArticles(1)
+
+	// An invalid replacement must leave both the article and its feed available.
+	saved, err := os.ReadFile(newsPath)
+	require.NoError(t, err)
+	for _, bad := range []struct{ config, news string }{
+		{settings + "NewsFeeds: [", tree},
+		{settings + mapping, "Categories: ["},
+		{settings + mapping, "Categories: {}"},
+	} {
+		logs.Reset()
+		require.NoError(t, os.WriteFile(configPath, []byte(bad.config), 0600))
+		require.NoError(t, os.WriteFile(newsPath, []byte(bad.news), 0600))
+		postReload()
+		assert.Contains(t, logs.String(), "Error reloading threaded news")
+		checkArticles(requests.Load() + 1)
+	}
+
+	// Removing the mapping via the SIGHUP callback retains imported articles.
+	require.NoError(t, os.WriteFile(newsPath, saved, 0600))
+	require.NoError(t, os.WriteFile(configPath, []byte(settings), 0600))
+	before := requests.Load()
+	reload()
+	checkArticles(before)
 }
