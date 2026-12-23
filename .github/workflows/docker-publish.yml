@@ -4,8 +4,8 @@ on:
   push:
     branches:
       - master
-    tags:
-      - '*'
+  # go.yml calls this for tags, after the tests and lint pass.
+  workflow_call:
 
 env:
   # Use docker.io for Docker Hub if empty
@@ -52,6 +52,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Only a final release such as v1.2.3 moves the latest tag. Release
+      # candidates such as v1.2.3-rc.1 are published under their own tag.
+      - name: Check for a final release tag
+        id: release
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "final=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "final=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Extract metadata (tags, labels) for Docker
       # https://github.com/docker/metadata-action
       - name: Extract Docker metadata
@@ -59,6 +70,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: latest=${{ steps.release.outputs.final }}
           tags: |
             type=ref,event=tag
             type=edge,branch=master

@@ -6,6 +6,8 @@ on:
 
 jobs:
   update-homebrew:
+    # Release candidates must not reach Homebrew users.
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     steps:
       - name: Calculate SHA256 and update formulas
