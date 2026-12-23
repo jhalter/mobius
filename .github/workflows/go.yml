@@ -1,7 +1,10 @@
-name: goreleaser
+name: publish
 
+# Publishes a Docker image for each push to master, and a release with its own image for each tag,
+# but only once the tests and lint pass.
 on:
   push:
+    branches: [master]
     tags:
       - '*'
 
@@ -28,6 +31,7 @@ jobs:
       id-token: write
 
   goreleaser:
+    if: github.ref_type == 'tag'
     needs: [test, lint]
     runs-on: ubuntu-latest
     permissions:

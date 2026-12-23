@@ -1,8 +1,7 @@
 name: golangci-lint
 on:
-  push:
-    branches: [master]
   pull_request:
+  # go.yml calls this for master and for tags.
   workflow_call:
 
 permissions:

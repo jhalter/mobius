@@ -1,10 +1,7 @@
 name: Docker
 
+# go.yml calls this for master and for tags, after the tests and lint pass.
 on:
-  push:
-    branches:
-      - master
-  # go.yml calls this for tags, after the tests and lint pass.
   workflow_call:
 
 env:
