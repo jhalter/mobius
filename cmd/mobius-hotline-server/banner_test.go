@@ -87,7 +87,7 @@ func TestBannerSessionReloadAndTransfer(t *testing.T) {
 	srv, err := mobius.NewServer(mobius.WithConfig(mobius.Config{BannerDirectory: "banners"}), mobius.WithLogger(logger))
 	require.NoError(t, err)
 	loader := loadBanners(dir, srv)
-	reload := newReloadFunc([]namedReloader{{"banner", loader}}, logger)
+	reload := (&reloadPlan{files: []namedReloader{{"banner", loader}}, logger: logger}).run
 	api := mobius.NewAPIServer(srv, nil, reload, logger, "")
 
 	ctx, cancel := context.WithCancel(context.Background())

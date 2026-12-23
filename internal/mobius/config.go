@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -38,7 +40,19 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	if err := validator.New().Struct(config); err != nil {
+	for i, pattern := range config.IgnoreFiles {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return nil, fmt.Errorf("IgnoreFiles[%d]: %w", i, err)
+		}
+	}
+	// Validate the address without treating a tracker password as part of the port.
+	check := validator.New()
+	for i, tracker := range config.Trackers {
+		if err := check.Var(trackerDialAddr(tracker), "hostname_port"); err != nil {
+			return nil, fmt.Errorf("invalid Trackers[%d]: expected host:port or host:port:password", i)
+		}
+	}
+	if err := check.Struct(config); err != nil {
 		return nil, fmt.Errorf("validate config: %v", err)
 	}
 
@@ -126,8 +140,8 @@ type Config struct {
 	BannerURL                 string           `yaml:"BannerURL"`                                          // Optional web page that clicking the banner opens
 	FileRoot                  string           `yaml:"FileRoot" validate:"required"`                       // Path to Files
 	EnableTrackerRegistration bool             `yaml:"EnableTrackerRegistration"`                          // Toggle Tracker Registration
-	Trackers                  []string         `yaml:"Trackers" validate:"dive,hostname_port"`             // List of trackers that the server should register with
-	NewsDelimiter             string           `yaml:"NewsDelimiter"`                                      // String used to separate news posts
+	Trackers                  []string         `yaml:"Trackers"`                                           // List of trackers that the server should register with
+	NewsDelimiter             string           `yaml:"NewsDelimiter"`                                      // Format string for message board posts
 	NewsDateFormat            string           `yaml:"NewsDateFormat"`                                     // Go template string to customize news date format
 	MaxDownloads              int              `yaml:"MaxDownloads" validate:"min=0"`                      // Global simultaneous download limit
 	MaxDownloadsPerClient     int              `yaml:"MaxDownloadsPerClient" validate:"min=0"`             // Per client simultaneous download limit
@@ -138,4 +152,42 @@ type Config struct {
 	EnableBonjour             bool             `yaml:"EnableBonjour"`                                      // Enable service announcement on local network with Bonjour
 	Encoding                  string           `yaml:"Encoding" validate:"omitempty,oneof=macintosh utf8"` // Encoding for filesystem names and server-generated feed news
 	NewsFeeds                 []NewsFeedConfig `yaml:"NewsFeeds" validate:"dive"`                          // Existing threaded-news categories populated from remote feeds
+}
+
+// liveConfig returns an immutable snapshot. Read it once per operation so a
+// reload cannot mix settings from two versions of config.yaml.
+func (s *Server) liveConfig() *Config {
+	if cfg := s.live.Load(); cfg != nil {
+		return cfg
+	}
+	return &s.Config
+}
+
+// ApplyLiveConfig publishes the request settings from a validated configuration.
+// File roots, codecs, storage, Bonjour and listeners retain their startup values.
+// Banner images and feed mappings have their own transactional reloads.
+func (s *Server) ApplyLiveConfig(cfg *Config) {
+	prev := s.liveConfig()
+	next := s.Config
+	next.Name, next.Description = cfg.Name, cfg.Description
+	next.Trackers = slices.Clone(cfg.Trackers)
+	next.EnableTrackerRegistration = cfg.EnableTrackerRegistration
+	next.MaxConnectionsPerIP = cfg.MaxConnectionsPerIP
+	next.MaxTransactionsPerMinute = cfg.MaxTransactionsPerMinute
+	next.MaxDownloads, next.MaxDownloadsPerClient = cfg.MaxDownloads, cfg.MaxDownloadsPerClient
+	next.IgnoreFiles = slices.Clone(cfg.IgnoreFiles)
+	next.NewsDateFormat, next.NewsDelimiter = cfg.NewsDateFormat, cfg.NewsDelimiter
+	s.live.Store(&next)
+	if s.Downloads != nil {
+		s.Downloads.setLimits(next.MaxDownloads, next.MaxDownloadsPerClient)
+	}
+	// Wake the existing registration loop. Never wait for DNS or tracker I/O
+	// in the reload handler. A pending wakeup already reads the latest values.
+	if next.EnableTrackerRegistration && (!prev.EnableTrackerRegistration ||
+		prev.Name != next.Name || prev.Description != next.Description || !slices.Equal(prev.Trackers, next.Trackers)) {
+		select {
+		case s.trackerChanged <- struct{}{}:
+		default:
+		}
+	}
 }

@@ -55,8 +55,9 @@ type ClientConn struct {
 
 	Logger *slog.Logger
 
-	mu     sync.RWMutex // guards the mutable session state fields above
-	banner *BannerImage // directory-mode selection, also guarded by mu
+	mu           sync.RWMutex // guards the mutable session state fields above
+	banner       *BannerImage // selection and source are guarded by mu
+	bannerSource bannerSource
 
 	sendCh     chan Transaction
 	sendInit   sync.Once

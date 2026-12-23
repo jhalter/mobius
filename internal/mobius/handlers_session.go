@@ -159,8 +159,8 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if banner := cc.Banner(); banner.TypeCode != "" {
 		fields := []hotline.Field{hotline.NewField(hotline.FieldBannerType, []byte(banner.TypeCode))}
 		// For an image banner, the URL is the page that clicking it opens.
-		if cc.Server.Config.BannerURL != "" {
-			fields = append(fields, hotline.NewField(hotline.FieldBannerURL, []byte(cc.Server.Config.BannerURL)))
+		if banner.URL != "" {
+			fields = append(fields, hotline.NewField(hotline.FieldBannerURL, []byte(banner.URL)))
 		}
 		res = append(res, NewTransaction(hotline.TranServerBanner, cc.ID, fields...))
 	}

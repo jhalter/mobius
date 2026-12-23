@@ -25,6 +25,15 @@ type floodCounter struct {
 	count int
 }
 
+// Start a fresh window on a limit change. Transactions allowed by the old
+// policy must never trigger an immediate ban under the new one.
+func (f *floodCounter) exceededAtLimit(now time.Time, limit int) bool {
+	if f.limit != limit {
+		*f = floodCounter{limit: limit}
+	}
+	return f.exceeded(now)
+}
+
 // exceeded counts a transaction received at now, and reports whether it goes over the limit.
 func (f *floodCounter) exceeded(now time.Time) bool {
 	if f.limit <= 0 {
@@ -39,9 +48,9 @@ func (f *floodCounter) exceeded(now time.Time) bool {
 
 // banForFlooding temporarily bans cc's address and tells the user so. The caller then ends the
 // session.
-func (s *Server) banForFlooding(ctx context.Context, cc *ClientConn) {
+func (s *Server) banForFlooding(ctx context.Context, cc *ClientConn, limit int) {
 	cc.Logger.Warn("Banning client for flooding", "name", string(cc.GetUserName()),
-		"limit_per_minute", s.Config.MaxTransactionsPerMinute, "ban_duration", BanDuration)
+		"limit_per_minute", limit, "ban_duration", BanDuration)
 
 	if s.BanList != nil {
 		until := time.Now().Add(BanDuration)

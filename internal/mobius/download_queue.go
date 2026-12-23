@@ -107,6 +107,18 @@ func NewDownloadQueue(maxTotal, maxPerClient int, stats Counter) *DownloadQueue 
 	}
 }
 
+// setLimits keeps all existing tickets, including transfers already granted
+// a slot. Increasing a limit can release waiting clients immediately.
+func (q *DownloadQueue) setLimits(total, perClient int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.maxTotal == total && q.maxPerClient == perClient {
+		return
+	}
+	q.maxTotal, q.maxPerClient = total, perClient
+	q.promote()
+}
+
 // queuedTransferType reports whether a transfer of this kind counts against the download limits.
 // Previews, which set the file transfer options, are left out so a quick look never waits.
 func queuedTransferType(ft *FileTransfer) bool {

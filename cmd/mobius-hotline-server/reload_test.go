@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -238,17 +239,20 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	checkReloadCertificate(t, addresses, roots, first.cert)
 
 	otherReloads := 0
-	reload := newReloadFunc([]namedReloader{
+	reload := (&reloadPlan{files: []namedReloader{
 		{"TLS certificate", manager},
 		{"other component", mobius.ReloaderFunc(func() error { otherReloads++; return nil })},
-	}, logger)
+	}, logger: logger}).run
 	api := mobius.NewAPIServer(srv, nil, reload, logger, "")
-	apiReload := func() {
+	apiReload := func(wantOK bool) {
 		t.Helper()
 		rr := httptest.NewRecorder()
 		api.ReloadHandler(reload)(rr, httptest.NewRequest(http.MethodPost, "/api/v1/reload", nil))
 		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Equal(t, `{ "msg": "config reloaded" }`, rr.Body.String())
+		var result mobius.ReloadResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+		assert.Equal(t, wantOK, result.OK)
+		assert.Equal(t, mobius.ReloadResults{"TLS certificate": wantOK, "other component": true}, result.Components)
 	}
 
 	second.write(t, certPath, keyPath)
@@ -258,14 +262,14 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	checkSession()
 	downloadNext(1)
 
-	apiReload() // Reloading an unchanged pair also succeeds.
+	apiReload(true) // Reloading an unchanged pair also succeeds.
 	checkReloadCertificate(t, addresses, roots, second.cert)
 	checkSession()
 	downloadNext(2)
 
 	logs.Reset()
 	require.NoError(t, os.Remove(keyPath))
-	apiReload()
+	apiReload(false)
 	assert.Contains(t, logs.String(), "Error reloading TLS certificate")
 	assert.NotContains(t, logs.String(), "TLS certificate reloaded")
 	checkReloadCertificate(t, addresses, roots, second.cert)
@@ -273,7 +277,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	downloadNext(3)
 
 	third.write(t, certPath, keyPath)
-	apiReload()
+	apiReload(true)
 	checkReloadCertificate(t, addresses, roots, third.cert)
 	checkSession()
 	downloadNext(4)
@@ -336,10 +340,10 @@ func TestReloadFuncContinuesAfterError(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	called := false
-	reload := newReloadFunc([]namedReloader{
+	reload := (&reloadPlan{files: []namedReloader{
 		{"broken component", mobius.ReloaderFunc(func() error { return errors.New("test failure") })},
 		{"next component", mobius.ReloaderFunc(func() error { called = true; return nil })},
-	}, logger)
+	}, logger: logger}).run
 	reload()
 	assert.True(t, called)
 	assert.Contains(t, logs.String(), "Error reloading broken component")
@@ -350,7 +354,8 @@ func TestReloadNewsFeeds(t *testing.T) {
 	dir := t.TempDir()
 	newsPath := filepath.Join(dir, "ThreadedNews.yaml")
 	configPath := filepath.Join(dir, "config.yaml")
-	const settings = "Name: Test\nDescription: Test server\nFileRoot: Files\n"
+	const settings = "Name: Test\nDescription: Test server\nFileRoot: Files\nBannerFile: test.gif\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.gif"), []byte("gif"), 0600))
 	require.NoError(t, os.WriteFile(newsPath, []byte("Categories: {}\n"), 0600))
 	require.NoError(t, os.WriteFile(configPath, []byte(settings), 0600))
 	config, err := mobius.LoadConfig(configPath)
@@ -360,14 +365,16 @@ func TestReloadNewsFeeds(t *testing.T) {
 	srv := &mobius.Server{Config: *config, Logger: logger}
 	news, err := loadThreadedNews(dir, srv)
 	require.NoError(t, err)
-	reload := newReloadFunc([]namedReloader{{"threaded news", news}}, logger)
+	reload := (&reloadPlan{configDir: dir, server: srv, news: news, banners: loadBanners(dir, srv), logger: logger}).run
 	api := mobius.NewAPIServer(srv, nil, reload, logger, "")
 	postReload := func() {
 		t.Helper()
 		rr := httptest.NewRecorder()
 		api.ReloadHandler(reload)(rr, httptest.NewRequest(http.MethodPost, "/api/v1/reload", nil))
 		require.Equal(t, http.StatusOK, rr.Code)
-		assert.JSONEq(t, `{"msg":"config reloaded"}`, rr.Body.String())
+		var result mobius.ReloadResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+		assert.Equal(t, result.Components["threaded news"], result.OK)
 	}
 
 	var requests atomic.Int32
@@ -415,7 +422,7 @@ func TestReloadNewsFeeds(t *testing.T) {
 		require.NoError(t, os.WriteFile(configPath, []byte(bad.config), 0600))
 		require.NoError(t, os.WriteFile(newsPath, []byte(bad.news), 0600))
 		postReload()
-		assert.Contains(t, logs.String(), "Error reloading threaded news")
+		assert.Contains(t, logs.String(), "Error reloading")
 		checkArticles(requests.Load() + 1)
 	}
 
@@ -425,4 +432,48 @@ func TestReloadNewsFeeds(t *testing.T) {
 	before := requests.Load()
 	reload()
 	checkArticles(before)
+}
+
+func TestReloadPlanComponentStatus(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, copyDir("mobius/config", dir))
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	path := filepath.Join(dir, "config.yaml")
+	cfg, err := mobius.LoadConfig(path)
+	require.NoError(t, err)
+	s, err := mobius.NewServer(mobius.WithConfig(*cfg), mobius.WithLogger(logger))
+	require.NoError(t, err)
+	news, err := loadThreadedNews(dir, s)
+	require.NoError(t, err)
+	calls := 0
+	plan := &reloadPlan{logger: logger, server: s, news: news, banners: loadBanners(dir, s), configDir: dir,
+		files: []namedReloader{{"TLS certificate", mobius.ReloaderFunc(func() error { calls++; return nil })}},
+	}
+	api := mobius.NewAPIServer(s, nil, plan.run, logger, "")
+	const config = "Name: Updated\nDescription: New\nFileRoot: Other\nBannerURL: https://new.test\nTrackers: [tracker.test:5499:secret]\n"
+	const image = "BannerFile: banner.gif\n"
+	for _, tc := range []struct {
+		extra            string
+		settings, banner bool
+	}{
+		{image, true, true},
+		{image + "IgnoreFiles: ['[']\n", false, false},
+		{image + "MaxConnectionsPerIP: -1\n", false, false},
+		{image + "BannerDirectory: missing\n", true, true}, // fallback file is usable
+		{"BannerFile: missing.jpg\n", true, false},
+	} {
+		data := config + tc.extra
+		require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+		rr := httptest.NewRecorder()
+		api.ReloadHandler(plan.run)(rr, httptest.NewRequest(http.MethodPost, "/api/v1/reload", nil))
+		require.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+		assert.NotContains(t, rr.Body.String(), "secret")
+		var result mobius.ReloadResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+		assert.Equal(t, tc.settings && tc.banner, result.OK, logs.String())
+		assert.Equal(t, mobius.ReloadResults{"settings": tc.settings, "TLS certificate": true, "banner": tc.banner, "threaded news": tc.settings}, result.Components)
+		assert.Equal(t, "https://new.test", (&mobius.ClientConn{Server: s}).Banner().URL)
+	}
+	assert.Equal(t, 5, calls)
 }

@@ -44,9 +44,9 @@ If you edit both `ThreadedNews.yaml` and `config.yaml`, finish writing both
 files before reloading. Mobius validates the configuration and checks the
 mappings against the new news tree before applying either change. If a file
 fails to load or a mapping is invalid, Mobius keeps the previous tree and
-mappings and logs `Error reloading threaded news`. Correct the files and
-reload again. Other settings in `config.yaml`, including `Encoding`, still
-require a restart.
+mappings. Check `settings` and `threaded news` in the API response or see
+the server log. Correct the files and reload again. Changing `Encoding`
+still requires a restart. See [live settings](administration.md#applying-changes).
 
 ## Import behavior
 

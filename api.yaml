@@ -198,8 +198,8 @@ paths:
     post:
       summary: Reload server configuration
       description: >-
-        Reloads the same components as SIGHUP, including threaded news and its
-        NewsFeeds mappings. Other settings in config.yaml require a restart.
+        Applies live settings and reloads file-backed components as with SIGHUP.
+        Inspect ok and components even on HTTP 200. See server logs for failures.
       responses:
         '200':
           description: Reload completed. Check server logs for individual component errors.
@@ -207,10 +207,27 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [msg, ok, components]
                 properties:
                   msg:
                     type: string
-                    example: "config reloaded"
+                    enum: ["config reloaded", "reload incomplete"]
+                  ok:
+                    type: boolean
+                    description: True when all configured components reloaded successfully.
+                  components:
+                    type: object
+                    description: Results by component. False indicates failure or invalid settings.
+                    additionalProperties:
+                      type: boolean
+                    example:
+                      settings: true
+                      banner: true
+                      threaded news: true
+                      agreement: true
+                      message board: true
+                      ban list: true
+                      TLS certificate: true
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/shutdown:

@@ -207,7 +207,7 @@ func newTestAPIServer(t *testing.T, apiKey string) (*APIServer, *mockBanMgr, *mo
 	}
 
 	reloadCalled := false
-	reloadFunc := func() { reloadCalled = true }
+	reloadFunc := func() ReloadResults { reloadCalled = true; return ReloadResults{"settings": true} }
 	_ = reloadCalled
 
 	srv.mux.Handle("/api/v1/online", srv.logMiddleware(srv.authMiddleware(http.HandlerFunc(srv.OnlineHandler))))
@@ -246,7 +246,7 @@ func newTestAPIServerWithReload(t *testing.T, apiKey string) (*APIServer, *bool)
 	}
 
 	reloadCalled := false
-	reloadFunc := func() { reloadCalled = true }
+	reloadFunc := func() ReloadResults { reloadCalled = true; return ReloadResults{"settings": true} }
 
 	srv.mux.Handle("/api/v1/reload", srv.logMiddleware(srv.authMiddleware(http.HandlerFunc(srv.ReloadHandler(reloadFunc)))))
 

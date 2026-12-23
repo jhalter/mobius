@@ -2,7 +2,6 @@ package mobius
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"sync"
@@ -46,51 +45,32 @@ func (bf *BanFile) Reload() error {
 	bf.Lock()
 	defer bf.Unlock()
 
-	bf.banList = make(map[string]*time.Time)
-	bf.bannedUsers = make(map[string]bool)
-	bf.bannedNicks = make(map[string]bool)
-
-	fh, err := os.Open(bf.filePath)
-	if os.IsNotExist(err) {
-		return nil
+	// Decode into fresh maps. A failed reload must never lift active bans.
+	content, err := os.ReadFile(bf.filePath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read ban file: %w", err)
 	}
-	if err != nil {
-		return fmt.Errorf("open file: %v", err)
-	}
-	defer func() { _ = fh.Close() }()
-
-	// Read all file content for proper format detection
-	content, err := io.ReadAll(fh)
-	if err != nil {
-		return fmt.Errorf("read file: %v", err)
-	}
-
-	// Try to decode as new format first
 	var data BanFileData
-	err = yaml.Unmarshal(content, &data)
-	if err == nil && (data.BanList != nil || data.BannedUsers != nil || data.BannedNicks != nil) {
-		// Successfully decoded as new format and has actual data
-		if data.BanList != nil {
-			bf.banList = data.BanList
+	if len(content) > 0 {
+		if err := yaml.Unmarshal(content, &data); err != nil ||
+			(data.BanList == nil && data.BannedUsers == nil && data.BannedNicks == nil) {
+			// Legacy files are a plain address-to-expiry map.
+			data = BanFileData{}
+			if err := yaml.Unmarshal(content, &data.BanList); err != nil {
+				return fmt.Errorf("decode yaml: %w", err)
+			}
 		}
-		if data.BannedUsers != nil {
-			bf.bannedUsers = data.BannedUsers
-		}
-		if data.BannedNicks != nil {
-			bf.bannedNicks = data.BannedNicks
-		}
-		return nil
 	}
-
-	// Try to decode as legacy format (simple map)
-	var legacyData map[string]*time.Time
-	err = yaml.Unmarshal(content, &legacyData)
-	if err != nil {
-		return fmt.Errorf("decode yaml: %v", err)
+	if data.BanList == nil {
+		data.BanList = make(map[string]*time.Time)
 	}
-
-	bf.banList = legacyData
-
+	if data.BannedUsers == nil {
+		data.BannedUsers = make(map[string]bool)
+	}
+	if data.BannedNicks == nil {
+		data.BannedNicks = make(map[string]bool)
+	}
+	bf.banList, bf.bannedUsers, bf.bannedNicks = data.BanList, data.BannedUsers, data.BannedNicks
 	return nil
 }
 

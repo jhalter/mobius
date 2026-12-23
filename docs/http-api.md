@@ -48,12 +48,40 @@ Without `-api-key`, the API accepts every request.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/stats` | Server statistics |
-| `POST` | `/api/v1/reload` | Reload the agreement, message board, threaded news and feed mappings, ban list, banners, and TLS certificate (same as `SIGHUP`) |
+| `POST` | `/api/v1/reload` | Reload live settings and file-backed components (same as `SIGHUP`) |
 | `POST` | `/api/v1/shutdown` | Send the request body to connected users as a message, then shut down |
 
-Reload applies [`NewsFeeds`](feed-backed-news.md) from `config.yaml` along with
-`ThreadedNews.yaml`. Other settings in `config.yaml` require a restart. The API returns
-HTTP 200 even if a component fails to reload. Check the server log for errors.
+### Checking a reload
+
+```bash
+curl -X POST -H "X-API-Key: your-secret-key" http://127.0.0.1:5503/api/v1/reload
+```
+
+The server returns HTTP 200 after completing all reload attempts. Check `ok` for overall
+success and `components` for individual results. For example, an unreadable banner can
+leave the previous image active while a certificate update succeeds.
+
+```json
+{
+  "msg": "reload incomplete",
+  "ok": false,
+  "components": {
+    "TLS certificate": true,
+    "agreement": true,
+    "ban list": true,
+    "banner": false,
+    "message board": true,
+    "settings": true,
+    "threaded news": true
+  }
+}
+```
+
+On success, `msg` is `"config reloaded"`. Disabled TLS and Redis-backed bans have no entry.
+A false value means the component failed or its settings could not be loaded. Check the
+server log for details. The [live settings table](administration.md#applying-changes)
+explains which values can change. Success for `settings` means the server accepted these
+values. It does not confirm network delivery to trackers or activate restart-only options.
 
 ## Examples
 

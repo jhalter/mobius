@@ -92,12 +92,23 @@ func (m *FeedNewsManager) Reload() error {
 	if err != nil {
 		return fmt.Errorf("config.yaml: %w", err)
 	}
+	return m.reloadFeedsLocked(config.NewsFeeds)
+}
+
+// ReloadFeeds uses the same validated config.yaml snapshot as other reloaders.
+func (m *FeedNewsManager) ReloadFeeds(feeds []NewsFeedConfig) error {
+	m.base.mu.Lock()
+	defer m.base.mu.Unlock()
+	return m.reloadFeedsLocked(feeds)
+}
+
+func (m *FeedNewsManager) reloadFeedsLocked(feeds []NewsFeedConfig) error {
 	candidate, err := NewThreadedNewsYAML(m.base.filePath)
 	if err != nil {
 		return fmt.Errorf("ThreadedNews.yaml: %w", err)
 	}
-	// Other settings, including the wire encoding, remain fixed until restart.
-	mappings, err := buildNewsFeeds(candidate, config.NewsFeeds, m.encoding)
+	// Keep the startup wire encoding even if config.yaml specifies another.
+	mappings, err := buildNewsFeeds(candidate, feeds, m.encoding)
 	if err != nil {
 		return err
 	}

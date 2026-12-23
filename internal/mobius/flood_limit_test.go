@@ -78,7 +78,7 @@ func TestBanForFloodingKeepsLongerBan(t *testing.T) {
 			t.Parallel()
 			srv := &Server{BanList: tc.mgr, Logger: NewTestLogger()}
 			cc := &ClientConn{Server: srv, RemoteAddr: "192.0.2.1:5000", Logger: NewTestLogger()}
-			srv.banForFlooding(t.Context(), cc)
+			srv.banForFlooding(t.Context(), cc, 10)
 			assert.Equal(t, tc.want, tc.mgr.added)
 		})
 	}

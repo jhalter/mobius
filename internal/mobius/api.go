@@ -67,7 +67,7 @@ func (srv *APIServer) logMiddleware(next http.Handler) http.Handler {
 
 // NewAPIServer creates a new APIServer instance with the specified configuration.
 // It sets up all API routes and middleware.
-func NewAPIServer(hlServer *Server, online OnlineLister, reloadFunc func(), logger *slog.Logger, apiKey string) *APIServer {
+func NewAPIServer(hlServer *Server, online OnlineLister, reloadFunc func() ReloadResults, logger *slog.Logger, apiKey string) *APIServer {
 	srv := APIServer{
 		hlServer: hlServer,
 		online:   online,
@@ -256,13 +256,29 @@ func (srv *APIServer) ShutdownHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{ "msg": "server shutting down" }`)
 }
 
-// ReloadHandler triggers a reload of the server configuration.
-// POST /api/v1/reload
-func (srv *APIServer) ReloadHandler(reloadFunc func()) func(w http.ResponseWriter, _ *http.Request) {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		reloadFunc()
+// ReloadResults omits components that are not configured. Error details belong
+// in the server log, never in an API response that could disclose file contents.
+type ReloadResults map[string]bool
 
-		_, _ = io.WriteString(w, `{ "msg": "config reloaded" }`)
+type ReloadResponse struct {
+	Message    string        `json:"msg"`
+	OK         bool          `json:"ok"`
+	Components ReloadResults `json:"components"`
+}
+
+// ReloadHandler keeps the existing HTTP 200 for completed reload attempts.
+func (srv *APIServer) ReloadHandler(reloadFunc func() ReloadResults) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		result := ReloadResponse{Message: "config reloaded", OK: true, Components: reloadFunc()}
+		for _, ok := range result.Components {
+			if !ok {
+				result.OK = false
+				result.Message = "reload incomplete"
+				break
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
 	}
 }
 

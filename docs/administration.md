@@ -67,13 +67,27 @@ address, or edit `Banlist.yaml` and reload.
 
 ## Applying changes
 
-Only `NewsFeeds` can be reloaded from `config.yaml`. Restart the server to apply other settings.
+Finish editing the files, then send `SIGHUP` or call [`POST /api/v1/reload`](http-api.md).
+Both use the same reload operation. Connected clients and active transfers stay online.
 
-Send `SIGHUP`, or use [`POST /api/v1/reload`](http-api.md), to reload these without a restart:
+| Setting in `config.yaml` | When the change takes effect |
+| --- | --- |
+| `MaxDownloads`, `MaxDownloadsPerClient` | Increasing a limit immediately admits eligible queued downloads. Lowering it lets transfers holding a slot finish before admitting more. |
+| `MaxConnectionsPerIP` | The next login from an address counts all sessions already connected from it. |
+| `MaxTransactionsPerMinute` | Each session starts a fresh counting window on its next request if the limit changed. |
+| `IgnoreFiles` | The next directory listing uses the new regular expressions, including for folder item counts. These filters control visibility in listings, not access permissions. |
+| `BannerFile`, `BannerDirectory`, `BannerURL` | New sessions get the updated [banner and link](banners.md). |
+| `Trackers`, `EnableTrackerRegistration` | Changes wake the registration loop immediately when enabled. Removed or disabled registrations expire on the tracker. |
+| `Name`, `Description` | New logins receive the server name. Enabled trackers receive both fields on the next registration, triggered immediately by a change. |
+| `NewsDateFormat`, `NewsDelimiter` | The next message board post uses the new date format and post template. Existing posts stay intact. |
+| `NewsFeeds` | The server loads [feed mappings](feed-backed-news.md) together with the threaded news tree. Opening a category checks its source. |
 
-- the agreement
-- the message board
-- threaded news and [feed mappings](feed-backed-news.md)
-- the ban list
-- [banners](banners.md)
-- the [TLS](tls.md) certificate
+Mobius reads and validates `config.yaml` once per reload. Invalid settings leave the previous
+settings, banners and threaded news active. If the settings are valid, the banner and threaded
+news each load independently and keep their last working data on failure. The agreement,
+message board, file-based ban list and [TLS certificate](tls.md) reload independently of
+`config.yaml`. Check the API results or the server log for failures.
+
+Restart to change `FileRoot`, `Encoding`, `PreserveResourceForks`, Bonjour settings or the name
+advertised by Bonjour. Listener addresses, storage backends, TLS paths and other command-line
+options also require a restart. Reload does not reread account files.

@@ -100,7 +100,10 @@ Omit the `X-API-Key` header if no `-api-key` is configured. Both commands also r
 
 A successful replacement logs `TLS certificate reloaded`. If either file is missing, the PEM is malformed, or the certificate and key do not match, Mobius logs `Error reloading TLS certificate` and keeps the previous certificate active for new handshakes. Correct both files and trigger reload again; a failed attempt does not require a restart. Self-signed certificates remain supported, with the same acceptance rules as at startup.
 
-The reload API keeps its existing HTTP 200 response and body, `{ "msg": "config reloaded" }`, even if an individual component fails to reload. Check the server logs to confirm certificate reload success. Replacing files alone does not update the certificate; a reload trigger is required. An invalid pair at startup still prevents the server from starting.
+For automated renewals, check that `components["TLS certificate"]` is true in the
+[reload response](http-api.md#checking-a-reload). Verify the new leaf certificate on both
+TLS ports with fresh connections. Replacing files alone does not trigger a reload.
+An invalid pair at startup still prevents the server from starting.
 
 ## Verifying TLS is Working
 

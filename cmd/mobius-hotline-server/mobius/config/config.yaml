@@ -1,3 +1,7 @@
+# Send SIGHUP or POST /api/v1/reload to apply changes without disconnecting clients.
+# FileRoot, Encoding, PreserveResourceForks and Bonjour require a restart.
+# A name change updates logins and trackers. Bonjour keeps its startup name.
+
 # Name of the server as it appears on the Tracker
 Name: My Hotline server
 
@@ -19,7 +23,7 @@ BannerFile: "banner.gif"
 # insensitive); skip subdirectories, symlinks, unreadable files, and empty files.
 # If no usable images can be loaded, warn and fall back to BannerFile above.
 # SIGHUP or POST /api/v1/reload refreshes images for new sessions; existing sessions
-# keep their image. Restart after changing these config settings.
+# keep their image and link when the banner source changes.
 # BannerDirectory: "banners"
 
 # Optional web page that clicking the banner opens in Hotline clients that support it.
@@ -65,7 +69,7 @@ PreserveResourceForks: false
 # More details: https://yourbasic.org/golang/format-parse-string-time-date-example/
 NewsDateFormat: ""
 
-# Optional custom delimiter between flat news postings
+# Optional message board template with %s placeholders for poster, date and body
 NewsDelimiter: ""
 
 # Optional mappings from existing ordinary news categories to public RSS or

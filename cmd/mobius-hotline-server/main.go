@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -208,7 +209,6 @@ func main() {
 		slogger.Error("Error loading news", "err", err)
 		os.Exit(1)
 	}
-	reloaders = append(reloaders, namedReloader{"threaded news", news})
 
 	srv.AccountManager, err = mobius.NewYAMLAccountManager(path.Join(*configDir, "Users/"))
 	if err != nil {
@@ -225,9 +225,11 @@ func main() {
 	srv.Agreement = agreement
 	reloaders = append(reloaders, namedReloader{"agreement", agreement})
 
-	reloaders = append(reloaders, namedReloader{"banner", loadBanners(*configDir, srv)})
-
-	reloadFunc := newReloadFunc(reloaders, slogger)
+	plan := &reloadPlan{
+		files: reloaders, logger: slogger, configDir: *configDir,
+		server: srv, news: news, banners: loadBanners(*configDir, srv),
+	}
+	reloadFunc := plan.run
 
 	if *apiAddr != "" {
 		sh := mobius.NewAPIServer(srv, onlineLister, reloadFunc, slogger, *apiKey)
@@ -289,16 +291,45 @@ type namedReloader struct {
 	reloader mobius.Reloader
 }
 
-// newReloadFunc is shared by SIGHUP and the API. Failures are logged and do not prevent
-// other components from reloading or change the API's response.
-func newReloadFunc(reloaders []namedReloader, logger *slog.Logger) func() {
-	return func() {
-		for _, item := range reloaders {
-			if err := item.reloader.Reload(); err != nil {
-				logger.Error("Error reloading "+item.name, "err", err)
-			}
+// API requests and SIGHUP share one plan. Serialize whole attempts so a slow
+// reload cannot publish an older configuration after a newer one.
+type reloadPlan struct {
+	mu        sync.Mutex
+	logger    *slog.Logger
+	files     []namedReloader
+	configDir string
+	server    *mobius.Server
+	news      *mobius.FeedNewsManager
+	banners   *mobius.BannerReloader
+}
+
+func (p *reloadPlan) run() mobius.ReloadResults {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	results := mobius.ReloadResults{}
+	record := func(name string, err error) {
+		results[name] = err == nil
+		if err != nil {
+			p.logger.Error("Error reloading "+name, "err", err)
 		}
 	}
+	// File-backed components (especially TLS) remain independent of config.yaml.
+	for _, item := range p.files {
+		record(item.name, item.reloader.Reload())
+	}
+	if p.server == nil {
+		return results
+	}
+	cfg, err := mobius.LoadConfig(path.Join(p.configDir, "config.yaml"))
+	record("settings", err)
+	if err != nil {
+		results["threaded news"], results["banner"] = false, false
+		return results
+	}
+	p.server.ApplyLiveConfig(cfg)
+	record("threaded news", p.news.ReloadFeeds(cfg.NewsFeeds))
+	record("banner", p.banners.ReloadConfig(cfg))
+	return results
 }
 
 // Install the feed manager even when the first mapping will be added by reload.

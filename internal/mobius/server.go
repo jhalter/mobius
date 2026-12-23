@@ -17,6 +17,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jhalter/hotline"
@@ -43,8 +44,10 @@ type Server struct {
 
 	handlers map[hotline.TranType]HandlerFunc
 
-	Config Config
-	Logger *slog.Logger
+	Config         Config                 // immutable startup settings
+	live           atomic.Pointer[Config] // read via liveConfig
+	trackerChanged chan struct{}
+	Logger         *slog.Logger
 
 	TrackerPassID uint32
 
@@ -58,9 +61,10 @@ type Server struct {
 
 	Agreement io.ReadSeeker
 
-	banner     BannerImage // data and type change together on reload, guarded by bannerMu
-	bannerMu   sync.RWMutex
-	bannerPool []BannerImage // immutable image snapshots; also guarded by bannerMu
+	banner       BannerImage // data and type change together on reload, guarded by bannerMu
+	bannerMu     sync.RWMutex
+	bannerSource *bannerSource
+	bannerPool   []BannerImage // immutable image snapshots; also guarded by bannerMu
 
 	FileTransferMgr FileTransferMgr
 	// Downloads enforces MaxDownloads and MaxDownloadsPerClient. NewServer creates it; when it is
@@ -138,7 +142,7 @@ func (s *Server) acquireIPSession(addr netip.Addr) bool {
 	s.ipSessionsMu.Lock()
 	defer s.ipSessionsMu.Unlock()
 
-	if limit := s.Config.MaxConnectionsPerIP; limit > 0 && s.ipSessions[addr] >= limit {
+	if limit := s.liveConfig().MaxConnectionsPerIP; limit > 0 && s.ipSessions[addr] >= limit {
 		return false
 	}
 	if s.ipSessions == nil {
@@ -318,6 +322,7 @@ func NewServer(options ...Option) (*Server, error) {
 		FileTransferMgr:  NewMemFileTransferMgr(),
 		Stats:            NewStats(),
 		TrackerRegistrar: udpTrackerRegistrar{},
+		trackerChanged:   make(chan struct{}, 1),
 		connRateLimit:    perIPRateLimit,
 		connRateBurst:    1,
 	}
@@ -721,16 +726,17 @@ func redactTrackerErr(trackerAddr string, err error) string {
 
 // registerWithAllTrackers performs tracker registration for all configured trackers
 func (s *Server) registerWithAllTrackers() {
-	if !s.Config.EnableTrackerRegistration {
+	cfg := s.liveConfig()
+	if !cfg.EnableTrackerRegistration {
 		return
 	}
 
-	for _, t := range s.Config.Trackers {
+	for _, t := range cfg.Trackers {
 		tr := &hotline.TrackerRegistration{
 			UserCount:   uint16(min(len(s.ClientMgr.List()), math.MaxUint16)),
 			PassID:      s.TrackerPassID,
-			Name:        s.Config.Name,
-			Description: s.Config.Description,
+			Name:        cfg.Name,
+			Description: cfg.Description,
 			Port:        uint16(s.Port),
 			TLSPort:     uint16(s.TLSPort),
 		}
@@ -746,9 +752,10 @@ func (s *Server) registerWithAllTrackers() {
 // registerWithTrackers runs every trackerUpdateFrequency seconds to update the server's tracker entry on all configured
 // trackers.
 func (s *Server) registerWithTrackers(ctx context.Context) {
-	if s.Config.EnableTrackerRegistration {
-		trackers := make([]string, len(s.Config.Trackers))
-		for i, t := range s.Config.Trackers {
+	cfg := s.liveConfig()
+	if cfg.EnableTrackerRegistration {
+		trackers := make([]string, len(cfg.Trackers))
+		for i, t := range cfg.Trackers {
 			trackers[i] = redactTrackerAddr(t)
 		}
 		s.Logger.Info("Tracker registration enabled", "trackers", trackers)
@@ -764,6 +771,8 @@ func (s *Server) registerWithTrackers(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.trackerChanged:
+			s.registerWithAllTrackers()
 		case <-ticker.C:
 			s.registerWithAllTrackers()
 		}
@@ -1014,7 +1023,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	c.Send(c.NewReply(&clientLogin,
 		hotline.NewField(hotline.FieldVersion, []byte{0x00, 0xbe}),
 		hotline.NewField(hotline.FieldCommunityBannerID, []byte{0, 0}),
-		hotline.NewField(hotline.FieldServerName, []byte(s.Config.Name)),
+		hotline.NewField(hotline.FieldServerName, []byte(s.liveConfig().Name)),
 	))
 
 	// Send user access privs so client UI knows how to behave
@@ -1083,7 +1092,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 
 	// Scan for new transactions and handle them as they come in.
 	log.stage = "session"
-	flood := floodCounter{limit: s.Config.MaxTransactionsPerMinute}
+	var flood floodCounter
 	for scanner.Scan() {
 		// Copy the scanner bytes to a new slice to it to avoid a data race when the scanner re-uses the buffer.
 		tmpBuf := make([]byte, len(scanner.Bytes()))
@@ -1095,9 +1104,9 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		}
 
 		log.requests++
-		if flood.exceeded(time.Now()) {
+		if flood.exceededAtLimit(time.Now(), s.liveConfig().MaxTransactionsPerMinute) {
 			log.reason = "transaction_flood"
-			s.banForFlooding(ctx, c)
+			s.banForFlooding(ctx, c, flood.limit)
 			return nil
 		}
 		if c.handleTransaction(t) {

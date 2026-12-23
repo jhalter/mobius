@@ -418,7 +418,7 @@ func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, "Cannot get file list.")
 	}
 
-	fileNames, err := GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.Config.IgnoreFiles, cc.TextEncoder(), cc.Logger)
+	fileNames, err := GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.liveConfig().IgnoreFiles, cc.TextEncoder(), cc.Logger)
 	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}

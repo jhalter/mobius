@@ -14,66 +14,88 @@ import (
 	"github.com/jhalter/hotline"
 )
 
-// BannerReloader loads local banner images independently of the file library's
-// storage backend. A failed reload leaves the previous images in service.
+type bannerSource struct {
+	file, directory, url string
+}
+
+func sourceFromConfig(cfg *Config) bannerSource {
+	return bannerSource{cfg.BannerFile, cfg.BannerDirectory, cfg.BannerURL}
+}
+
+// BannerReloader publishes images and their corresponding URL together.
 type BannerReloader struct {
-	server          *Server
-	configDir       string
-	bannerFile      string
-	bannerDirectory string
-	mu              sync.Mutex
+	server    *Server
+	configDir string
+	mu        sync.Mutex
+	source    bannerSource
 }
 
 func NewBannerReloader(configDir string, server *Server) *BannerReloader {
-	return &BannerReloader{
-		server: server, configDir: configDir,
-		bannerFile: server.Config.BannerFile, bannerDirectory: server.Config.BannerDirectory,
-	}
+	return &BannerReloader{server: server, configDir: configDir, source: sourceFromConfig(&server.Config)}
 }
 
-// Reload serializes loading and publication so overlapping reloads cannot
-// publish an older read after a newer one.
 func (r *BannerReloader) Reload() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.load(r.source)
+}
 
-	if r.bannerDirectory != "" {
-		dir := r.bannerDirectory
+func (r *BannerReloader) ReloadConfig(cfg *Config) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.load(sourceFromConfig(cfg))
+}
+
+func (r *BannerReloader) load(src bannerSource) error {
+	if src.directory != "" {
+		dir := src.directory
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(r.configDir, dir)
 		}
 		images, err := r.loadDirectory(dir)
 		if err == nil {
-			r.server.SetBannerPool(images)
+			r.publish(src, images)
 			return nil
 		}
-		if r.bannerFile == "" {
+		if src.file == "" {
 			return fmt.Errorf("load banner directory: %w; BannerFile fallback is not configured", err)
 		}
-		r.server.Logger.Warn("Unable to load banner directory", "directory", dir, "err", err, "fallback", r.bannerFile)
+		r.server.Logger.Warn("Unable to load banner directory", "directory", dir, "err", err, "fallback", src.file)
 	}
 
-	if r.bannerFile == "" {
+	if src.file == "" {
 		return fmt.Errorf("no banner configured")
 	}
-	if !isBannerFilename(r.bannerFile) {
-		return fmt.Errorf("BannerFile must have a .jpg, .jpeg, or .gif extension (got: %s)", r.bannerFile)
+	if !isBannerFilename(src.file) {
+		return fmt.Errorf("BannerFile must have a .jpg, .jpeg, or .gif extension (got: %s)", src.file)
 	}
-	image, err := readBannerFile(path.Join(r.configDir, r.bannerFile))
+	image, err := readBannerFile(path.Join(r.configDir, src.file))
 	if err != nil {
 		return err
 	}
-	r.SetBanner(image)
+	r.publish(src, []BannerImage{image})
 	return nil
 }
 
-// SetBanner publishes a single image in the configured mode. Directory-mode
-// sessions keep their selection even when the directory becomes available.
+// SetBanner installs the embedded fallback at startup.
 func (r *BannerReloader) SetBanner(image BannerImage) {
-	if r.bannerDirectory != "" {
-		r.server.SetBannerPool([]BannerImage{image})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.publish(r.source, []BannerImage{image})
+}
+
+func (r *BannerReloader) publish(src bannerSource, images []BannerImage) {
+	r.source = src
+	s := r.server
+	s.bannerMu.Lock()
+	defer s.bannerMu.Unlock()
+	s.bannerSource = &src
+	if src.directory != "" {
+		s.bannerPool = images
+		s.banner = BannerImage{}
 	} else {
-		r.server.setBannerImage(image)
+		s.banner = images[0]
+		s.bannerPool = nil
 	}
 }
 
@@ -129,6 +151,7 @@ func isBannerFilename(filename string) bool {
 type BannerImage struct {
 	Data     []byte
 	TypeCode hotline.FourCC
+	URL      string
 }
 
 // SetBannerPool atomically replaces the images available to new directory-mode
@@ -144,31 +167,35 @@ func (s *Server) SetBannerPool(images []BannerImage) {
 	s.bannerPool = pool
 }
 
-// Banner returns the current single-file banner, or selects a directory-mode
-// banner once for this session. A directory fallback is pinned in the same way.
-// Callers must not modify the returned Data.
+// Banner pins a session to its original source and URL. Replacing bytes at
+// the same single-file source still updates subsequent downloads.
 func (cc *ClientConn) Banner() BannerImage {
 	return cc.selectBanner(rand.IntN)
 }
 
-// selectBanner takes an index chooser so selection can be tested deterministically.
 func (cc *ClientConn) selectBanner(intN func(int) int) BannerImage {
-	if cc.Server.Config.BannerDirectory == "" {
-		cc.Server.bannerMu.RLock()
-		defer cc.Server.bannerMu.RUnlock()
-		return cc.Server.banner
-	}
-
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
-	if cc.banner == nil {
-		cc.Server.bannerMu.RLock()
-		defer cc.Server.bannerMu.RUnlock()
-		if len(cc.Server.bannerPool) == 0 {
+	s := cc.Server
+	s.bannerMu.RLock()
+	defer s.bannerMu.RUnlock()
+	src := sourceFromConfig(&s.Config)
+	if s.bannerSource != nil {
+		src = *s.bannerSource
+	}
+	if cc.banner != nil && (src.directory != "" || src != cc.bannerSource) {
+		return *cc.banner
+	}
+	selected := s.banner
+	if src.directory != "" {
+		if len(s.bannerPool) == 0 {
 			return BannerImage{}
 		}
-		selected := cc.Server.bannerPool[intN(len(cc.Server.bannerPool))]
-		cc.banner = &selected
+		selected = s.bannerPool[intN(len(s.bannerPool))]
 	}
-	return *cc.banner
+	if selected.TypeCode != "" {
+		selected.URL = src.url
+		cc.banner, cc.bannerSource = &selected, src
+	}
+	return selected
 }

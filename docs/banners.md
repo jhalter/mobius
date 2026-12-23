@@ -73,5 +73,7 @@ After adding, removing, or replacing images, send `SIGHUP` or use
 - Single-file mode uses the refreshed banner for later download requests.
 - Downloads already requested always finish with the bytes and size captured for that transfer.
 
-Restart the server after changing `BannerDirectory`, `BannerFile`, or `BannerURL` in `config.yaml`. There is no
-automatic directory watching or timed rotation.
+You can also reload `BannerDirectory`, `BannerFile` and `BannerURL` together. Sessions that
+already selected a banner keep the image and link when you change the source or URL.
+When only the contents of the same single file change, later downloads use its new bytes.
+There is no automatic directory watching or timed rotation.

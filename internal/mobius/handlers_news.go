@@ -25,14 +25,15 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedPostNews)
 	}
 
+	cfg := cc.Server.liveConfig()
 	newsDateTemplate := NewsDateFormat
-	if cc.Server.Config.NewsDateFormat != "" {
-		newsDateTemplate = cc.Server.Config.NewsDateFormat
+	if cfg.NewsDateFormat != "" {
+		newsDateTemplate = cfg.NewsDateFormat
 	}
 
 	newsTemplate := NewsTemplate
-	if cc.Server.Config.NewsDelimiter != "" {
-		newsTemplate = cc.Server.Config.NewsDelimiter
+	if cfg.NewsDelimiter != "" {
+		newsTemplate = cfg.NewsDelimiter
 	}
 
 	newsPost := fmt.Sprintf(newsTemplate+"\r", cc.GetUserName(), time.Now().Format(newsDateTemplate), t.Field(hotline.FieldData).Data)
@@ -417,9 +418,13 @@ func HandleGetMsgs(cc *ClientConn, t *Transaction) (res []Transaction) {
 // body in the post template, as it is stored.
 func (s *Server) messageBoardPostEnd() []byte {
 	template := NewsTemplate
-	if s.Config.NewsDelimiter != "" {
-		template = s.Config.NewsDelimiter
+	if delimiter := s.liveConfig().NewsDelimiter; delimiter != "" {
+		template = delimiter
 	}
-	end := template[strings.LastIndex(template, "%s")+len("%s"):] + "\r"
+	body := strings.LastIndex(template, "%s")
+	if body < 0 {
+		return nil
+	}
+	end := template[body+len("%s"):] + "\r"
 	return []byte(strings.ReplaceAll(end, "\n", "\r"))
 }
