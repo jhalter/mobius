@@ -1,9 +1,6 @@
 package mobius
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"time"
@@ -182,28 +179,10 @@ func HandleListUsers(cc *ClientConn, t *Transaction) (res []Transaction) {
 // None
 func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	for _, field := range t.Fields {
-		var subFields []hotline.Field
-
-		// The first two bytes are the sub-field count; reject a malformed block
-		// that is too short to contain it rather than slicing out of range.
-		if len(field.Data) < 2 {
-			cc.Logger.Error("update user: malformed sub-field block", "len", len(field.Data))
+		subFields, err := hotline.UnmarshalFields(field.Data)
+		if err != nil {
+			cc.Logger.Error("update user: parse sub-fields", "err", err)
 			return cc.NewErrReply(t, ErrMsgUpdateAccount)
-		}
-
-		// Create a new scanner for parsing incoming bytes into transaction tokens
-		scanner := bufio.NewScanner(bytes.NewReader(field.Data[2:]))
-		scanner.Split(hotline.FieldScanner)
-
-		for i := 0; i < int(binary.BigEndian.Uint16(field.Data[0:2])); i++ {
-			scanner.Scan()
-
-			var field hotline.Field
-			if err := field.UnmarshalBinary(scanner.Bytes()); err != nil {
-				cc.Logger.Error("update user: parse sub-field", "err", err)
-				return cc.NewErrReply(t, ErrMsgUpdateAccount)
-			}
-			subFields = append(subFields, field)
 		}
 
 		// A single FieldData subfield identifies a delete operation.

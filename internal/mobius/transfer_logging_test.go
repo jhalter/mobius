@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"io"
 	"log/slog"
 	"net"
 	"testing"
 	"time"
 
-	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,7 +63,7 @@ func TestFileTransferLogging(t *testing.T) {
 	}{
 		{name: "empty connection", level: "DEBUG", errText: "EOF"},
 		{name: "partial header", payload: []byte("HT"), level: "DEBUG", errText: "EOF"},
-		{name: "invalid protocol", payload: bytes.Repeat([]byte("x"), 16), level: "DEBUG", errText: "invalid protocol"},
+		{name: "invalid protocol", payload: bytes.Repeat([]byte("x"), 16), level: "DEBUG", errText: "not HTXF"},
 		{name: "plaintext on TLS port", payload: []byte("GET / HTTP/1.0\r\n\r\n"), tls: true,
 			level: "DEBUG", errText: "first record does not look like a TLS handshake"},
 		{name: "unknown reference", payload: append([]byte("HTXF"), make([]byte, 12)...),
@@ -86,7 +84,7 @@ func TestFileTransferLogging(t *testing.T) {
 					srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
 					ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 					var header bytes.Buffer
-					require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
+					header.Write(transferHeader(t, ft.RefNum))
 					payload = header.Bytes()
 				}
 				var conn net.Conn = &transferLogConn{reader: bytes.NewReader(payload), writeErr: tc.writeErr}

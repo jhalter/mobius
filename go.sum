@@ -82,8 +82,8 @@ github.com/go-playground/validator/v10 v10.28.0 h1:Q7ibns33JjyW48gHkuFT91qX48KG0
 github.com/go-playground/validator/v10 v10.28.0/go.mod h1:GoI6I1SjPBh9p7ykNE/yj3fFYbyDOpwMn5KXd+m2hUU=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
-github.com/jhalter/hotline v0.1.0 h1:kt7GpGk2WF8jjb8BVAiwDqz9Lrf8D94MiP0QjxfJHTA=
-github.com/jhalter/hotline v0.1.0/go.mod h1:ioIC6HTa8vpNrxYP8abtRyc/7gYVsopjxjX0XPS7Ww8=
+github.com/jhalter/hotline v0.2.0 h1:BWi2PWhf2W5oAJqsNutt56y+AMNzhMJAqaiJs+77JfM=
+github.com/jhalter/hotline v0.2.0/go.mod h1:ioIC6HTa8vpNrxYP8abtRyc/7gYVsopjxjX0XPS7Ww8=
 github.com/leodido/go-urn v1.4.0 h1:WT9HwE9SGECu3lg4d/dIA+jxlljEa1/ffXKmRjqdmIQ=
 github.com/leodido/go-urn v1.4.0/go.mod h1:bvxc+MVxLKB4z00jd1z+Dvzr47oO32F/QSNjSBOlFxI=
 github.com/lucasb-eyer/go-colorful v1.4.0 h1:UtrWVfLdarDgc44HcS7pYloGHJUjHV/4FwW4TvVgFr4=

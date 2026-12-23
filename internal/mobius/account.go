@@ -1,9 +1,7 @@
 package mobius
 
 import (
-	"encoding/binary"
 	"fmt"
-	"slices"
 
 	"github.com/jhalter/hotline"
 	"golang.org/x/crypto/bcrypt"
@@ -81,19 +79,10 @@ func (a *Account) Read(p []byte) (int, error) {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte("x")))
 	}
 
-	fieldCount := make([]byte, 2)
-	binary.BigEndian.PutUint16(fieldCount, uint16(len(fields)))
-
-	var fieldBytes []byte
-	for _, field := range fields {
-		b, err := field.MarshalBinary()
-		if err != nil {
-			return 0, fmt.Errorf("error reading field: %w", err)
-		}
-		fieldBytes = append(fieldBytes, b...)
+	buf, err := hotline.MarshalFields(fields)
+	if err != nil {
+		return 0, fmt.Errorf("encode account: %w", err)
 	}
-
-	buf := slices.Concat(fieldCount, fieldBytes)
 	return readFrom(p, &a.readOffset, buf)
 }
 

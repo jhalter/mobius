@@ -256,7 +256,7 @@ func TestBannerTransferSnapshot(t *testing.T) {
 			srv.SetBannerPool([]BannerImage{{Data: replacement, TypeCode: "JPEG"}})
 
 			var header, payload bytes.Buffer
-			require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
+			header.Write(transferHeader(t, ft.RefNum))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // Skip the legacy transfer-close delay.
 			require.NoError(t, srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload}))

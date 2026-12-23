@@ -417,7 +417,7 @@ func (b *syncBuffer) Len() int {
 func startQueuedTransfer(t *testing.T, srv *Server, ctx context.Context, ft *FileTransfer) (*syncBuffer, <-chan error) {
 	t.Helper()
 	var header bytes.Buffer
-	require.NoError(t, binary.Write(&header, binary.BigEndian, transfer{Protocol: [4]byte([]byte(hotline.HTXF)), ReferenceNumber: ft.RefNum}))
+	header.Write(transferHeader(t, ft.RefNum))
 	payload := &syncBuffer{}
 	done := make(chan error, 1)
 	go func() { done <- srv.handleFileTransfer(ctx, readWriter{r: &header, w: payload}) }()

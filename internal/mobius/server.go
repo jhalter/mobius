@@ -1134,18 +1134,23 @@ var errFileTransferReference = errors.New("invalid transaction ID")
 func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err error) {
 	defer dontPanic(s.Logger)
 
-	// The first 16 bytes contain the file transfer. Bound the wait for them so idle connections
-	// cannot accumulate, then clear the deadline: the transfer itself may take as long as it needs.
+	// The transfer header says which transfer the connection is for. Bound the wait for it so idle
+	// connections cannot accumulate, then clear the deadline: the transfer itself may take as long
+	// as it needs.
 	setReadTimeout(rwc, s.transferHeaderTimeoutOrDefault())
-	var t transfer
-	if _, err := io.CopyN(&t, rwc, 16); err != nil {
+	b := make([]byte, hotline.TransferHeaderSize)
+	if _, err := io.ReadFull(rwc, b); err != nil {
+		return fmt.Errorf("%w: %w", errFileTransferRequest, err)
+	}
+	var header hotline.TransferHeader
+	if err := header.UnmarshalBinary(b); err != nil {
 		return fmt.Errorf("%w: %w", errFileTransferRequest, err)
 	}
 	setReadTimeout(rwc, 0)
 
 	// Claiming removes the pending transfer, so a reference number works for one connection only.
 	// The number is left out of the error: a rejected number can never be used again.
-	fileTransfer, err := s.FileTransferMgr.Claim(t.ReferenceNumber)
+	fileTransfer, err := s.FileTransferMgr.Claim(header.RefNum)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errFileTransferReference, err)
 	}
