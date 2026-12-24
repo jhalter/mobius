@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.27.3
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/go-playground/validator/v10 v10.28.0
-	github.com/jhalter/hotline v0.3.0
+	github.com/jhalter/hotline v0.3.1
 	github.com/mmcdole/gofeed v1.4.0
 	github.com/oleksandr/bonjour v0.0.0-20210301155756-30f43c61b915
 	github.com/redis/go-redis/v9 v9.17.0
