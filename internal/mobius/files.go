@@ -92,8 +92,8 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 			}
 
 			fnwi.Size = hlFile.TotalSize()
-			fnwi.Type = hlFile.Ffo.FlatFileInformationFork.TypeSignature
-			fnwi.Creator = hlFile.Ffo.FlatFileInformationFork.CreatorSignature
+			fnwi.Type = hlFile.Ffo.Info.TypeSignature
+			fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
 		}
 
 		strippedName := strings.ReplaceAll(file.Name(), ".incomplete", "")

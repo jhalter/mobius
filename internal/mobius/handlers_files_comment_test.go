@@ -98,7 +98,7 @@ func TestHandleSetFileInfoClosesCommentBeforeRename(t *testing.T) {
 			require.Equal(t, uint32(0), replies[0].ErrorCode)
 			file, err := NewFile(store, destination, 0)
 			require.NoError(t, err)
-			assert.Equal(t, "saved comment", string(file.Ffo.FlatFileInformationFork.Comment))
+			assert.Equal(t, "saved comment", string(file.Ffo.Info.Comment))
 			_, err = store.Stat(filepath.Join(root, ".info_source"))
 			assert.ErrorIs(t, err, fs.ErrNotExist, "the comment must be committed before its sidecar is renamed")
 		})

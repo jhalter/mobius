@@ -305,10 +305,10 @@ type MockThreadNewsMgr struct {
 
 var _ ThreadedNewsMgr = (*MockThreadNewsMgr)(nil)
 
-func (m *MockThreadNewsMgr) ListArticles(newsPath []string) (hotline.NewsArtListData, error) {
+func (m *MockThreadNewsMgr) ListArticles(newsPath []string) (hotline.NewsArticleList, error) {
 	args := m.Called(newsPath)
 
-	return args.Get(0).(hotline.NewsArtListData), args.Error(1)
+	return args.Get(0).(hotline.NewsArticleList), args.Error(1)
 }
 
 func (m *MockThreadNewsMgr) GetArticle(newsPath []string, articleID uint32) *NewsArticle {

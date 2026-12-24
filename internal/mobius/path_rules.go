@@ -41,8 +41,8 @@ func ReadPath(fileRoot string, filePath, fileName []byte, decoder *encoding.Deco
 	// Decode only client-provided path components using the configured text encoding.
 	// The fileRoot is already a UTF-8 filesystem path and must not be decoded.
 	var subPath string
-	for _, pathItem := range fp.Items {
-		name, err := decoder.String(string(pathItem.Name))
+	for _, pathItem := range fp {
+		name, err := decoder.String(pathItem)
 		if err != nil {
 			return "", fmt.Errorf("invalid filepath encoding: %w", err)
 		}
@@ -75,9 +75,9 @@ func ReadItemPath(fileRoot string, filePath, fileName []byte, decoder *encoding.
 
 // IsUploadDir reports whether the last item of fp names an upload folder: one with "upload" in
 // its name, in any case.
-func IsUploadDir(fp *hotline.FilePath) bool {
-	if fp.Len() == 0 {
+func IsUploadDir(fp hotline.FilePath) bool {
+	if len(fp) == 0 {
 		return false
 	}
-	return strings.Contains(strings.ToLower(string(fp.Items[fp.Len()-1].Name)), "upload")
+	return strings.Contains(strings.ToLower(fp[len(fp)-1]), "upload")
 }

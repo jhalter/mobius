@@ -194,8 +194,8 @@ func TestIsUploadDir(t *testing.T) {
 		{[]string{"Uploads", "inner"}, false},
 		{[]string{"Downloads"}, false},
 	} {
-		fp := hotline.NewFilePath(tc.path...)
-		if got := IsUploadDir(&fp); got != tc.want {
+		fp := hotline.FilePath(tc.path)
+		if got := IsUploadDir(fp); got != tc.want {
 			t.Errorf("IsUploadDir(%q) = %v, want %v", tc.path, got, tc.want)
 		}
 	}

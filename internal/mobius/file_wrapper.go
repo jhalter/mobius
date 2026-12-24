@@ -288,12 +288,12 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 	}
 	if len(infoFork) > 0 {
-		err = f.Ffo.FlatFileInformationFork.UnmarshalBinary(infoFork)
+		err = f.Ffo.Info.UnmarshalBinary(infoFork)
 		if err != nil {
-			return nil, fmt.Errorf("error copying FlatFileInformationFork: %w", err)
+			return nil, fmt.Errorf("error copying information fork: %w", err)
 		}
 	} else {
-		f.Ffo.FlatFileInformationFork = hotline.FlatFileInformationFork{
+		f.Ffo.Info = hotline.InfoFork{
 			Platform:         hotline.PlatformAMAC, // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
 			TypeSignature:    ft.TypeCode,
 			CreatorSignature: ft.CreatorCode,
@@ -305,7 +305,7 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 	}
 
-	f.Ffo.FlatFileDataForkHeader = hotline.FlatFileForkHeader{
+	f.Ffo.DataHeader = hotline.ForkHeader{
 		ForkType: hotline.ForkTypeDATA,
 		DataSize: clamp32(dataSize),
 	}
@@ -313,7 +313,7 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 	if f.rsrcOffset > rsrcSize {
 		return nil, fmt.Errorf("%w: offset %d, resource fork %d bytes", ErrResumeOffset, f.rsrcOffset, rsrcSize)
 	}
-	f.Ffo.FlatFileResForkHeader = hotline.FlatFileForkHeader{
+	f.Ffo.ResourceHeader = hotline.ForkHeader{
 		ForkType: hotline.ForkTypeMACR,
 		DataSize: clamp32(rsrcSize - f.rsrcOffset),
 	}

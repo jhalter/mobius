@@ -117,7 +117,7 @@ func (m *FeedNewsManager) reloadFeedsLocked(feeds []NewsFeedConfig) error {
 	return nil
 }
 
-func (m *FeedNewsManager) ListArticles(newsPath []string) (hotline.NewsArtListData, error) {
+func (m *FeedNewsManager) ListArticles(newsPath []string) (hotline.NewsArticleList, error) {
 	key := newsPathKey(newsPath)
 	m.base.mu.Lock()
 	feed := m.feeds[key]

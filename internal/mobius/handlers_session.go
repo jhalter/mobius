@@ -135,13 +135,13 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	// Check refuse private PM option
-	cc.SetFlag(hotline.UserFlagRefusePM, opts.Has(hotline.UserOptRefusePM))
+	cc.SetFlag(hotline.UserFlagRefusePM, opts.IsSet(hotline.UserOptRefusePM))
 
 	// Check refuse private chat option
-	cc.SetFlag(hotline.UserFlagRefusePChat, opts.Has(hotline.UserOptRefuseChat))
+	cc.SetFlag(hotline.UserFlagRefusePChat, opts.IsSet(hotline.UserOptRefuseChat))
 
 	// Check auto response
-	if opts.Has(hotline.UserOptAutoResponse) {
+	if opts.IsSet(hotline.UserOptAutoResponse) {
 		cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 	}
 
@@ -295,11 +295,11 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 			opts = hotline.UserOptions(binary.BigEndian.Uint16(options))
 		}
 
-		cc.SetFlag(hotline.UserFlagRefusePM, opts.Has(hotline.UserOptRefusePM))
-		cc.SetFlag(hotline.UserFlagRefusePChat, opts.Has(hotline.UserOptRefuseChat))
+		cc.SetFlag(hotline.UserFlagRefusePM, opts.IsSet(hotline.UserOptRefusePM))
+		cc.SetFlag(hotline.UserFlagRefusePChat, opts.IsSet(hotline.UserOptRefuseChat))
 
 		// Check auto response
-		if opts.Has(hotline.UserOptAutoResponse) {
+		if opts.IsSet(hotline.UserOptAutoResponse) {
 			cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 		} else {
 			cc.SetAutoReply([]byte{})

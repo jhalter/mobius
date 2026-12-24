@@ -14,7 +14,7 @@ func TestNewsGrouping_ArticleList(t *testing.T) {
 	t.Run("empty category", func(t *testing.T) {
 		got, err := NewsGrouping{Type: newsCategory, Articles: map[uint32]*NewsArticle{}}.articleList()
 		require.NoError(t, err)
-		assert.Equal(t, hotline.NewsArtListData{Articles: []hotline.NewsArtList{}}, got)
+		assert.Equal(t, hotline.NewsArticleList{Articles: []hotline.NewsArticleInfo{}}, got)
 	})
 
 	t.Run("articles are listed in ID order", func(t *testing.T) {
@@ -27,7 +27,7 @@ func TestNewsGrouping_ArticleList(t *testing.T) {
 		}
 		got, err := g.articleList()
 		require.NoError(t, err)
-		assert.Equal(t, []hotline.NewsArtList{
+		assert.Equal(t, []hotline.NewsArticleInfo{
 			{ID: 1, TimeStamp: g.Articles[1].Date, Title: "First", Poster: "A", ArticleSize: 4},
 			{ID: 2, TimeStamp: g.Articles[2].Date, ParentID: 1, Title: "Second", Poster: "B", ArticleSize: 3},
 		}, got.Articles)
@@ -41,10 +41,10 @@ func TestNewsGrouping_ListEntry(t *testing.T) {
 		Articles:  map[uint32]*NewsArticle{1: {}, 2: {}},
 		FeedState: &NewsFeedCategoryState{SourceURL: "https://example.com/feed"},
 	}
-	assert.Equal(t, hotline.NewsCategoryListData15{Type: hotline.NewsCategory, Count: 2, Name: "General"}, g.listEntry())
+	assert.Equal(t, hotline.NewsItem{Type: hotline.NewsCategory, Count: 2, Name: "General"}, g.listEntry())
 
 	b := NewsGrouping{Type: newsBundle, Name: "Bundle", SubCats: map[string]NewsGrouping{"a": {}}}
-	assert.Equal(t, hotline.NewsCategoryListData15{Type: hotline.NewsBundle, Count: 1, Name: "Bundle"}, b.listEntry())
+	assert.Equal(t, hotline.NewsItem{Type: hotline.NewsBundle, Count: 1, Name: "Bundle"}, b.listEntry())
 }
 
 // An article's listed size is its length in bytes, held at the most a 2-byte size can say.

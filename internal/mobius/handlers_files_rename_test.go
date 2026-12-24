@@ -88,7 +88,7 @@ func TestHandleSetFileInfoRenamesEncodedNames(t *testing.T) {
 					files[oldName] = "data fork"
 					files[oldName+IncompleteFileSuffix] = "partial data"
 					files[".rsrc_"+oldName] = "resource fork"
-					info := hotline.NewFlatFileInformationFork(oldName, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
+					info := hotline.NewInfoFork(oldName, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
 					data, err := info.MarshalBinary()
 					require.NoError(t, err)
 					files[".info_"+oldName] = string(data)
@@ -305,7 +305,7 @@ func TestHandleSetFileInfoUnchangedName(t *testing.T) {
 				}
 				file, err := NewFile(store, source, 0)
 				require.NoError(t, err)
-				assert.Equal(t, "updated comment", string(file.Ffo.FlatFileInformationFork.Comment))
+				assert.Equal(t, "updated comment", string(file.Ffo.Info.Comment))
 			})
 		}
 	}

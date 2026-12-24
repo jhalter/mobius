@@ -193,7 +193,7 @@ func (cc *ClientConn) IsFlagSet(flag hotline.UserFlags) bool {
 	cc.mu.RLock()
 	defer cc.mu.RUnlock()
 
-	return cc.Flags.Has(flag)
+	return cc.Flags.IsSet(flag)
 }
 
 // GetFlags returns the user flags.
@@ -321,7 +321,7 @@ func (cc *ClientConn) incrementIdleTime(interval int) bool {
 	defer cc.mu.Unlock()
 
 	cc.IdleTime += interval
-	if cc.IdleTime > userIdleSeconds && !cc.Flags.Has(hotline.UserFlagAway) {
+	if cc.IdleTime > userIdleSeconds && !cc.Flags.IsSet(hotline.UserFlagAway) {
 		cc.Flags.Set(hotline.UserFlagAway, true)
 		return true
 	}
@@ -335,7 +335,7 @@ func (cc *ClientConn) clearIdleAndAway() bool {
 	defer cc.mu.Unlock()
 
 	cc.IdleTime = 0
-	if cc.Flags.Has(hotline.UserFlagAway) {
+	if cc.Flags.IsSet(hotline.UserFlagAway) {
 		cc.Flags.Set(hotline.UserFlagAway, false)
 		return true
 	}

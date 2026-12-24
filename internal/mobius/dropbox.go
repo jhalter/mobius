@@ -198,10 +198,10 @@ func (s restrictedStore) Walk(root string, fn filepath.WalkFunc) error {
 }
 
 // IsDropBoxPath reports whether the last item of fp names a Drop Box folder.
-func IsDropBoxPath(fp *hotline.FilePath) bool {
-	if fp.Len() == 0 {
+func IsDropBoxPath(fp hotline.FilePath) bool {
+	if len(fp) == 0 {
 		return false
 	}
 
-	return isDropBox(string(fp.Items[fp.Len()-1].Name))
+	return isDropBox(fp[len(fp)-1])
 }

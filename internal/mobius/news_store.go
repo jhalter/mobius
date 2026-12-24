@@ -19,7 +19,7 @@ var (
 // ThreadedNewsMgr stores the server's threaded news: a tree of bundles and categories, with
 // articles in the categories.
 type ThreadedNewsMgr interface {
-	ListArticles(newsPath []string) (hotline.NewsArtListData, error)
+	ListArticles(newsPath []string) (hotline.NewsArticleList, error)
 	GetArticle(newsPath []string, articleID uint32) *NewsArticle
 	DeleteArticle(newsPath []string, articleID uint32, recursive bool) error
 	PostArticle(newsPath []string, parentArticleID uint32, article NewsArticle) error
@@ -69,8 +69,8 @@ type NewsArticle struct {
 }
 
 // listEntry returns the grouping's entry in a TranGetNewsCatNameList reply.
-func (g NewsGrouping) listEntry() hotline.NewsCategoryListData15 {
-	return hotline.NewsCategoryListData15{
+func (g NewsGrouping) listEntry() hotline.NewsItem {
+	return hotline.NewsItem{
 		Type:  hotline.NewsItemType(binary.BigEndian.Uint16(g.Type[:])),
 		Count: uint16(len(g.Articles) + len(g.SubCats)),
 		Name:  g.Name,
@@ -79,10 +79,10 @@ func (g NewsGrouping) listEntry() hotline.NewsCategoryListData15 {
 
 // articleList returns the list of the category's articles, sorted by ID, for a
 // TranGetNewsArtNameList reply.
-func (g NewsGrouping) articleList() (hotline.NewsArtListData, error) {
-	newsArts := make([]hotline.NewsArtList, 0, len(g.Articles))
+func (g NewsGrouping) articleList() (hotline.NewsArticleList, error) {
+	newsArts := make([]hotline.NewsArticleInfo, 0, len(g.Articles))
 	for id, art := range g.Articles {
-		newsArts = append(newsArts, hotline.NewsArtList{
+		newsArts = append(newsArts, hotline.NewsArticleInfo{
 			ID:          id, // The map key is the article's ID.
 			TimeStamp:   art.Date,
 			ParentID:    binary.BigEndian.Uint32(art.ParentArt[:]),
@@ -93,9 +93,9 @@ func (g NewsGrouping) articleList() (hotline.NewsArtListData, error) {
 	}
 
 	// Sorting by ID is what lets clients display the threading correctly.
-	slices.SortFunc(newsArts, func(a, b hotline.NewsArtList) int {
+	slices.SortFunc(newsArts, func(a, b hotline.NewsArticleInfo) int {
 		return cmp.Compare(a.ID, b.ID)
 	})
 
-	return hotline.NewsArtListData{Articles: newsArts}, nil
+	return hotline.NewsArticleList{Articles: newsArts}, nil
 }

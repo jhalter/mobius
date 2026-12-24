@@ -306,7 +306,7 @@ func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
 		hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("TestCat")),
 	))
 	require.False(t, isError(list))
-	var nald hotline.NewsArtListData
+	var nald hotline.NewsArticleList
 	err := nald.UnmarshalBinary(list.Field(hotline.FieldNewsArtListData).Data)
 	require.NoError(t, err)
 	require.Len(t, nald.Articles, 4, "the fixture's three articles plus the new post")
@@ -524,7 +524,7 @@ func u32(v uint32) []byte {
 // layout hotline.FlattenedFileObject.ReadFrom expects, built by hand so the test checks the wire
 // format independently of the encoder.
 func buildUploadFFO(name string, content []byte) []byte {
-	infoFork := hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TTXT"})
+	infoFork := hotline.NewInfoFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TTXT"})
 	infoBody, _ := infoFork.MarshalBinary()
 
 	var buf bytes.Buffer

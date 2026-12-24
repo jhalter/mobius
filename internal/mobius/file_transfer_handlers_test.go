@@ -58,9 +58,9 @@ func (rw readWriter) Write(p []byte) (int, error) {
 // mirrors exactly what ReceiveFile consumes.
 func flatFileBytes(name string, data, rsrc []byte) []byte {
 	ffo := &hotline.FlattenedFileObject{
-		ForkCount:               2,
-		FlatFileInformationFork: hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
-		FlatFileDataForkHeader: hotline.FlatFileForkHeader{
+		ForkCount: 2,
+		Info:      hotline.NewInfoFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
+		DataHeader: hotline.ForkHeader{
 			ForkType: hotline.ForkTypeDATA,
 			DataSize: uint32(len(data)),
 		},
@@ -75,7 +75,7 @@ func flatFileBytes(name string, data, rsrc []byte) []byte {
 	b = append(b, data...)
 
 	if rsrc != nil {
-		hdr, _ := hotline.FlatFileForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: uint32(len(rsrc))}.MarshalBinary()
+		hdr, _ := hotline.ForkHeader{ForkType: hotline.ForkTypeMACR, DataSize: uint32(len(rsrc))}.MarshalBinary()
 		b = append(b, hdr...)
 		b = append(b, rsrc...)
 	}
@@ -85,7 +85,7 @@ func flatFileBytes(name string, data, rsrc []byte) []byte {
 // writeInfoFork writes a valid .info_<name> sidecar.
 func writeInfoFork(t *testing.T, dir, name string) {
 	t.Helper()
-	info := hotline.NewFlatFileInformationFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
+	info := hotline.NewInfoFork(name, hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"})
 	b, err := info.MarshalBinary()
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf(InfoForkNameTemplate, name)), b, 0644))
@@ -204,7 +204,7 @@ type downloadedFile struct {
 	dir  bool
 }
 
-// readFolderDownloadHeader reads one FileHeader (Size[2] then Size bytes of
+// readFolderDownloadHeader reads one FolderItemHeader (Size[2] then Size bytes of
 // Type[2] + FilePath) and returns the decoded relative name and whether it is a
 // directory.
 func readFolderDownloadHeader(t *testing.T, conn io.Reader) (name string, isDir bool) {
@@ -219,10 +219,7 @@ func readFolderDownloadHeader(t *testing.T, conn io.Reader) (name string, isDir 
 	var fp hotline.FilePath
 	err = fp.UnmarshalBinary(body[2:])
 	require.NoError(t, err)
-	for _, item := range fp.Items {
-		name = filepath.Join(name, string(item.Name))
-	}
-	return name, body[1] == 1
+	return filepath.Join(fp...), body[1] == 1
 }
 
 // runFolderDownloadClient scripts the client side of DownloadFolderHandler over
@@ -260,7 +257,7 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 		_, err = ffo.ReadFrom(conn)
 		require.NoError(t, err)
 
-		data := make([]byte, ffo.FlatFileDataForkHeader.DataSize)
+		data := make([]byte, ffo.DataHeader.DataSize)
 		_, err = io.ReadFull(conn, data)
 		require.NoError(t, err)
 
@@ -269,7 +266,7 @@ func runFolderDownloadClient(t *testing.T, conn net.Conn, nExpected int) []downl
 			rhBytes := make([]byte, 16)
 			_, err = io.ReadFull(conn, rhBytes)
 			require.NoError(t, err)
-			var rh hotline.FlatFileForkHeader
+			var rh hotline.ForkHeader
 			require.NoError(t, rh.UnmarshalBinary(rhBytes))
 			rsrc = make([]byte, rh.DataSize)
 			_, err = io.ReadFull(conn, rsrc)
@@ -397,7 +394,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 		store := NewMemFileStore()
 		require.NoError(t, store.WriteFile("share/a.txt", []byte("0123456789"), 0644))
 		require.NoError(t, store.WriteFile(rsrcPath("share", "a.txt"), []byte("RSRC"), 0644))
-		frd := hotline.FileResumeData{Forks: []hotline.ForkInfo{
+		frd := hotline.FileResumeData{Forks: []hotline.ForkOffset{
 			{Fork: hotline.ForkTypeMACR, Offset: 2},
 			{Fork: hotline.ForkTypeDATA, Offset: 4},
 		}}

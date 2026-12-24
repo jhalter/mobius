@@ -41,7 +41,7 @@ func dropBoxClient(t *testing.T) *ClientConn {
 
 func TestDropBoxReadPermissions(t *testing.T) {
 	resume, err := hotline.FileResumeData{
-		Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 1}},
+		Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: 1}},
 	}.MarshalBinary()
 	require.NoError(t, err)
 

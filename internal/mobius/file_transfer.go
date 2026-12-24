@@ -456,7 +456,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	// queue since: a file that changed meanwhile no longer matches what the client expects.
 	if len(fileTransfer.TransferSize) == 4 {
 		announced := binary.BigEndian.Uint32(fileTransfer.TransferSize)
-		size := hlFile.Ffo.FlatFileDataForkHeader.DataSize // a preview sends the data fork alone
+		size := hlFile.Ffo.DataHeader.DataSize // a preview sends the data fork alone
 		if fileTransfer.Options == nil {
 			if size, err = hlFile.Ffo.TransferSize(); err != nil {
 				return fmt.Errorf("transfer size: %w", err)
@@ -483,7 +483,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	}
 	defer func() { _ = file.Close() }() // read-only: a close error loses nothing
 
-	if err := sendFork(w, file, hlFile.dataOffset, hlFile.Ffo.FlatFileDataForkHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
+	if err := sendFork(w, file, hlFile.dataOffset, hlFile.Ffo.DataHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
 		return fmt.Errorf("send data fork: %w", err)
 	}
 
@@ -505,7 +505,7 @@ func sendFork(w io.Writer, r io.Reader, offset int64, size uint32, counter io.Wr
 // sendRsrcFork writes the resource fork header the flattened file object of hlFile gives, then
 // as many bytes of the resource fork as it announces.
 func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
-	header := hlFile.Ffo.FlatFileResForkHeader
+	header := hlFile.Ffo.ResourceHeader
 	if _, err := writeBinary(w, header); err != nil {
 		return fmt.Errorf("send resource fork header: %w", err)
 	}
@@ -660,8 +660,8 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return nil
 		}
 
-		fileHeader := hotline.FileHeader{
-			Path:     hotline.NewFilePath(strings.Split(filepath.ToSlash(subPath), "/")...),
+		fileHeader := hotline.FolderItemHeader{
+			Path:     strings.Split(filepath.ToSlash(subPath), "/"),
 			IsFolder: info.IsDir(),
 		}
 		if _, err := writeBinary(rwc, fileHeader); err != nil {
@@ -732,7 +732,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		if err != nil {
 			return fmt.Errorf("error opening file: %w", err)
 		}
-		if err := sendFork(rwc, file, hlFile.dataOffset, hlFile.Ffo.FlatFileDataForkHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
+		if err := sendFork(rwc, file, hlFile.dataOffset, hlFile.Ffo.DataHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
 			_ = file.Close()
 			return fmt.Errorf("error sending file: %w", err)
 		}
@@ -841,7 +841,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 				continue
 			case hotline.FolderActionResumeFile:
 				fileResumeData := hotline.FileResumeData{
-					Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(incompleteFile.Size())}},
+					Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: uint32(incompleteFile.Size())}},
 				}
 				b, err := fileResumeData.MarshalBinary()
 				if err != nil {

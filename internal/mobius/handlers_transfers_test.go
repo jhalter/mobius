@@ -278,7 +278,7 @@ func TestHandleDownloadFile(t *testing.T) {
 						hotline.FieldFileResumeData,
 						func() []byte {
 							frd := hotline.FileResumeData{
-								Forks: []hotline.ForkInfo{
+								Forks: []hotline.ForkOffset{
 									{Fork: hotline.ForkTypeDATA, Offset: 256},
 									{Fork: hotline.ForkTypeMACR},
 								},

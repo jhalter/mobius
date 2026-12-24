@@ -39,7 +39,7 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		},
 	}
 
-	resume := func(forks ...hotline.ForkInfo) hotline.Field {
+	resume := func(forks ...hotline.ForkOffset) hotline.Field {
 		frd := hotline.FileResumeData{Forks: forks}
 		b, err := frd.MarshalBinary()
 		require.NoError(t, err)
@@ -69,21 +69,21 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		return size, out.Bytes()
 	}
 
-	data4 := hotline.ForkInfo{Fork: hotline.ForkTypeDATA, Offset: 4}
-	dataDone := hotline.ForkInfo{Fork: hotline.ForkTypeDATA, Offset: 10}
-	rsrc2 := hotline.ForkInfo{Fork: hotline.ForkTypeMACR, Offset: 2}
-	rsrcDone := hotline.ForkInfo{Fork: hotline.ForkTypeMACR, Offset: 4}
+	data4 := hotline.ForkOffset{Fork: hotline.ForkTypeDATA, Offset: 4}
+	dataDone := hotline.ForkOffset{Fork: hotline.ForkTypeDATA, Offset: 10}
+	rsrc2 := hotline.ForkOffset{Fork: hotline.ForkTypeMACR, Offset: 2}
+	rsrcDone := hotline.ForkOffset{Fork: hotline.ForkTypeMACR, Offset: 4}
 	for _, tc := range []struct {
 		name               string
-		forks              []hotline.ForkInfo
+		forks              []hotline.ForkOffset
 		wantData, wantRsrc []byte
 	}{
 		{"fresh download", nil, data, rsrc},
-		{"data only offset", []hotline.ForkInfo{data4}, data[4:], rsrc},
-		{"resource only offset", []hotline.ForkInfo{rsrc2}, data, rsrc[2:]},
-		{"resource first", []hotline.ForkInfo{rsrc2, data4}, data[4:], rsrc[2:]},
-		{"data complete", []hotline.ForkInfo{dataDone, rsrc2}, data[10:], rsrc[2:]},
-		{"both complete", []hotline.ForkInfo{dataDone, rsrcDone}, data[10:], rsrc[4:]},
+		{"data only offset", []hotline.ForkOffset{data4}, data[4:], rsrc},
+		{"resource only offset", []hotline.ForkOffset{rsrc2}, data, rsrc[2:]},
+		{"resource first", []hotline.ForkOffset{rsrc2, data4}, data[4:], rsrc[2:]},
+		{"data complete", []hotline.ForkOffset{dataDone, rsrc2}, data[10:], rsrc[2:]},
+		{"both complete", []hotline.ForkOffset{dataDone, rsrcDone}, data[10:], rsrc[4:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var fields []hotline.Field
@@ -107,7 +107,7 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		assert.Equal(t, data[4:], sent)
 	})
 
-	for _, invalid := range []hotline.ForkInfo{
+	for _, invalid := range []hotline.ForkOffset{
 		{Fork: hotline.ForkTypeDATA, Offset: 11},
 		{Fork: hotline.ForkTypeMACR, Offset: 5},
 	} {
@@ -133,12 +133,12 @@ func checkDownloadForks(t *testing.T, size uint32, sent, data, rsrc []byte) {
 	n, err := ffo.ReadFrom(bytes.NewReader(sent))
 	require.NoError(t, err)
 	require.Equal(t, uint16(3), ffo.ForkCount)
-	assert.Equal(t, hotline.ForkTypeDATA, ffo.FlatFileDataForkHeader.ForkType)
-	assert.Equal(t, uint32(len(data)), ffo.FlatFileDataForkHeader.DataSize)
+	assert.Equal(t, hotline.ForkTypeDATA, ffo.DataHeader.ForkType)
+	assert.Equal(t, uint32(len(data)), ffo.DataHeader.DataSize)
 	rest := sent[n:]
 	require.Len(t, rest, len(data)+16+len(rsrc))
 	assert.Equal(t, data, rest[:len(data)])
-	var header hotline.FlatFileForkHeader
+	var header hotline.ForkHeader
 	require.NoError(t, header.UnmarshalBinary(rest[len(data):len(data)+16]))
 	assert.Equal(t, hotline.ForkTypeMACR, header.ForkType)
 	assert.Equal(t, uint32(len(rsrc)), header.DataSize)
@@ -196,7 +196,7 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	assert.NotZero(t, res[0].ErrorCode)
 	assert.Equal(t, ErrMsgDownloadFile, string(res[0].Field(hotline.FieldError).Data))
 
-	resume, err := (hotline.FileResumeData{Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: 2}}}).MarshalBinary()
+	resume, err := (hotline.FileResumeData{Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: 2}}}).MarshalBinary()
 	require.NoError(t, err)
 	req.Fields = append(req.Fields, hotline.NewField(hotline.FieldFileResumeData, resume))
 	res = HandleDownloadFile(cc, &req)

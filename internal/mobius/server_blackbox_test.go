@@ -9,7 +9,7 @@ import (
 )
 
 // flatFileTimestampOffset is the byte offset of the information fork's CreateDate within a
-// flattened file object stream: FlatFileHeader (24) + INFO FlatFileForkHeader (16) + the info
+// flattened file object stream: FlatFileHeader (24) + INFO ForkHeader (16) + the info
 // fork's fixed fields up to CreateDate (Platform+TypeSignature+CreatorSignature+Flags+
 // PlatformFlags = 20, then RSVD = 32). CreateDate and ModifyDate are 8 bytes each and adjacent.
 const (

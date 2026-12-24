@@ -645,7 +645,7 @@ func TestHandleGetNewsArtNameList(t *testing.T) {
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						ThreadedNewsMgr: func() *MockThreadNewsMgr {
 							m := MockThreadNewsMgr{}
-							m.On("ListArticles", []string{"Example Category"}).Return(hotline.NewsArtListData{}, nil)
+							m.On("ListArticles", []string{"Example Category"}).Return(hotline.NewsArticleList{}, nil)
 							return &m
 						}(),
 					},

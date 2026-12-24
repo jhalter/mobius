@@ -72,7 +72,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	options := t.Field(hotline.FieldFileTransferOptions).Data
 	if options != nil {
 		// A preview sends the data fork alone.
-		xferSize = hlFile.Ffo.FlatFileDataForkHeader.DataSize
+		xferSize = hlFile.Ffo.DataHeader.DataSize
 	}
 
 	// Configure the transfer before it is registered: its reference number is claimable as soon
@@ -98,7 +98,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
 		NewWaitingCountField(waiting),
 		hotline.NewField(hotline.FieldTransferSize, be32(xferSize)),
-		hotline.NewField(hotline.FieldFileSize, be32(hlFile.Ffo.FlatFileDataForkHeader.DataSize)),
+		hotline.NewField(hotline.FieldFileSize, be32(hlFile.Ffo.DataHeader.DataSize)),
 	))
 
 	return res
@@ -203,7 +203,7 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
-		if !IsUploadDir(&fp) && !IsDropBoxPath(&fp) {
+		if !IsUploadDir(fp) && !IsDropBoxPath(fp) {
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "folder", string(t.Field(hotline.FieldFileName).Data)))
 		}
 	}
@@ -266,7 +266,7 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
-		if !IsUploadDir(&fp) && !IsDropBoxPath(&fp) {
+		if !IsUploadDir(fp) && !IsDropBoxPath(fp) {
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
 		}
 	}
@@ -292,7 +292,7 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 			cc.Logger.Info("upload file: no partial file to resume, starting fresh upload", "err", err)
 		} else {
 			fileResumeData := hotline.FileResumeData{
-				Forks: []hotline.ForkInfo{{Fork: hotline.ForkTypeDATA, Offset: uint32(fileInfo.Size())}},
+				Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: uint32(fileInfo.Size())}},
 			}
 			b, err := fileResumeData.MarshalBinary()
 			if err != nil {

@@ -514,7 +514,7 @@ func TestClientConn_handleTransaction(t *testing.T) {
 		cc.handleTransaction(NewTransaction(hotline.TranChatSend, hotline.ClientID(1)))
 
 		assert.Equal(t, 0, cc.IdleTime)
-		assert.False(t, cc.Flags.Has(hotline.UserFlagAway))
+		assert.False(t, cc.Flags.IsSet(hotline.UserFlagAway))
 		// SendAll should have sent TranNotifyChangeUser
 		assert.Greater(t, len(peer.sendCh), 0)
 	})

@@ -55,20 +55,20 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
-		hotline.NewField(hotline.FieldFileTypeString, []byte(fw.Ffo.FlatFileInformationFork.FriendlyType())),
-		hotline.NewField(hotline.FieldFileCreatorString, []byte(fw.Ffo.FlatFileInformationFork.FriendlyCreator())),
-		hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.FlatFileInformationFork.TypeSignature)),
-		hotline.NewField(hotline.FieldFileCreateDate, fw.Ffo.FlatFileInformationFork.CreateDate[:]),
-		hotline.NewField(hotline.FieldFileModifyDate, fw.Ffo.FlatFileInformationFork.ModifyDate[:]),
+		hotline.NewField(hotline.FieldFileTypeString, []byte(fw.Ffo.Info.FriendlyType())),
+		hotline.NewField(hotline.FieldFileCreatorString, []byte(fw.Ffo.Info.FriendlyCreator())),
+		hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.Info.TypeSignature)),
+		hotline.NewField(hotline.FieldFileCreateDate, fw.Ffo.Info.CreateDate[:]),
+		hotline.NewField(hotline.FieldFileModifyDate, fw.Ffo.Info.ModifyDate[:]),
 	}
 
 	// Include the optional FileComment field if there is a comment.
-	if len(fw.Ffo.FlatFileInformationFork.Comment) != 0 {
-		fields = append(fields, hotline.NewField(hotline.FieldFileComment, fw.Ffo.FlatFileInformationFork.Comment))
+	if len(fw.Ffo.Info.Comment) != 0 {
+		fields = append(fields, hotline.NewField(hotline.FieldFileComment, fw.Ffo.Info.Comment))
 	}
 
 	// Include the FileSize field for files.
-	if fw.Ffo.FlatFileInformationFork.TypeSignature != fileTypeFLDR {
+	if fw.Ffo.Info.TypeSignature != fileTypeFLDR {
 		fields = append(fields, hotline.NewField(hotline.FieldFileSize, be32(fw.TotalSize())))
 	}
 
@@ -166,7 +166,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 			}
 		}
 
-		if err := hlFile.Ffo.FlatFileInformationFork.SetComment(t.Field(hotline.FieldFileComment).Data); err != nil {
+		if err := hlFile.Ffo.Info.SetComment(t.Field(hotline.FieldFileComment).Data); err != nil {
 			cc.Logger.Error("set file info: set comment", "err", err)
 			return cc.NewErrReply(t, ErrMsgSetFileInfo)
 		}
@@ -175,7 +175,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 			cc.Logger.Error("set file info: open info fork writer", "err", err)
 			return cc.NewErrReply(t, ErrMsgSetFileInfo)
 		}
-		_, err = writeBinary(w, hlFile.Ffo.FlatFileInformationFork)
+		_, err = writeBinary(w, hlFile.Ffo.Info)
 		// Close commits buffered writes and completes object-store uploads before any rename.
 		if err = errors.Join(err, w.Close()); err != nil {
 			cc.Logger.Error("set file info: write info fork", "err", err)

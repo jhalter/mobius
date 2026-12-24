@@ -124,7 +124,7 @@ func (m inspectingTransferMgr) Add(ft *FileTransfer) {
 // A download is fully configured before its reference number becomes claimable.
 func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 	frd := hotline.FileResumeData{
-		Forks: []hotline.ForkInfo{
+		Forks: []hotline.ForkOffset{
 			{Fork: hotline.ForkTypeDATA, Offset: 256},
 			{Fork: hotline.ForkTypeMACR},
 		},

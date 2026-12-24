@@ -26,9 +26,9 @@ func Test_receiveFile(t *testing.T) {
 			args: args{
 				conn: func() io.Reader {
 					testFile := hotline.FlattenedFileObject{
-						ForkCount:               2,
-						FlatFileInformationFork: hotline.NewFlatFileInformationFork("testfile.txt", hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
-						FlatFileDataForkHeader: hotline.FlatFileForkHeader{
+						ForkCount: 2,
+						Info:      hotline.NewInfoFork("testfile.txt", hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "TEXT"}),
+						DataHeader: hotline.ForkHeader{
 							ForkType: hotline.ForkTypeDATA,
 							DataSize: 3,
 						},

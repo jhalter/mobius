@@ -17,7 +17,7 @@ import (
 
 // encodeFilePath encodes a "/"-separated path as a client sends it in a FieldFilePath.
 func encodeFilePath(p string) []byte {
-	b, err := hotline.NewFilePath(strings.Split(p, "/")...).MarshalBinary()
+	b, err := hotline.FilePath(strings.Split(p, "/")).MarshalBinary()
 	if err != nil {
 		panic(err)
 	}
