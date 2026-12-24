@@ -65,10 +65,10 @@ func HandleGetClientInfoText(cc *ClientConn, t *Transaction) (res []Transaction)
 // Fields used in the request: None
 //
 // Fields used in the reply:
-//   - 300 User name with info  Repeated - User information for each connected client
+//   - 300 User name with info  Repeated - User information for each present user
 func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	var fields []hotline.Field
-	for _, c := range cc.Server.ClientMgr.List() {
+	for _, c := range cc.Server.presentClients() {
 		b, err := hotline.User{
 			ID:    c.ID,
 			Icon:  userListInt(c.GetIcon()),
@@ -145,6 +145,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
 	}
 
+	cc.arrive()
 	trans := cc.NotifyOthers(
 		NewTransaction(
 			hotline.TranNotifyChangeUser, 0,
@@ -307,7 +308,7 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 		}
 	}
 
-	for _, c := range cc.Server.ClientMgr.List() {
+	for _, c := range cc.Server.presentClients() {
 		res = append(res, NewTransaction(
 			hotline.TranNotifyChangeUser,
 			c.ID,

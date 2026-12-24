@@ -62,7 +62,22 @@ func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData) 
 	if info.IsDir() {
 		return nil, fmt.Errorf("%s is a folder", f.Name)
 	}
+	f.markIncomplete()
 	return f, nil
+}
+
+// markIncomplete gives a file whose upload has not finished the type of a partial file, as file
+// lists do, in place of the type that its uploader gave it. It is for describing the file to a
+// client: saved with the file, the type would outlive the upload.
+func (f *File) markIncomplete() {
+	if _, err := f.fs.Stat(f.dataPath); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if _, err := f.fs.Stat(f.incompletePath); err != nil {
+		return
+	}
+	ft := hotline.FileTypeFromFilename(IncompleteFileSuffix)
+	f.Ffo.Info.TypeSignature, f.Ffo.Info.CreatorSignature = ft.TypeCode, ft.CreatorCode
 }
 
 func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {

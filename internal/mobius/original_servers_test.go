@@ -5,11 +5,13 @@ package mobius
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
@@ -304,4 +306,168 @@ func TestE2E_IconChangeKeepsName(t *testing.T) {
 	change = c.waitFor(hotline.TranNotifyChangeUser)
 	assert.Equal(t, "robert", string(change.Field(hotline.FieldUserName).Data))
 	assert.Equal(t, []byte{1, 0xf4}, change.Field(hotline.FieldUserIconID).Data)
+}
+
+// connectWaiting logs in as a guest who reads the agreement and does not answer it.
+func connectWaiting(t *testing.T, s *e2eServer) *e2eClient {
+	t.Helper()
+	c, err := hotline.Dial(t.Context(), s.addr, hotline.Config{Login: "guest", Logger: NewTestLogger()})
+	require.NoError(t, err)
+	ec := &e2eClient{t: t, client: c, incCh: make(chan hotline.Transaction, 64)}
+	for _, tranType := range pushedTypes {
+		c.HandleFunc(tranType, ec.dispatch)
+	}
+	c.HandleFunc(hotline.TranShowAgreement, func(context.Context, *hotline.Client, *hotline.Transaction) ([]hotline.Transaction, error) {
+		return nil, nil
+	})
+	go func() { _ = c.Serve(t.Context()) }()
+	t.Cleanup(func() { _ = c.Close() })
+	return ec
+}
+
+// received returns the types that the server has sent on its own so far, without the user's access.
+func (ec *e2eClient) received() []string {
+	ec.roundTrip(newReq(hotline.TranKeepAlive)) // everything sent before this has arrived
+	ec.mu.Lock()
+	defer ec.mu.Unlock()
+	var types []string
+	for _, tr := range ec.incoming {
+		if tr.Type != hotline.TranUserAccess {
+			types = append(types, tr.Type.String())
+		}
+	}
+	return types
+}
+
+func userNames(t *testing.T, c *e2eClient) []string {
+	t.Helper()
+	var names []string
+	for _, f := range c.roundTrip(newReq(hotline.TranGetUserNameList)).Fields {
+		var u hotline.User
+		require.NoError(t, u.UnmarshalBinary(f.Data))
+		names = append(names, u.Name)
+	}
+	return names
+}
+
+// These are the rules of 1.9.1, except that it closes the connection of a client that makes other
+// requests before it accepts the agreement.
+func TestE2E_UserIsNotPresentBeforeAgreeing(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	aliceID := findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "alice")
+
+	waiting := connectWaiting(t, s)
+	require.Empty(t, waiting.received())
+	waitingID := aliceID + 1
+	require.NotNil(t, s.srv.ClientMgr.Get(waitingID))
+
+	assert.Equal(t, []string{"alice"}, userNames(t, alice))
+
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranChatSend, hotline.NewField(hotline.FieldData, []byte("hi")))))
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast, hotline.NewField(hotline.FieldData, []byte("hi"))))))
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranOldPostNews, hotline.NewField(hotline.FieldData, []byte("hi"))))))
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo, hotline.NewField(hotline.FieldUserIconID, []byte{0, 9}))))
+	toWaiting := hotline.NewField(hotline.FieldUserID, waitingID.Bytes())
+	requireError(t, ErrMsgMessageNotSent, alice.roundTrip(newReq(hotline.TranSendInstantMsg, toWaiting, hotline.NewField(hotline.FieldData, []byte("hi")))))
+	requireError(t, ErrMsgUserNotFound, alice.roundTrip(newReq(hotline.TranInviteNewChat, toWaiting)))
+	assert.Empty(t, waiting.received())
+	alice.waitFor(hotline.TranNotifyChangeUser) // of her own icon
+
+	// Agreeing makes the user present.
+	require.False(t, isError(waiting.roundTrip(newReq(hotline.TranAgreed, hotline.NewField(hotline.FieldUserName, []byte("bob"))))))
+	joined := alice.waitFor(hotline.TranNotifyChangeUser)
+	assert.Equal(t, "bob", string(joined.Field(hotline.FieldUserName).Data))
+	assert.Equal(t, []string{"alice", "bob"}, userNames(t, alice))
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranChatSend, hotline.NewField(hotline.FieldData, []byte("hi")))))
+	waiting.waitFor(hotline.TranChatMsg)
+}
+
+func TestE2E_WaitingUserLeavesUnannounced(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	aliceID := findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "alice")
+	before := alice.received()
+
+	waiting := connectWaiting(t, s)
+	waiting.received()
+	require.NoError(t, waiting.client.Close())
+	require.Eventually(t, func() bool { return s.srv.ClientMgr.Get(aliceID+1) == nil }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, before, alice.received())
+}
+
+// Nobody can use the server unseen by leaving the agreement unanswered.
+func TestE2E_UsingTheServerMakesAUserPresent(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	waiting := connectWaiting(t, s)
+	waiting.roundTrip(newReq(hotline.TranGetFileNameList))
+	assert.Len(t, userNames(t, alice), 2)
+}
+
+func TestE2E_ChatNoticesAreForMembers(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", "guest", "")
+	bob := connectE2ENamed(t, s.addr, "bob", "guest", "")
+	carol := connectE2ENamed(t, s.addr, "carol", "guest", "")
+	users := bob.roundTrip(newReq(hotline.TranGetUserNameList))
+	bobID := findUserID(t, users, "bob")
+	invite := alice.roundTrip(newReq(hotline.TranInviteNewChat, hotline.NewField(hotline.FieldUserID, bobID.Bytes())))
+	chat := hotline.NewField(hotline.FieldChatID, invite.Field(hotline.FieldChatID).Data)
+	notices := func(c *e2eClient) (n int) {
+		for _, name := range c.received() {
+			if name == hotline.TranNotifyChatChangeUser.String() || name == hotline.TranNotifyChatDeleteUser.String() {
+				n++
+			}
+		}
+		return n
+	}
+
+	require.False(t, isError(bob.roundTrip(newReq(hotline.TranJoinChat, chat))))
+	assert.Equal(t, 1, notices(alice))
+	again := bob.roundTrip(newReq(hotline.TranJoinChat, chat))
+	require.False(t, isError(again))
+	findUserID(t, again, "bob") // it still answers with the members
+	assert.Equal(t, 1, notices(alice), "joining twice")
+	assert.Equal(t, 0, notices(bob), "joining twice")
+
+	require.NoError(t, carol.client.Send(t.Context(), newReq(hotline.TranLeaveChat, chat)))
+	carol.received()
+	assert.Equal(t, 1, notices(alice), "an outsider leaves")
+
+	require.NoError(t, bob.client.Send(t.Context(), newReq(hotline.TranLeaveChat, chat)))
+	bob.received()
+	assert.Equal(t, 2, notices(alice), "a member leaves")
+}
+
+func TestIncompleteUploadIsDescribedAsPartial(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, data []byte) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0644)) }
+	info := hotline.NewInfoFork("part.txt", hotline.FileTime{}, hotline.FileType{TypeCode: "TEXT", CreatorCode: "ttxt"})
+	infoData, err := info.MarshalBinary()
+	require.NoError(t, err)
+	write(".info_part.txt", infoData)
+	write("part.txt"+IncompleteFileSuffix, []byte("half"))
+	file := filepath.Join(dir, "part.txt")
+
+	partial, err := newDownloadFile(&OSFileStore{}, file, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, "HTft", partial.Ffo.Info.TypeSignature)
+	assert.EqualValues(t, "HTLC", partial.Ffo.Info.CreatorSignature)
+
+	// The type that the uploader gave the file is kept for when the upload is complete.
+	kept, err := NewFile(&OSFileStore{}, file, 0)
+	require.NoError(t, err)
+	assert.EqualValues(t, "TEXT", kept.Ffo.Info.TypeSignature)
+
+	write("part.txt", []byte("whole"))
+	whole, err := newDownloadFile(&OSFileStore{}, file, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, "TEXT", whole.Ffo.Info.TypeSignature)
+}
+
+func TestCreatorName(t *testing.T) {
+	for code, want := range map[hotline.FourCC]string{"ttxt": "SimpleText", "TTXT": "SimpleText", "HTLC": "Hotline", "ogle": "ogle"} {
+		assert.Equal(t, want, creatorName(&hotline.InfoFork{CreatorSignature: code}))
+	}
 }

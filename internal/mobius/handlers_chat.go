@@ -3,6 +3,7 @@ package mobius
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jhalter/hotline"
@@ -87,7 +88,7 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	//cc.Server.mux.Lock()
-	for _, c := range cc.Server.ClientMgr.List() {
+	for _, c := range cc.Server.presentClients() {
 		if c == nil || cc.GetAccount() == nil {
 			continue
 		}
@@ -138,7 +139,7 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 		reply.Fields = append(reply.Fields, hotline.NewField(hotline.FieldQuotingMsg, t.Field(hotline.FieldQuotingMsg).Data))
 	}
 
-	otherClient := cc.Server.ClientMgr.Get(targetID)
+	otherClient := cc.Server.presentClient(targetID)
 	if otherClient == nil {
 		return cc.NewErrReply(t, ErrMsgMessageNotSent)
 	}
@@ -199,7 +200,7 @@ func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	// Check if target user has "Refuse private chat" flag
-	targetClient := cc.Server.ClientMgr.Get(targetID)
+	targetClient := cc.Server.presentClient(targetID)
 	if targetClient == nil {
 		return cc.NewErrReply(t, ErrMsgUserNotFound)
 	}
@@ -261,7 +262,7 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	chatID := t.Field(hotline.FieldChatID).Data
 
-	targetClient := cc.Server.ClientMgr.Get(targetID)
+	targetClient := cc.Server.presentClient(targetID)
 	if targetClient == nil {
 		return cc.NewErrReply(t, ErrMsgUserNotFound)
 	}
@@ -348,7 +349,11 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgChatClosed)
 	}
 
-	// Send TranNotifyChatChangeUser to the members who were already in the chat to inform of new user
+	// Send TranNotifyChatChangeUser to the members who were already in the chat to inform of new user.
+	// A member who joins again only gets the reply.
+	if slices.ContainsFunc(members, cc.isSameClient) {
+		members = nil
+	}
 	for _, c := range members {
 		res = append(res,
 			NewTransaction(
@@ -396,10 +401,14 @@ func HandleLeaveChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return res
 	}
 
+	members := cc.Server.ChatMgr.Members(chatID)
+	if !slices.ContainsFunc(members, cc.isSameClient) {
+		return res // Members would be told that someone who was never there has left.
+	}
 	cc.Server.ChatMgr.Leave(chatID, cc.ID)
 
-	// Notify members of the private chat that the user has left
-	for _, c := range cc.Server.ChatMgr.Members(chatID) {
+	// Notify the remaining members of the private chat that the user has left
+	for _, c := range slices.DeleteFunc(members, cc.isSameClient) {
 		res = append(res,
 			NewTransaction(
 				hotline.TranNotifyChatDeleteUser,

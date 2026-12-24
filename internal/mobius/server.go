@@ -733,7 +733,7 @@ func (s *Server) registerWithAllTrackers() {
 
 	for _, t := range cfg.Trackers {
 		tr := &hotline.TrackerRegistration{
-			UserCount:   uint16(min(len(s.ClientMgr.List()), math.MaxUint16)),
+			UserCount:   uint16(min(len(s.presentClients()), math.MaxUint16)),
 			PassID:      s.TrackerPassID,
 			Name:        cfg.Name,
 			Description: cfg.Description,
@@ -797,7 +797,7 @@ func (s *Server) keepaliveHandler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for _, c := range s.ClientMgr.List() {
+			for _, c := range s.presentClients() {
 				if c.incrementIdleTime(idleCheckInterval) {
 					c.SendAll(
 						hotline.TranNotifyChangeUser,
@@ -1014,6 +1014,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	if c.Authorize(hotline.AccessDisconUser) {
 		c.SetFlag(hotline.UserFlagAdmin, true)
 	}
+
+	c.awaitingAgreement = len(c.GetUserName()) == 0
 
 	// Publish the client to the manager only now that its session state (Account, Version,
 	// UserName, Flags) is fully initialized.  Other goroutines iterate ClientMgr.List() and
@@ -1287,6 +1289,28 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 	return nil
 }
 
+// presentClients returns the clients whose users are present, sorted by ID. ClientMgr also lists
+// those who have logged in but not yet accepted the agreement. As on the original server, others
+// don't see them and they receive nothing meant for everyone.
+func (s *Server) presentClients() []*ClientConn {
+	var present []*ClientConn
+	for _, c := range s.ClientMgr.List() {
+		if c.isPresent() {
+			present = append(present, c)
+		}
+	}
+	return present
+}
+
+// presentClient returns the client with the given ID if its user is present, and otherwise nil.
+func (s *Server) presentClient(id hotline.ClientID) *ClientConn {
+	if c := s.ClientMgr.Get(id); c != nil && c.isPresent() {
+		return c
+	}
+	return nil
+}
+
+// SendAll sends a transaction to every logged in client, present or not.
 func (s *Server) SendAll(t hotline.TranType, fields ...hotline.Field) {
 	for _, c := range s.ClientMgr.List() {
 		c.Send(NewTransaction(t, c.ID, fields...))

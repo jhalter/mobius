@@ -154,6 +154,7 @@ func TestHandleLeaveChat(t *testing.T) {
 									},
 									ID: 1,
 								},
+								{ID: 2},
 							})
 							m.On("Leave", hotline.ChatID(1), hotline.ClientID(2))
 							m.On("GetSubject").Return("unset")

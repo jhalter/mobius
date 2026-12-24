@@ -56,7 +56,7 @@ func TestHandleGetFileInfo(t *testing.T) {
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
 						hotline.NewField(hotline.FieldFileTypeString, []byte("Text File")),
-						hotline.NewField(hotline.FieldFileCreatorString, []byte("ttxt")),
+						hotline.NewField(hotline.FieldFileCreatorString, []byte("SimpleText")),
 						hotline.NewField(hotline.FieldFileType, []byte("TEXT")),
 						hotline.NewField(hotline.FieldFileCreateDate, make([]byte, 8)),
 						hotline.NewField(hotline.FieldFileModifyDate, make([]byte, 8)),

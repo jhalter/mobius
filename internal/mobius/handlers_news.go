@@ -46,7 +46,7 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	// Notify clients of the new post, skipping those not allowed to read the message board.
-	for _, c := range cc.Server.ClientMgr.List() {
+	for _, c := range cc.Server.presentClients() {
 		if c.Authorize(hotline.AccessNewsReadArt) {
 			res = append(res, NewTransaction(hotline.TranNewMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(newsPost))))
 		}

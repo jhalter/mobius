@@ -83,6 +83,9 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 		}
 
 		c.Send(NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
+		if !c.isPresent() {
+			continue // Others learn of the user, and these flags, on arrival.
+		}
 		cc.SendAll(
 			hotline.TranNotifyChangeUser,
 			hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),

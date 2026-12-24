@@ -51,6 +51,9 @@ type ClientConn struct {
 	IdleTime  int
 	AutoReply []byte
 
+	// awaitingAgreement is set from the login until the user is present: see arrive.
+	awaitingAgreement bool
+
 	ClientFileTransferMgr ClientFileTransferMgr
 
 	Logger *slog.Logger
@@ -315,6 +318,26 @@ func (cc *ClientConn) AccessBytes() []byte {
 	return access[:]
 }
 
+func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == other.ID }
+
+// arrive makes the user present: listed, and sent what everyone is. A client that gives a name
+// when it logs in, as 1.2.3 does, is present at once. Others are once they accept the agreement,
+// or sooner if they make any request that uses the server, so that nobody can use it unseen.
+func (cc *ClientConn) arrive() {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
+	cc.awaitingAgreement = false
+}
+
+// isPresent reports whether the user has arrived: see arrive.
+func (cc *ClientConn) isPresent() bool {
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+
+	return !cc.awaitingAgreement
+}
+
 // incrementIdleTime adds interval seconds to the client's idle time.  It returns true if this
 // crossed the idle threshold and marked the client as away, in which case the caller should
 // notify other clients of the change.
@@ -431,8 +454,9 @@ func (cftm *ClientFileTransferMgr) Delete(ftType FileTransferType, id FileTransf
 	delete(cftm.transfers[ftType], id)
 }
 
+// SendAll sends a transaction to every present user, including cc.
 func (cc *ClientConn) SendAll(t hotline.TranType, fields ...hotline.Field) {
-	for _, c := range cc.Server.ClientMgr.List() {
+	for _, c := range cc.Server.presentClients() {
 		c.Send(NewTransaction(t, c.ID, fields...))
 	}
 }
@@ -455,6 +479,13 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 	if handler, ok := cc.Server.handlers[transaction.Type]; ok {
 		if transaction.Type != hotline.TranKeepAlive {
 			logger.Info(operation)
+		}
+
+		switch transaction.Type {
+		case hotline.TranAgreed, hotline.TranDownloadBanner, hotline.TranKeepAlive:
+			// Clients send these while the user reads the agreement. HandleTranAgreed decides for itself.
+		default:
+			cc.arrive()
 		}
 
 		for _, t := range handler(cc, &transaction) {
@@ -531,8 +562,11 @@ func (cc *ClientConn) disconnect() {
 		cc.Server.FileTransferMgr.RemovePending(cc)
 	}
 
-	for _, t := range cc.NotifyOthers(NewTransaction(hotline.TranNotifyDeleteUser, 0, hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()))) {
-		cc.Server.Send(t)
+	// Nobody was told of a user who never arrived.
+	if cc.isPresent() {
+		for _, t := range cc.NotifyOthers(NewTransaction(hotline.TranNotifyDeleteUser, 0, hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()))) {
+			cc.Server.Send(t)
+		}
 	}
 
 	cc.closeSendQueue()
@@ -542,9 +576,9 @@ func (cc *ClientConn) disconnect() {
 	}
 }
 
-// NotifyOthers sends transaction t to other clients connected to the server
+// NotifyOthers returns transaction t addressed to every other present user.
 func (cc *ClientConn) NotifyOthers(t Transaction) (trans []Transaction) {
-	for _, c := range cc.Server.ClientMgr.List() {
+	for _, c := range cc.Server.presentClients() {
 		if c.ID != cc.ID {
 			t.ClientID = c.ID
 			trans = append(trans, t)

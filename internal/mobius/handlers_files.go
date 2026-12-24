@@ -56,10 +56,12 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgGetFileInfo)
 	}
 
+	fw.markIncomplete()
+
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
 		hotline.NewField(hotline.FieldFileTypeString, []byte(fw.Ffo.Info.FriendlyType())),
-		hotline.NewField(hotline.FieldFileCreatorString, []byte(fw.Ffo.Info.FriendlyCreator())),
+		hotline.NewField(hotline.FieldFileCreatorString, []byte(creatorName(&fw.Ffo.Info))),
 		hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.Info.TypeSignature)),
 		hotline.NewField(hotline.FieldFileCreateDate, fw.Ffo.Info.CreateDate[:]),
 		hotline.NewField(hotline.FieldFileModifyDate, fw.Ffo.Info.ModifyDate[:]),
@@ -76,6 +78,16 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	return append(res, cc.NewReply(t, fields...))
+}
+
+// creatorName returns the name that Get Info shows for a file's creator. The original server shows
+// the name of the application, which for a text file is SimpleText (ttxt). TTXT is the code that
+// this server gives to files without a known extension.
+func creatorName(info *hotline.InfoFork) string {
+	if strings.EqualFold(string(info.CreatorSignature), "ttxt") {
+		return "SimpleText"
+	}
+	return info.FriendlyCreator()
 }
 
 // HandleSetFileInfo sets information for the specified file on the server.
