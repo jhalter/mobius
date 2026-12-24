@@ -14,8 +14,10 @@ import (
 
 const (
 	IncompleteFileSuffix = ".incomplete"
-	InfoForkNameTemplate = ".info_%s" // template string for info fork filenames
-	RsrcForkNameTemplate = ".rsrc_%s" // template string for resource fork filenames
+	InfoForkNameTemplate = ".info_%s"                // template string for info fork filenames
+	RsrcForkNameTemplate = rsrcForkNamePrefix + "%s" // template string for resource fork filenames
+
+	rsrcForkNamePrefix = ".rsrc_"
 )
 
 // File encapsulates the data, info, and resource forks of a Hotline file and provides methods to manage the files.
@@ -32,8 +34,11 @@ type File struct {
 	Ffo            *hotline.FlattenedFileObject
 }
 
-// newDownloadFile applies resume entries by fork type. The information fork is always sent
-// in full, and a missing entry means the client has none of that fork.
+// newDownloadFile opens the file at path to send it to a client. It fails if there is no such file,
+// or if it is a folder.
+//
+// It applies resume entries by fork type. The information fork is always sent in full, and a
+// missing entry means the client has none of that fork.
 func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData) (*File, error) {
 	var dataOffset, rsrcOffset int64
 	if resume != nil {
@@ -46,7 +51,18 @@ func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData) 
 			}
 		}
 	}
-	return newFile(fs, path, dataOffset, rsrcOffset)
+	f, err := newFile(fs, path, dataOffset, rsrcOffset)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.DataFile()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s is a folder", f.Name)
+	}
+	return f, nil
 }
 
 func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {

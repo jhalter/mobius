@@ -5,6 +5,9 @@ const (
 	// ErrMsgReplyTooLarge replaces a reply that the protocol cannot carry.
 	ErrMsgReplyTooLarge = "The server's reply is too large to send."
 
+	// ErrMsgUnknownTransaction answers a request of a type the server does not handle.
+	ErrMsgUnknownTransaction = "Unknown transaction type!"
+
 	// Authorization error messages
 	ErrMsgNotAllowedParticipateChat      = "You are not allowed to participate in chat."
 	ErrMsgNotAllowedSendPrivateMsg       = "You are not allowed to send private messages."
@@ -70,6 +73,8 @@ const (
 
 	// Chat/messaging templates (these need dynamic content)
 	ErrMsgDoesNotAcceptTemplate = "%s does not accept %s."
+	ErrMsgMessageNotSent        = "Couldn't send your message because the client is not connected to this server."
+	ErrMsgChatClosed            = "Cannot join private chat because it has been closed already."
 
 	// Ban messages
 	ErrMsgTemporaryBan = "You are temporarily banned on this server"
@@ -110,6 +115,11 @@ const (
 	ErrMsgPostNewsArticle    = "Error posting news article."
 	ErrMsgPostNews           = "Error posting news."
 	ErrMsgReadMessageBoard   = "Error reading message board."
+
+	// News items that do not exist
+	ErrMsgNewsFolderNotFound   = "Cannot get news list because the specified folder could not be found."
+	ErrMsgNewsCategoryNotFound = "Cannot get article list because the specified category could not be found."
+	ErrMsgNewsArticleNotFound  = "Cannot get article data because the specified article could not be found."
 
 	// News article limits
 	ErrMsgNewsArticleTitleTooLong = "Cannot post news article because the title is too long."

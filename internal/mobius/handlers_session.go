@@ -261,10 +261,11 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 // Reply is not expected.
 func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.SetIcon(t.Field(hotline.FieldUserIconID).Data)
-	if cc.Authorize(hotline.AccessAnyName) {
+	// A request without a name, such as one that only changes the icon, keeps the current name.
+	if name := t.Field(hotline.FieldUserName).Data; name != nil && cc.Authorize(hotline.AccessAnyName) {
 		oldNickname := string(cc.GetUserName())
-		newNickname := string(t.Field(hotline.FieldUserName).Data)
-		cc.SetUserName(t.Field(hotline.FieldUserName).Data)
+		newNickname := string(name)
+		cc.SetUserName(name)
 
 		login := cc.GetAccount().Login
 		ip := cc.IP()

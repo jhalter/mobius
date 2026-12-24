@@ -1048,7 +1048,7 @@ func TestHandleJoinChat(t *testing.T) {
 								},
 							})
 							// Mock join operation
-							m.On("Join", hotline.ChatID(1), mock.AnythingOfType("*mobius.ClientConn")).Return()
+							m.On("Join", hotline.ChatID(1), mock.AnythingOfType("*mobius.ClientConn")).Return(true)
 							// Mock members after join (including new user)
 							m.On("Members", hotline.ChatID(1)).Return([]*ClientConn{
 								{
@@ -1135,7 +1135,7 @@ func TestHandleJoinChat(t *testing.T) {
 			},
 		},
 		{
-			name: "joins empty private chat",
+			name: "refuses a chat that has closed",
 			args: args{
 				cc: &ClientConn{
 					UserName: []byte("OnlyUser"),
@@ -1150,21 +1150,10 @@ func TestHandleJoinChat(t *testing.T) {
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						ChatMgr: func() *MockChatManager {
 							m := MockChatManager{}
-							// Mock empty chat before join
+							// A closed chat has no members
 							m.On("Members", hotline.ChatID(2)).Return([]*ClientConn{})
-							// Mock join operation
-							m.On("Join", hotline.ChatID(2), mock.AnythingOfType("*mobius.ClientConn")).Return()
-							// Mock members after join
-							m.On("Members", hotline.ChatID(2)).Return([]*ClientConn{
-								{
-									UserName: []byte("OnlyUser"),
-									ID:       1,
-									Icon:     []byte{0, 1},
-									Flags:    0,
-								},
-							})
-							// Mock chat subject
-							m.On("GetSubject", hotline.ChatID(2)).Return("Empty Chat")
+							// and cannot be joined
+							m.On("Join", hotline.ChatID(2), mock.AnythingOfType("*mobius.ClientConn")).Return(false)
 							return &m
 						}(),
 					},
@@ -1178,13 +1167,12 @@ func TestHandleJoinChat(t *testing.T) {
 				},
 			},
 			want: []Transaction{
-				// Only reply to joining user (no existing members to notify)
 				{
-					ClientID: 1,
-					IsReply:  true,
-					Type:     0, // Reply type is [0, 0]
+					ClientID:  1,
+					IsReply:   true,
+					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldChatSubject, []byte("Empty Chat")),
+						hotline.NewField(hotline.FieldError, []byte("Cannot join private chat because it has been closed already.")),
 					},
 				},
 			},
@@ -1250,7 +1238,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 					ClientID: 1,
 					Type:     106, // TranChatMsg
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("RejectUser declined invitation to chat")),
+						hotline.NewField(hotline.FieldData, []byte("\r<<< \"RejectUser\" declined invitation to chat >>>")),
 					},
 				},
 				// Notification to member 2
@@ -1258,7 +1246,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 					ClientID: 2,
 					Type:     106, // TranChatMsg
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("RejectUser declined invitation to chat")),
+						hotline.NewField(hotline.FieldData, []byte("\r<<< \"RejectUser\" declined invitation to chat >>>")),
 					},
 				},
 			},
@@ -1328,7 +1316,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 					ClientID: 1,
 					Type:     106, // TranChatMsg
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("Shy declined invitation to chat")),
+						hotline.NewField(hotline.FieldData, []byte("\r<<< \"Shy\" declined invitation to chat >>>")),
 					},
 				},
 			},

@@ -280,9 +280,8 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgFileUploadConflictTemplate, string(fileName)))
 	}
 
-	ft := cc.NewFileTransfer(FileUpload, cc.FileRoot(), fileName, filePath, transferSize)
-
-	replyT := cc.NewReply(t, hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]))
+	var resumeField []hotline.Field
+	var resume *hotline.FileResumeData
 
 	// client has requested to resume a partially transferred file
 	if transferOptions != nil {
@@ -291,21 +290,32 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if fileInfo, err := cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix); err != nil {
 			cc.Logger.Info("upload file: no partial file to resume, starting fresh upload", "err", err)
 		} else {
-			fileResumeData := hotline.FileResumeData{
+			resume = &hotline.FileResumeData{
 				Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: uint32(fileInfo.Size())}},
 			}
-			b, err := fileResumeData.MarshalBinary()
+			b, err := resume.MarshalBinary()
 			if err != nil {
 				cc.Logger.Error("upload file: encode resume data", "err", err)
 				return cc.NewErrReply(t, ErrMsgFileResumeData)
 			}
 
-			replyT.Fields = append(replyT.Fields, hotline.NewField(hotline.FieldFileResumeData, b))
+			resumeField = append(resumeField, hotline.NewField(hotline.FieldFileResumeData, b))
 		}
+	} else if fileInfo, err := cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix); err == nil && fileInfo.Size() > 0 {
+		// A whole file sent after an interrupted upload would be added to the end of the part that
+		// is already here. As in the original servers, the partial file counts as an existing one:
+		// the client must resume it, or have it deleted first.
+		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgFileUploadConflictTemplate, string(fileName)))
 	}
 
-	res = append(res, replyT)
-	return res
+	ft := cc.NewFileTransfer(FileUpload, cc.FileRoot(), fileName, filePath, transferSize, func(ft *FileTransfer) {
+		ft.FileResumeData = resume
+	})
+
+	reply := cc.NewReply(t, hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]))
+	reply.Fields = append(reply.Fields, resumeField...)
+
+	return append(res, reply)
 }
 
 // HandleCancelDownload cancels one of the sender's own file or folder downloads, whether it is

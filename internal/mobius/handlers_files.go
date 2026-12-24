@@ -46,6 +46,9 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("get file info: open file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
+	if _, err := fw.DataFile(); err != nil {
+		return cc.NewErrReply(t, ErrMsgFileNotFound)
+	}
 
 	encodedName, err := cc.TextEncoder().String(fw.Name)
 	if err != nil {
@@ -469,6 +472,11 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+	}
+
+	if _, err := cc.Server.FS.Stat(fullFilePath); err != nil {
+		cc.Logger.Error("make alias: stat source", "err", err)
+		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
 	fullNewFilePath, err := ReadItemPath(cc.FileRoot(), fileNewPath, fileName, cc.TextDecoder())

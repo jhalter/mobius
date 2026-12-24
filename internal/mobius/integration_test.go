@@ -409,6 +409,18 @@ func uploadOverTransferPort(t *testing.T, xferAddr string, refNum [4]byte, paylo
 	_, _ = io.ReadAll(conn)
 }
 
+// dialTransfer opens a transfer connection for refNum and sends its header.
+func dialTransfer(t *testing.T, xferAddr string, refNum [4]byte, size int) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", xferAddr, 5*time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err = conn.Write(htxfHeader(refNum, uint32(size)))
+	require.NoError(t, err)
+	return conn
+}
+
 func isTimeout(err error) bool {
 	var ne net.Error
 	if e, ok := err.(net.Error); ok {

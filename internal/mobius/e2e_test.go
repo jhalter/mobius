@@ -214,7 +214,7 @@ func TestE2E_PrivateChat(t *testing.T) {
 		hotline.NewField(hotline.FieldChatID, inv2.Field(hotline.FieldChatID).Data),
 	)))
 	decline := alice.waitFor(hotline.TranChatMsg)
-	assert.Contains(t, string(decline.Field(hotline.FieldData).Data), "bob declined invitation to chat")
+	assert.Equal(t, "\r<<< \"bob\" declined invitation to chat >>>", string(decline.Field(hotline.FieldData).Data))
 }
 
 func TestE2E_MessageBoard(t *testing.T) {

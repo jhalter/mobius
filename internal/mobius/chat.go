@@ -17,8 +17,9 @@ type PrivateChat struct {
 type ChatManager interface {
 	New(cc *ClientConn) hotline.ChatID
 	GetSubject(id hotline.ChatID) string
-	Join(id hotline.ChatID, cc *ClientConn)
+	Join(id hotline.ChatID, cc *ClientConn) bool // Reports false if there is no such chat
 	Leave(id hotline.ChatID, clientID hotline.ClientID)
+	LeaveAll(clientID hotline.ClientID)
 	SetSubject(id hotline.ChatID, subject string)
 	Members(id hotline.ChatID) []*ClientConn
 }
@@ -50,28 +51,48 @@ func (cm *MemChatManager) New(cc *ClientConn) hotline.ChatID {
 	return randID
 }
 
-func (cm *MemChatManager) Join(id hotline.ChatID, cc *ClientConn) {
+// Join adds cc to the chat. It reports false if the chat does not exist, which includes one that
+// closed when its last member left.
+func (cm *MemChatManager) Join(id hotline.ChatID, cc *ClientConn) bool {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	// Chat IDs come from clients; an unknown ID is ignored rather than dereferenced.
 	chat, ok := cm.chats[id]
 	if !ok {
-		return
+		return false
 	}
 	chat.ClientConn[cc.ID] = cc
+	return true
 }
 
+// Leave removes the client from the chat, and closes the chat if that was its last member.
 func (cm *MemChatManager) Leave(id hotline.ChatID, clientID hotline.ClientID) {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	privChat, ok := cm.chats[id]
+	cm.leaveLocked(id, clientID)
+}
+
+// LeaveAll removes a client that has disconnected from every chat it was in.
+func (cm *MemChatManager) LeaveAll(clientID hotline.ClientID) {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	for id := range cm.chats {
+		cm.leaveLocked(id, clientID)
+	}
+}
+
+func (cm *MemChatManager) leaveLocked(id hotline.ChatID, clientID hotline.ClientID) {
+	chat, ok := cm.chats[id]
 	if !ok {
 		return
 	}
 
-	delete(privChat.ClientConn, clientID)
+	delete(chat.ClientConn, clientID)
+	if len(chat.ClientConn) == 0 {
+		delete(cm.chats, id)
+	}
 }
 
 func (cm *MemChatManager) GetSubject(id hotline.ChatID) string {

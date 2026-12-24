@@ -428,6 +428,7 @@ func TestHandleMakeAlias(t *testing.T) {
 						FS: func() *MockFileStore {
 							mfs := &MockFileStore{}
 							path, _ := os.Getwd()
+							mfs.On("Stat", path+"/test/config/Files/foo/testFile").Return(&MockFileInfo{}, nil)
 							mfs.On(
 								"Symlink",
 								path+"/test/config/Files/foo/testFile",
@@ -476,6 +477,7 @@ func TestHandleMakeAlias(t *testing.T) {
 						FS: func() *MockFileStore {
 							mfs := &MockFileStore{}
 							path, _ := os.Getwd()
+							mfs.On("Stat", path+"/test/config/Files/foo/testFile").Return(&MockFileInfo{}, nil)
 							mfs.On(
 								"Symlink",
 								path+"/test/config/Files/foo/testFile",

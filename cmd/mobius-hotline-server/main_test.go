@@ -60,6 +60,21 @@ func TestCopyDir(t *testing.T) {
 	}
 }
 
+// Clients are sent the message board and the files as they are stored, and the original ones read
+// text as Mac Roman, so text that a new server starts with must be plain ASCII.
+func TestDefaultTextIsASCII(t *testing.T) {
+	for _, name := range []string{"MessageBoard.txt", "Agreement.txt", "Files/About This Area.txt"} {
+		data, err := cfgTemplate.ReadFile("mobius/config/" + name)
+		require.NoError(t, err)
+		for i, b := range data {
+			if b >= 0x80 {
+				t.Errorf("%s: byte %d is not ASCII: %q", name, i, data[max(0, i-20):min(len(data), i+20)])
+				break
+			}
+		}
+	}
+}
+
 func TestCopyDirNonexistentSource(t *testing.T) {
 	dstDir := t.TempDir()
 

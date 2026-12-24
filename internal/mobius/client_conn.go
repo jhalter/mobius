@@ -64,6 +64,8 @@ type ClientConn struct {
 	sendMu     sync.Mutex // guards sendClosed and close(sendCh)
 	sendClosed bool
 	closing    atomic.Bool // set before deliberately closing the underlying connection
+
+	disconnectOnce sync.Once
 }
 
 func (cc *ClientConn) initSendQueue() {
@@ -463,6 +465,12 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		handled = true
 	} else {
 		logger.Warn("Request rejected", "outcome", "unsupported_transaction", "transaction_type", uint16(transaction.Type))
+		// A reply is not a request, so it gets no answer.
+		if !transaction.IsReply {
+			for _, t := range cc.NewErrReply(&transaction, ErrMsgUnknownTransaction) {
+				cc.Server.Send(t)
+			}
+		}
 	}
 
 	if transaction.Type != hotline.TranKeepAlive {
@@ -501,9 +509,20 @@ func (cc *ClientConn) Authorize(access hotline.Access) bool {
 }
 
 // Disconnect notifies other clients that a client has disconnected and closes the connection.
+// Only the first call has an effect: closing the connection also ends the session, which calls
+// Disconnect again.
 func (cc *ClientConn) Disconnect() {
+	cc.disconnectOnce.Do(cc.disconnect)
+}
+
+func (cc *ClientConn) disconnect() {
 	// Remove the client from the manager first so no new transactions are routed to it.
 	cc.Server.ClientMgr.Delete(cc.ID)
+
+	// A private chat closes when its last member is gone, however they left.
+	if cc.Server.ChatMgr != nil {
+		cc.Server.ChatMgr.LeaveAll(cc.ID)
+	}
 
 	// Reference numbers issued to this session stop working with it, and its queued downloads
 	// leave the queue.

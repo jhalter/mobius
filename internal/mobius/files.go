@@ -129,6 +129,9 @@ func folderDownloadRoot(store FileStore, name string) (string, error) {
 	}
 }
 
+// CalcTotalSize recurses through a file path and adds up the sizes of the data and resource forks
+// of its files, as Hotline Server 1.9.1 does. Other hidden files, such as the ones that hold
+// comments, are not sent, so they do not count.
 func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 	var totalSize uint32
 	root, err := folderDownloadRoot(fileStore, filePath)
@@ -141,6 +144,9 @@ func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 		}
 
 		if info.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(info.Name(), ".") && !strings.HasPrefix(info.Name(), rsrcForkNamePrefix) {
 			return nil
 		}
 

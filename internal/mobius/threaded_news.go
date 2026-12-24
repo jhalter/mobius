@@ -164,8 +164,8 @@ func (n *ThreadedNewsYAML) getCatByPath(paths []string) map[string]NewsGrouping 
 	return cats
 }
 
-// errNotNewsCategory is returned when an article is posted to or deleted from a path that is not an
-// existing news category. The category is never created: only News Create Category may do that.
+// errNotNewsCategory is returned when articles are listed in, posted to or deleted from a path that is
+// not an existing news category. The category is never created: only News Create Category may do that.
 var errNotNewsCategory = errors.New("news path is not an existing news category")
 
 // errNewsArticleFieldTooLong is returned for a title or poster name that does not fit in the
@@ -285,16 +285,15 @@ func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, _ 
 	return nil
 }
 
+// ListArticles returns the articles in the category at newsPath, or errNotNewsCategory if there is
+// no category there.
 func (n *ThreadedNewsYAML) ListArticles(newsPath []string) (hotline.NewsArticleList, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	var cat NewsGrouping
-	cats := n.ThreadedNews.Categories
-
-	for _, fp := range newsPath {
-		cat = cats[fp]
-		cats = cats[fp].SubCats
+	_, _, cat, ok := n.feedCategoryLocked(newsPath)
+	if !ok || cat.Type != newsCategory {
+		return hotline.NewsArticleList{}, errNotNewsCategory
 	}
 
 	return cat.articleList()

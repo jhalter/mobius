@@ -3,9 +3,36 @@ package mobius
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/jhalter/hotline"
 )
+
+// chatLineBreaks turns every line break into the carriage return that Hotline text uses.
+var chatLineBreaks = strings.NewReplacer("\r\n", "\r", "\n", "\r")
+
+// chatUserName returns the user's name for use in a line of chat. Line breaks become spaces, so
+// that a name cannot start a line of its own.
+func chatUserName(cc *ClientConn) string {
+	return strings.ReplaceAll(chatLineBreaks.Replace(string(cc.GetUserName())), "\r", " ")
+}
+
+// formatChat returns message as chat text, cut to LimitChatMsg bytes. Every line of it starts with
+// prefix, which names the sender, so that a message cannot hold a line that seems to come from
+// someone else.
+func formatChat(prefix, message string) []byte {
+	var out []byte
+	for line := range strings.SplitSeq(chatLineBreaks.Replace(message), "\r") {
+		out = append(out, '\r')
+		out = append(out, prefix...)
+		out = append(out, line...)
+		if len(out) >= LimitChatMsg {
+			// This does not handle the edge case of a string ending on a multibyte character.
+			return out[:LimitChatMsg]
+		}
+	}
+	return out
+}
 
 // HandleChatSend sends a chat message to the chat.
 //
@@ -25,18 +52,17 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// Truncate long usernames
 	// %13.13s: This means a string that is right-aligned in a field of 13 characters.
 	// If the string is longer than 13 characters, it will be truncated to 13 characters.
-	formattedMsg := fmt.Sprintf("\r%13.13s:  %s", cc.GetUserName(), t.Field(hotline.FieldData).Data)
+	prefix := fmt.Sprintf("%13.13s:  ", chatUserName(cc))
 
 	// By holding the option key, Hotline chat allows users to send /me formatted messages like:
 	// *** Halcyon does stuff
 	// This is indicated by the presence of the optional field FieldChatOptions set to a value of 1.
 	// Most clients do not send this option for normal chat messages.
 	if t.Field(hotline.FieldChatOptions).Data != nil && bytes.Equal(t.Field(hotline.FieldChatOptions).Data, []byte{0, 1}) {
-		formattedMsg = fmt.Sprintf("\r*** %s %s", cc.GetUserName(), t.Field(hotline.FieldData).Data)
+		prefix = fmt.Sprintf("*** %s ", chatUserName(cc))
 	}
 
-	// Truncate the message to the limit.  This does not handle the edge case of a string ending on multibyte character.
-	formattedMsg = formattedMsg[:min(len(formattedMsg), LimitChatMsg)]
+	formattedMsg := formatChat(prefix, string(t.Field(hotline.FieldData).Data))
 
 	// The ChatID field is used to identify messages as belonging to a private chat.
 	// All clients *except* Frogblast omit this field for public chat, but Frogblast sends a value of 00 00 00 00.
@@ -54,7 +80,7 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 				hotline.TranChatMsg,
 				c.ID,
 				hotline.NewField(hotline.FieldChatID, privChatID.Bytes()),
-				hotline.NewField(hotline.FieldData, []byte(formattedMsg)),
+				hotline.NewField(hotline.FieldData, formattedMsg),
 			))
 		}
 		return res
@@ -67,7 +93,7 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 		// Skip clients that do not have the read chat permission.
 		if c.Authorize(hotline.AccessReadChat) {
-			res = append(res, NewTransaction(hotline.TranChatMsg, c.ID, hotline.NewField(hotline.FieldData, []byte(formattedMsg))))
+			res = append(res, NewTransaction(hotline.TranChatMsg, c.ID, hotline.NewField(hotline.FieldData, formattedMsg)))
 		}
 	}
 	//cc.Server.mux.Unlock()
@@ -114,9 +140,7 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	otherClient := cc.Server.ClientMgr.Get(targetID)
 	if otherClient == nil {
-		// Target user is no longer connected. The protocol defines no reply for
-		// this transaction, so there is nothing to send back.
-		return res
+		return cc.NewErrReply(t, ErrMsgMessageNotSent)
 	}
 
 	// Check if target user has "Refuse private messages" flag
@@ -297,7 +321,7 @@ func HandleRejectChatInvite(cc *ClientConn, t *Transaction) (res []Transaction) 
 				hotline.TranChatMsg,
 				c.ID,
 				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
-				hotline.NewField(hotline.FieldData, fmt.Appendf(nil, "%s declined invitation to chat", cc.GetUserName())),
+				hotline.NewField(hotline.FieldData, fmt.Appendf(nil, "\r<<< \"%s\" declined invitation to chat >>>", chatUserName(cc))),
 			),
 		)
 	}
@@ -319,8 +343,13 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgInvalidChatID)
 	}
 
-	// Send TranNotifyChatChangeUser to current members of the chat to inform of new user
-	for _, c := range cc.Server.ChatMgr.Members(chatID) {
+	members := cc.Server.ChatMgr.Members(chatID)
+	if !cc.Server.ChatMgr.Join(chatID, cc) {
+		return cc.NewErrReply(t, ErrMsgChatClosed)
+	}
+
+	// Send TranNotifyChatChangeUser to the members who were already in the chat to inform of new user
+	for _, c := range members {
 		res = append(res,
 			NewTransaction(
 				hotline.TranNotifyChatChangeUser,
@@ -333,8 +362,6 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 			),
 		)
 	}
-
-	cc.Server.ChatMgr.Join(chatID, cc)
 
 	subject := cc.Server.ChatMgr.GetSubject(chatID)
 

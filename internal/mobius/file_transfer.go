@@ -542,6 +542,27 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 		return fmt.Errorf("check file existence: %w", err)
 	}
 
+	// The client sends the file from the offset it was given when it asked to upload, or from the
+	// start if it was given none. Bytes added to a partial file of another size, such as one that a
+	// second upload of the same file has started since, would corrupt it.
+	var offset int64
+	if fileTransfer.FileResumeData != nil {
+		for _, fork := range fileTransfer.FileResumeData.Forks {
+			if fork.Fork == hotline.ForkTypeDATA {
+				offset = int64(fork.Offset)
+			}
+		}
+	}
+	var partialSize int64
+	if info, err := fileStore.Stat(fullPath + IncompleteFileSuffix); err == nil {
+		partialSize = info.Size()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("check partial file: %w", err)
+	}
+	if partialSize != offset {
+		return fmt.Errorf("partial file is %d bytes, but the upload starts at %d: %s", partialSize, offset, fullPath)
+	}
+
 	// If not found, open or create a new .incomplete file
 	file, err = fileStore.OpenFile(fullPath+IncompleteFileSuffix, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {

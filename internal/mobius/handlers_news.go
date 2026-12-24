@@ -73,6 +73,11 @@ func HandleGetNewsCatNameList(cc *ClientConn, t *Transaction) (res []Transaction
 		return cc.NewErrReply(t, ErrMsgReadNewsCategories)
 	}
 
+	// Every stored item has a type, so one without is not there. The top level always exists.
+	if len(pathStrs) > 0 && cc.Server.ThreadedNewsMgr.NewsItem(pathStrs).Type == [2]byte{} {
+		return cc.NewErrReply(t, ErrMsgNewsFolderNotFound)
+	}
+
 	var fields []hotline.Field
 	for _, cat := range cc.Server.ThreadedNewsMgr.GetCategories(pathStrs) {
 		b, err := cat.listEntry().MarshalBinary()
@@ -166,6 +171,9 @@ func HandleGetNewsArtNameList(cc *ClientConn, t *Transaction) (res []Transaction
 	}
 
 	nald, err := cc.Server.ThreadedNewsMgr.ListArticles(pathStrs)
+	if errors.Is(err, errNotNewsCategory) {
+		return cc.NewErrReply(t, ErrMsgNewsCategoryNotFound)
+	}
 	if err != nil {
 		cc.Logger.Error("get news article list: list articles", "err", err)
 		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
@@ -218,7 +226,7 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	art := cc.Server.ThreadedNewsMgr.GetArticle(newsPath, uint32(convertedID))
 	if art == nil {
-		return append(res, cc.NewReply(t))
+		return cc.NewErrReply(t, ErrMsgNewsArticleNotFound)
 	}
 
 	res = append(res, cc.NewReply(t,
