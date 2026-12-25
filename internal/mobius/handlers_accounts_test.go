@@ -2,7 +2,6 @@ package mobius
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/jhalter/hotline"
@@ -131,7 +130,7 @@ func TestHandleGetUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to view accounts.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedGetAccount)),
 					},
 				},
 			},
@@ -168,7 +167,7 @@ func TestHandleGetUser(t *testing.T) {
 					Type:      0,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Account does not exist.")),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgAccountNotFoundTemplate, "nonExistentUser"))),
 					},
 				},
 			},
@@ -543,7 +542,7 @@ func TestHandleNewUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(fmt.Sprintf(ErrMsgAccountExistsTemplate, "userB"))),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgAccountExistsTemplate, "userB"))),
 					},
 				},
 			},
@@ -592,7 +591,7 @@ func TestHandleListUsers(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to view accounts.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedAdministerAccounts)),
 					},
 				},
 			},
@@ -679,7 +678,7 @@ func TestHandleUpdateUser(t *testing.T) {
 						Logger: NewTestLogger(),
 					},
 					Account: &Account{
-						Access: hotline.AccessBitmap{},
+						Access: hotline.AccessBitmap{0, 0, 0x40}, // Modify User
 					},
 				},
 				t: NewTransaction(
@@ -767,7 +766,7 @@ func TestHandleUpdateUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to modify accounts.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedModifyAccounts)),
 					},
 				},
 			},
@@ -779,7 +778,7 @@ func TestHandleUpdateUser(t *testing.T) {
 					Logger: NewTestLogger(),
 					Server: &Server{TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
 					Account: &Account{
-						Access: hotline.AccessBitmap{},
+						Access: hotline.AccessBitmap{0, 0, 0x40}, // Modify User
 					},
 				},
 				t: NewTransaction(
@@ -907,7 +906,7 @@ func TestHandleUpdateUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgDeleteAccount)),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgSaveAccounts)),
 					},
 				},
 			},
@@ -1143,7 +1142,7 @@ func TestHandleUpdateUser(t *testing.T) {
 						AccountManager: func() *MockAccountManager {
 							m := MockAccountManager{}
 							m.On("Get", "bbb").Return((*Account)(nil))
-							m.On("Create", mock.Anything).Return(errors.New("account exists"))
+							m.On("Create", mock.Anything).Return(ErrAccountExists)
 							return &m
 						}(),
 					},
@@ -1187,7 +1186,7 @@ func TestHandleUpdateUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgAccountExists)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgAccountExistsTemplate, "bbb"))),
 					},
 				},
 			},
@@ -1277,7 +1276,7 @@ func TestHandleSetUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgAccountNotFound)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgAccountNotFoundTemplate, "testuser"))),
 					},
 				},
 			},
@@ -1322,7 +1321,7 @@ func TestHandleSetUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgUpdateAccount)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgModifyAccountTemplate, "testuser", failureReason(errors.New("disk full"))))),
 					},
 				},
 			},

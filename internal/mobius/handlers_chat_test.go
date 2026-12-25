@@ -866,7 +866,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to request private chat.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedCreateChat)),
 					},
 				},
 			},
@@ -1458,7 +1458,7 @@ func TestHandleInviteToChat(t *testing.T) {
 			},
 		},
 		{
-			name: "returns error when the target is not connected",
+			name: "invites nobody when the target is not connected",
 			args: args{
 				cc: &ClientConn{
 					UserName: []byte("Inviter"),
@@ -1489,12 +1489,15 @@ func TestHandleInviteToChat(t *testing.T) {
 			},
 			want: []Transaction{
 				{
-					ClientID:  1,
-					IsReply:   true,
-					Type:      0,
-					ErrorCode: 1,
+					ClientID: 1,
+					IsReply:  true,
+					Type:     0,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("User not found.")),
+						hotline.NewField(hotline.FieldChatID, []byte{0, 0, 0, 10}),
+						hotline.NewField(hotline.FieldUserName, []byte("Inviter")),
+						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
+						hotline.NewField(hotline.FieldUserIconID, nil),
+						hotline.NewField(hotline.FieldUserFlags, []byte{0, 0}),
 					},
 				},
 			},
@@ -1526,7 +1529,7 @@ func TestHandleInviteToChat(t *testing.T) {
 					Type:      0, // Reply type is [0, 0]
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to request private chat.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedCreateChat)),
 					},
 				},
 			},

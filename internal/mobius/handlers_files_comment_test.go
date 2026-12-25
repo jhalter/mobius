@@ -86,7 +86,7 @@ func TestHandleSetFileInfoClosesCommentBeforeRename(t *testing.T) {
 			assert.Equal(t, 1, writer.closes, "close the writer exactly once, including after a failed write")
 			if tc.writeErr != nil || tc.closeErr != nil {
 				assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
-				assert.Equal(t, ErrMsgSetFileInfo, string(replies[0].Field(hotline.FieldError).Data))
+				assert.Equal(t, macText(ErrMsgSetFileInfoTemplate, "source", failureReason(errors.New("failed"))), string(replies[0].Field(hotline.FieldError).Data))
 				data, err := store.ReadFile(source)
 				require.NoError(t, err)
 				assert.Equal(t, "file content", string(data))

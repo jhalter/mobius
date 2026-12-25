@@ -46,12 +46,7 @@ func TestHandleUploadFile(t *testing.T) {
 				t: NewTransaction(
 					hotline.TranUploadFile, 1,
 					hotline.NewField(hotline.FieldFileName, []byte("testFile")),
-					hotline.NewField(hotline.FieldFilePath, []byte{
-						0x00, 0x01,
-						0x00, 0x00,
-						0x03,
-						0x66, 0x6f, 0x6f, // "foo"
-					}),
+					hotline.NewField(hotline.FieldFilePath, encodeFilePath("testdir")),
 				),
 			},
 			wantRes: []Transaction{
@@ -132,8 +127,8 @@ func TestHandleUploadFile_resumeFallbackWhenNoPartialFile(t *testing.T) {
 	tr := NewTransaction(
 		hotline.TranUploadFile, 1,
 		hotline.NewField(hotline.FieldFileName, []byte("doesNotExistYet")),
-		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x66, 0x6f, 0x6f}), // "foo"
-		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}),                          // request resume
+		hotline.NewField(hotline.FieldFilePath, encodeFilePath("testdir")),
+		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}), // request resume
 	)
 
 	gotRes := HandleUploadFile(cc, &tr)
@@ -394,6 +389,7 @@ func TestHandleUploadFolder(t *testing.T) {
 					Server: &Server{
 						Config:      Config{FileRoot: "/fakeRoot"},
 						TextDecoder: charmap.Macintosh.NewDecoder(),
+						TextEncoder: charmap.Macintosh.NewEncoder(),
 					},
 				},
 				t: NewTransaction(
@@ -412,7 +408,7 @@ func TestHandleUploadFolder(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Cannot accept upload of the folder \"myFolder\" because you are only allowed to upload to the \"Uploads\" folder.")),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgUploadRestrictedTemplate, "folder", "myFolder"))),
 					},
 				},
 			},
@@ -432,8 +428,10 @@ func TestHandleUploadFolder(t *testing.T) {
 					},
 					Server: &Server{
 						FileTransferMgr: NewMemFileTransferMgr(),
-						Config:          Config{FileRoot: "/fakeRoot"},
+						FS:              &OSFileStore{},
+						Config:          Config{FileRoot: "test/config"},
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
+						TextEncoder:     charmap.Macintosh.NewEncoder(),
 					},
 				},
 				t: NewTransaction(

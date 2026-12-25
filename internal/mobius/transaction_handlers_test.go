@@ -38,16 +38,7 @@ func TestHandlers_malformedIDFieldsReturnErrorReply(t *testing.T) {
 				Account: &Account{Access: accessWith(hotline.AccessSendPrivMsg)}},
 			tran: NewTransaction(hotline.TranSendInstantMsg, 1,
 				hotline.NewField(hotline.FieldUserID, []byte{0x01})),
-			wantMsg: ErrMsgInvalidUserID,
-		},
-		{
-			name:    "HandleDisconnectUser with a 3-byte user ID",
-			handler: HandleDisconnectUser,
-			cc: &ClientConn{ID: 1, Logger: NewTestLogger(),
-				Account: &Account{Access: accessWith(hotline.AccessDisconUser)}},
-			tran: NewTransaction(hotline.TranDisconnectUser, 1,
-				hotline.NewField(hotline.FieldUserID, []byte{0x01, 0x02, 0x03})),
-			wantMsg: ErrMsgInvalidUserID,
+			wantMsg: ErrMsgMessageNotSent,
 		},
 	}
 

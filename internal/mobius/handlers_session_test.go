@@ -126,8 +126,9 @@ func TestHandleDisconnectUser(t *testing.T) {
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(1)).Return(&ClientConn{
+								UserName: []byte("unnamed"),
 								Account: &Account{
-									Login: "unnamed",
+									Login: "login",
 									Access: func() hotline.AccessBitmap {
 										var bits hotline.AccessBitmap
 										bits.Set(hotline.AccessCannotBeDiscon)
@@ -158,7 +159,7 @@ func TestHandleDisconnectUser(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("unnamed is not allowed to be disconnected.")),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgUserProtectedTemplate, "unnamed"))),
 					},
 				},
 			},
@@ -334,7 +335,7 @@ func TestHandleGetClientInfoText(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to get client info.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedGetClientInfo)),
 					},
 				},
 			},
@@ -944,7 +945,7 @@ func TestHandleUserBroadcast(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedSendBroadcast)),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedBroadcast)),
 					},
 				},
 			},

@@ -1107,7 +1107,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		log.requests++
 		if flood.exceededAtLimit(time.Now(), s.liveConfig().MaxTransactionsPerMinute) {
 			log.reason = "transaction_flood"
-			s.banForFlooding(ctx, c, flood.limit)
+			s.banForFlooding(c, flood.limit)
 			return nil
 		}
 		if c.handleTransaction(t) {

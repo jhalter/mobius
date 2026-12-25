@@ -49,16 +49,22 @@ func TestE2E_FloodBan(t *testing.T) {
 	for range 2 {
 		require.NoError(t, c.client.Send(t.Context(), newReq(hotline.TranGetUserNameList)))
 	}
-	msg := c.waitFor(hotline.TranServerMsg)
-	assert.Equal(t, ErrMsgFloodBan, string(msg.Field(hotline.FieldData).Data))
-
-	banned, until := s.srv.BanList.IsBanned("127.0.0.1")
-	require.True(t, banned)
+	var until *time.Time
+	require.Eventually(t, func() bool {
+		banned, until = s.srv.BanList.IsBanned("127.0.0.1")
+		return banned
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NotNil(t, until, "the ban is temporary")
 	assert.WithinDuration(t, time.Now().Add(BanDuration), *until, 10*time.Second)
 
 	assert.Eventually(t, func() bool { return len(s.srv.ClientMgr.List()) == 0 }, 5*time.Second, 10*time.Millisecond,
 		"the session ends")
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, tran := range c.incoming {
+		assert.NotEqual(t, hotline.TranServerMsg, tran.Type, "the ban is not announced")
+	}
 }
 
 // A flood ban does not shorten a longer ban of the same address.
@@ -78,7 +84,7 @@ func TestBanForFloodingKeepsLongerBan(t *testing.T) {
 			t.Parallel()
 			srv := &Server{BanList: tc.mgr, Logger: NewTestLogger()}
 			cc := &ClientConn{Server: srv, RemoteAddr: "192.0.2.1:5000", Logger: NewTestLogger()}
-			srv.banForFlooding(t.Context(), cc, 10)
+			srv.banForFlooding(cc, 10)
 			assert.Equal(t, tc.want, tc.mgr.added)
 		})
 	}

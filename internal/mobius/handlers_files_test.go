@@ -98,7 +98,7 @@ func TestHandleGetFileInfo(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgFileNotFound)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgFileInfoNotFoundTemplate, "testfile.txt"))),
 					},
 				},
 			},
@@ -281,7 +281,7 @@ func TestHandleNewFolder(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateFolder)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgCreateFolderTemplate, "testFolder", failureReason(errors.New(""))))),
 					},
 				},
 			},
@@ -324,7 +324,7 @@ func TestHandleNewFolder(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateFolder)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgCreateFolderTemplate, "../../testFolder", failureReason(ErrInvalidPath)))),
 					},
 				},
 			},
@@ -376,7 +376,7 @@ func TestHandleNewFolder(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateFolder)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgCreateFolderTemplate, "testFolder", failureReason(ErrInvalidPath)))),
 					},
 				},
 			},
@@ -499,7 +499,7 @@ func TestHandleMakeAlias(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Error creating alias")),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgAliasTemplate, "testFile", failureReason(errors.New("ohno"))))),
 					},
 				},
 			},
@@ -996,7 +996,7 @@ func TestHandleSetFileInfo(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to set comments for files.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedSetCommentsFiles)),
 					},
 				},
 			},
@@ -1100,7 +1100,7 @@ func TestHandleSetFileInfo(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to set comments for folders.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedSetCommentsFolders)),
 					},
 				},
 			},

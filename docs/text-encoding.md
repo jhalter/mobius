@@ -28,6 +28,10 @@ is stored unchanged.
 Imported entries become ordinary raw-byte news articles. Changing `Encoding`
 therefore affects future imports only; it does not rewrite existing articles.
 
+### Error messages are encoded
+
+Error messages put names in curly quotation marks, as Hotline Server 1.9.1 does. The quotation marks are sent in the configured encoding; the names inside them are returned as the client sent them.
+
 ### Chat, user-authored news, and usernames are NOT translated
 
 Text in chat messages, existing news articles, usernames, and private messages is passed through as raw bytes with no encoding conversion. This means:
@@ -40,7 +44,7 @@ There is no way to configure this behavior — the Hotline protocol has no mecha
 
 ## Configuration
 
-The `Encoding` field in `config.yaml` controls how file and folder names and server-generated feed news are translated:
+The `Encoding` field in `config.yaml` controls how file and folder names, server-generated feed news and error messages are translated:
 
 ```yaml
 # Default — translates between Mac Roman and UTF-8 (compatible with classic Hotline clients)

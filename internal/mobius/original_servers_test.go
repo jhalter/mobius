@@ -22,6 +22,12 @@ import (
 	"golang.org/x/text/encoding/charmap"
 )
 
+// macText is an error message as a server with the default encoding sends it.
+func macText(message string, names ...any) string {
+	cc := &ClientConn{Server: &Server{TextEncoder: charmap.Macintosh.NewEncoder()}}
+	return cc.errText(message, names...)
+}
+
 // requireError checks that reply is an error with the given message.
 func requireError(t *testing.T, want string, reply hotline.Transaction) {
 	t.Helper()
@@ -57,7 +63,7 @@ func TestE2E_UploadAfterInterruptedUpload(t *testing.T) {
 	require.NotEmpty(t, kept)
 	require.Less(t, len(kept), len(content))
 
-	requireError(t, `Cannot accept upload because there is already a file named "part.txt". Try choosing a different Name.`,
+	requireError(t, macText(ErrMsgFileUploadConflictTemplate, "part.txt"),
 		requestUpload(c, "part.txt", len(payload)))
 	after, err := os.ReadFile(partial)
 	require.NoError(t, err)
@@ -117,10 +123,10 @@ func TestE2E_MissingFiles(t *testing.T) {
 	c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 	name := func(name string) hotline.Field { return hotline.NewField(hotline.FieldFileName, []byte(name)) }
 
-	requireError(t, ErrMsgFileNotFound, c.roundTrip(newReq(hotline.TranGetFileInfo, name("nope"))))
-	requireError(t, ErrMsgFileNotFound, c.roundTrip(newReq(hotline.TranDownloadFile, name("nope"))))
-	requireError(t, ErrMsgFileNotFound, c.roundTrip(newReq(hotline.TranDownloadFile, name("testdir"))))
-	requireError(t, ErrMsgFileNotFound, c.roundTrip(newReq(hotline.TranMakeFileAlias, name("nope"),
+	requireError(t, macText(ErrMsgFileInfoNotFoundTemplate, "nope"), c.roundTrip(newReq(hotline.TranGetFileInfo, name("nope"))))
+	requireError(t, macText(ErrMsgDownloadNotFoundTemplate, "nope"), c.roundTrip(newReq(hotline.TranDownloadFile, name("nope"))))
+	requireError(t, macText(ErrMsgDownloadNotFoundTemplate, "testdir"), c.roundTrip(newReq(hotline.TranDownloadFile, name("testdir"))))
+	requireError(t, macText(ErrMsgAliasNotFoundTemplate, "nope"), c.roundTrip(newReq(hotline.TranMakeFileAlias, name("nope"),
 		hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("testdir")))))
 	_, err := os.Lstat(filepath.Join(s.cfgDir, "Files", "testdir", "nope"))
 	assert.ErrorIs(t, err, os.ErrNotExist, "a refused alias must not be created")
@@ -247,11 +253,11 @@ func TestE2E_MissingNews(t *testing.T) {
 		requireError(t, ErrMsgNewsFolderNotFound, request(hotline.TranGetNewsCatNameList, path))
 	}
 	for _, path := range [][]string{{"Missing"}, {"TestBundle", "Missing"}, {"TestBundle"}} {
-		requireError(t, ErrMsgNewsCategoryNotFound, request(hotline.TranGetNewsArtNameList, path))
+		requireError(t, ErrMsgArticleListNotFound, request(hotline.TranGetNewsArtNameList, path))
 	}
 	id := hotline.NewField(hotline.FieldNewsArtID, u32(1))
-	requireError(t, ErrMsgNewsArticleNotFound, request(hotline.TranGetNewsArtData, []string{"Missing"}, id))
-	requireError(t, ErrMsgNewsArticleNotFound, request(hotline.TranGetNewsArtData, []string{"TestCat"},
+	requireError(t, ErrMsgArticleCategoryNotFound, request(hotline.TranGetNewsArtData, []string{"Missing"}, id))
+	requireError(t, ErrMsgArticleNotFound, request(hotline.TranGetNewsArtData, []string{"TestCat"},
 		hotline.NewField(hotline.FieldNewsArtID, u32(9999))))
 
 	assert.False(t, isError(c.roundTrip(newReq(hotline.TranGetNewsCatNameList))), "the top level always exists")
@@ -374,7 +380,7 @@ func TestE2E_UserIsNotPresentBeforeAgreeing(t *testing.T) {
 	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo, hotline.NewField(hotline.FieldUserIconID, []byte{0, 9}))))
 	toWaiting := hotline.NewField(hotline.FieldUserID, waitingID.Bytes())
 	requireError(t, ErrMsgMessageNotSent, alice.roundTrip(newReq(hotline.TranSendInstantMsg, toWaiting, hotline.NewField(hotline.FieldData, []byte("hi")))))
-	requireError(t, ErrMsgUserNotFound, alice.roundTrip(newReq(hotline.TranInviteNewChat, toWaiting)))
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranInviteNewChat, toWaiting))), "the chat opens without the user")
 	assert.Empty(t, waiting.received())
 	alice.waitFor(hotline.TranNotifyChangeUser) // of her own icon
 
@@ -555,7 +561,7 @@ func TestUnfinishedUploadCanBeRenamedAndMoved(t *testing.T) {
 		// Not while it is arriving, whether alone or in a folder.
 		for _, uploading := range []string{filepath.Join(root, "part.jpg"), root} {
 			end := cc.Server.uploads.begin(uploading)
-			assert.Equal(t, `Cannot change "part.jpg" because it is still being uploaded.`,
+			assert.Equal(t, macText(ErrMsgStillUploadingTemplate, "part.jpg"),
 				string(setInfo(cc, "part.jpg", rename).Field(hotline.FieldError).Data))
 			end()
 		}
@@ -593,7 +599,7 @@ func TestE2E_UploadInProgressCannotBeRenamed(t *testing.T) {
 	require.Eventually(t, func() bool {
 		reply := c.roundTrip(rename)
 		return string(reply.Field(hotline.FieldError).Data) ==
-			`Cannot change "slow.txt" because it is still being uploaded.`
+			macText(ErrMsgStillUploadingTemplate, "slow.txt")
 	}, 5*time.Second, 20*time.Millisecond)
 
 	_, err = conn.Write(payload[len(payload)-5:])
@@ -961,4 +967,119 @@ func TestE2E_DeleteArticleWithReplies(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, list.Articles, "%x", recurse)
 	}
+}
+
+// The texts are the replies of Hotline Server 1.9.1 to the same requests, byte for byte: \xd2 and
+// \xd3 are the curly quotation marks of Mac Roman.
+func TestE2E_OriginalErrorTexts(t *testing.T) {
+	s := startE2EServer(t)
+	admin := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+
+	field := func(kind hotline.FieldType, text string) hotline.Field { return hotline.NewField(kind, []byte(text)) }
+	file := func(name string) hotline.Field { return field(hotline.FieldFileName, name) }
+	in := func(folder string) hotline.Field {
+		return hotline.NewField(hotline.FieldFilePath, encodeFilePath(folder))
+	}
+	to := func(folder string) hotline.Field {
+		return hotline.NewField(hotline.FieldFileNewPath, encodeFilePath(folder))
+	}
+	login := func(name string) hotline.Field {
+		return hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(name)))
+	}
+	news := func(path ...string) hotline.Field {
+		return hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...))
+	}
+	article := hotline.NewField(hotline.FieldNewsArtID, u32(9999))
+	size := hotline.NewField(hotline.FieldTransferSize, u32(10))
+	count := hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 1})
+	nobody := hotline.NewField(hotline.FieldUserID, []byte{3, 231})
+
+	for _, name := range []string{"Loop", "Taken", "drop box"} {
+		require.False(t, isError(admin.roundTrip(newReq(hotline.TranNewFolder, file(name)))))
+	}
+	require.False(t, isError(admin.roundTrip(newReq(hotline.TranNewFolder, file("Taken"), in("Loop")))))
+	require.NoError(t, s.srv.FS.WriteFile(filepath.Join(s.srv.Config.FileRoot, "doc.txt"), []byte("x"), 0644))
+
+	for _, tc := range []struct {
+		name   string
+		kind   hotline.TranType
+		fields []hotline.Field
+		want   string
+	}{
+		{"list a missing folder", hotline.TranGetFileNameList, []hotline.Field{in("nope")}, "Cannot get file list because the specified folder could not be found."},
+		{"info", hotline.TranGetFileInfo, []hotline.Field{file("nope")}, "Cannot get info because there is no file/folder named \xd2nope\xd3."},
+		{"rename", hotline.TranSetFileInfo, []hotline.Field{file("nope"), field(hotline.FieldFileNewName, "x")}, "Cannot set info because there is no file/folder named \xd2nope\xd3."},
+		{"rename onto another", hotline.TranSetFileInfo, []hotline.Field{file("Loop"), field(hotline.FieldFileNewName, "Taken")}, "Cannot set info for \xd2Loop\xd3:\rA file or folder with the specified name already exists.\rID 4/115 [-48]"},
+		{"delete", hotline.TranDeleteFile, []hotline.Field{file("nope")}, "Cannot delete \xd2nope\xd3 because it does not exist or cannot be found."},
+		{"move", hotline.TranMoveFile, []hotline.Field{file("nope"), to("Loop")}, "Cannot move because there is no file/folder named \xd2nope\xd3."},
+		{"move to a missing folder", hotline.TranMoveFile, []hotline.Field{file("Taken"), to("nope")}, "Cannot move \xd2Taken\xd3 because the destination folder could not be found."},
+		{"move onto another", hotline.TranMoveFile, []hotline.Field{file("Taken"), to("Loop")}, "Cannot move \xd2Taken\xd3 because there is already a file/folder in the destination folder with the same name."},
+		{"move into itself", hotline.TranMoveFile, []hotline.Field{file("Loop"), to("Loop")}, "Cannot move \xd2Loop\xd3 into itself or into a subfolder of itself."},
+		{"move into its subfolder", hotline.TranMoveFile, []hotline.Field{file("Loop"), to("Loop/Taken")}, "Cannot move \xd2Loop\xd3 into itself or into a subfolder of itself."},
+		{"new folder with a taken name", hotline.TranNewFolder, []hotline.Field{file("Taken")}, "Cannot create folder \xd2Taken\xd3 because there is already a file or folder with that name."},
+		{"new folder without a name", hotline.TranNewFolder, []hotline.Field{file("")}, "Cannot create folder \xd2\xd3 because there is already a file or folder with that name."},
+		{"new folder in a missing folder", hotline.TranNewFolder, []hotline.Field{file("x"), in("nope")}, "Cannot create folder \xd2x\xd3 because the enclosing folder could not be found."},
+		{"alias of a missing file", hotline.TranMakeFileAlias, []hotline.Field{file("nope"), to("Loop")}, "Cannot make alias because there is no file/folder named \xd2nope\xd3."},
+		{"alias onto another", hotline.TranMakeFileAlias, []hotline.Field{file("Taken"), to("Loop")}, "Cannot make alias of \xd2Taken\xd3 because there is already a file/folder in the destination folder with the same name."},
+		{"download", hotline.TranDownloadFile, []hotline.Field{file("nope")}, "Cannot download because there is no file named \xd2nope\xd3."},
+		{"download a folder", hotline.TranDownloadFldr, []hotline.Field{file("nope")}, "Cannot download because there is no folder named \xd2nope\xd3."},
+		{"download a file as a folder", hotline.TranDownloadFldr, []hotline.Field{file("doc.txt")}, "Cannot download because there is no folder named \xd2doc.txt\xd3."},
+		{"upload over another", hotline.TranUploadFile, []hotline.Field{file("doc.txt"), size}, "Cannot accept upload because there is already a file named \xd2doc.txt\xd3. Try choosing a different name."},
+		{"resume a whole file", hotline.TranUploadFile, []hotline.Field{file("doc.txt"), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2})}, "Cannot resume upload of the file \xd2doc.txt\xd3 because it is already fully transfered."},
+		{"upload to a missing folder", hotline.TranUploadFile, []hotline.Field{file("x"), in("nope"), size}, "Cannot accept upload of the file \xd2x\xd3 because the specified folder could not be found."},
+		{"upload a folder to a missing folder", hotline.TranUploadFldr, []hotline.Field{file("x"), in("nope"), size, count}, "Cannot accept upload of the folder \xd2x\xd3 because the specified folder could not be found."},
+		{"open an account", hotline.TranGetUser, []hotline.Field{field(hotline.FieldUserLogin, "nope")}, "No account with login \xd2nope\xd3."},
+		{"modify an account", hotline.TranSetUser, []hotline.Field{login("nope")}, "No account with login \xd2nope\xd3."},
+		{"delete an account", hotline.TranDeleteUser, []hotline.Field{login("nope")}, "No account with login \xd2nope\xd3."},
+		{"create a taken account", hotline.TranNewUser, []hotline.Field{login("guest")}, "Cannot create account \xd2guest\xd3 because there is already an account with that login."},
+		{"create an account without a login", hotline.TranNewUser, []hotline.Field{login("")}, "Cannot create account \xd2\xd3 because there is already an account with that login."},
+		{"client info", hotline.TranGetClientInfoText, []hotline.Field{nobody}, "Cannot get info for the specified client because it does not exist."},
+		{"bundle with a taken name", hotline.TranNewNewsFldr, []hotline.Field{file("TestBundle")}, "Cannot create news bundle \xd2TestBundle\xd3 because there is already an item or bundle with that name."},
+		{"bundle in a category", hotline.TranNewNewsFldr, []hotline.Field{file("x"), news("TestCat")}, "Cannot create news bundle \xd2x\xd3 because the enclosing bundle could not be found."},
+		{"category with a taken name", hotline.TranNewNewsCat, []hotline.Field{field(hotline.FieldNewsCatName, "TestCat")}, "Cannot create news category \xd2TestCat\xd3 because there is already an item or bundle with that name."},
+		{"category in a missing bundle", hotline.TranNewNewsCat, []hotline.Field{field(hotline.FieldNewsCatName, "x"), news("nope")}, "Cannot create news category \xd2x\xd3 because the enclosing bundle could not be found."},
+		{"delete a missing item", hotline.TranDelNewsItem, []hotline.Field{news("nope")}, "Cannot delete news item because it could not be found."},
+		{"delete a missing article", hotline.TranDelNewsArt, []hotline.Field{news("TestCat"), article}, "Cannot delete article because an invalid category or item was specified."},
+		{"delete an article in a bundle", hotline.TranDelNewsArt, []hotline.Field{news("TestBundle"), article}, "Cannot delete article because the specified category could not be found."},
+		{"read a missing article", hotline.TranGetNewsArtData, []hotline.Field{news("TestCat"), article}, "Cannot get article data because an invalid category was specified."},
+		{"post in a missing category", hotline.TranPostNewsArt, []hotline.Field{news("nope"), hotline.NewField(hotline.FieldNewsArtID, u32(0))}, "Cannot post article because the specified category could not be found."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireError(t, tc.want, admin.roundTrip(newReq(tc.kind, tc.fields...)))
+		})
+	}
+
+	t.Run("a user who is gone", func(t *testing.T) {
+		assert.False(t, isError(admin.roundTrip(newReq(hotline.TranDisconnectUser, nobody))))
+		assert.False(t, isError(admin.roundTrip(newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, []byte{1, 2, 3})))))
+		chat := admin.roundTrip(newReq(hotline.TranInviteNewChat, nobody))
+		require.False(t, isError(chat))
+		assert.Len(t, chat.Field(hotline.FieldChatID).Data, 4)
+	})
+
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("powerless", "x", "", hotline.AccessBitmap{})))
+	zed := connectE2ENamed(t, s.addr, "zed", "powerless", "")
+	for kind, want := range map[hotline.TranType]string{
+		hotline.TranInviteNewChat:     "You are not allowed to create a new chat.",
+		hotline.TranGetClientInfoText: "You are not allowed to get client information.",
+		hotline.TranUserBroadcast:     "You are not allowed to broadcast.",
+		hotline.TranGetMsgs:           "You are not allowed to read news from the message board.",
+		hotline.TranOldPostNews:       "You are not allowed to post news to the message board.",
+		hotline.TranGetUser:           "You are not allowed to get account information.",
+		hotline.TranListUsers:         "You are not allowed to administer accounts.",
+		hotline.TranSetUser:           "You are not allowed to modify account information.",
+		hotline.TranUpdateUser:        "You are not allowed to modify account information.",
+		hotline.TranGetNewsArtData:    "You are not allowed to read articles.",
+		hotline.TranPostNewsArt:       "You are not allowed to post articles.",
+		hotline.TranDelNewsArt:        "You are not allowed to delete articles.",
+		hotline.TranNewNewsFldr:       "You are not allowed to create news bundles.",
+	} {
+		requireError(t, want, zed.roundTrip(newReq(kind)))
+	}
+	requireError(t, "You are not allowed to delete news bundles.", zed.roundTrip(newReq(hotline.TranDelNewsItem, news("TestBundle"))))
+	requireError(t, "Cannot delete news item because it could not be found.", zed.roundTrip(newReq(hotline.TranDelNewsItem, news("nope"))))
+	requireError(t, "You are not allowed set comments for files.",
+		zed.roundTrip(newReq(hotline.TranSetFileInfo, file("doc.txt"), field(hotline.FieldFileComment, "x"))))
+	requireError(t, "You are not allowed to rename drop boxes.",
+		zed.roundTrip(newReq(hotline.TranSetFileInfo, file("drop box"), field(hotline.FieldFileNewName, "x"))))
 }

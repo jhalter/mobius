@@ -54,16 +54,17 @@ func TestDropBoxReadPermissions(t *testing.T) {
 		handler HandlerFunc
 		kind    hotline.TranType
 		fields  []hotline.Field
+		want    string
 	}{
-		{"list", HandleGetFileNameList, hotline.TranGetFileNameList, []hotline.Field{box}},
-		{"nested list", HandleGetFileNameList, hotline.TranGetFileNameList, []hotline.Field{nested}},
-		{"metadata", HandleGetFileInfo, hotline.TranGetFileInfo, []hotline.Field{nested, doc}},
-		{"file", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{box, doc}},
-		{"nested file", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc}},
-		{"preview", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc, hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2})}},
-		{"resume", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc, hotline.NewField(hotline.FieldFileResumeData, resume)}},
-		{"folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{parent, hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX"))}},
-		{"nested folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{box, hotline.NewField(hotline.FieldFileName, []byte("private"))}},
+		{"list", HandleGetFileNameList, hotline.TranGetFileNameList, []hotline.Field{box}, ""},
+		{"nested list", HandleGetFileNameList, hotline.TranGetFileNameList, []hotline.Field{nested}, ""},
+		{"metadata", HandleGetFileInfo, hotline.TranGetFileInfo, []hotline.Field{nested, doc}, ErrMsgNotAllowedViewDropBoxes},
+		{"file", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{box, doc}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
+		{"nested file", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
+		{"preview", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc, hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2})}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
+		{"resume", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc, hotline.NewField(hotline.FieldFileResumeData, resume)}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
+		{"folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{parent, hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX"))}, macText(ErrMsgDownloadFldrDropBoxTemplate, "Team DROP BOX")},
+		{"nested folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{box, hotline.NewField(hotline.FieldFileName, []byte("private"))}, macText(ErrMsgDownloadFldrDropBoxTemplate, "private")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := dropBoxClient(t)
@@ -76,7 +77,7 @@ func TestDropBoxReadPermissions(t *testing.T) {
 				require.Empty(t, reply[0].Fields)
 			} else {
 				require.NotZero(t, reply[0].ErrorCode)
-				require.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply[0].Field(hotline.FieldError).Data))
+				require.Equal(t, tc.want, string(reply[0].Field(hotline.FieldError).Data))
 			}
 			require.Empty(t, reply[0].Field(hotline.FieldRefNum).Data)
 			require.Empty(t, cc.ClientFileTransferMgr.Get(FileDownload))
@@ -175,7 +176,11 @@ func TestDropBoxChangesRequireViewPermission(t *testing.T) {
 			require.NotEmpty(t, res)
 			reply := res[len(res)-1]
 			require.NotZero(t, reply.ErrorCode)
-			require.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply.Field(hotline.FieldError).Data))
+			want := ErrMsgNotAllowedViewDropBoxes
+			if tc.name == "rename the Drop Box" {
+				want = ErrMsgNotAllowedRenameDropBoxes
+			}
+			require.Equal(t, want, string(reply.Field(hotline.FieldError).Data))
 
 			for _, name := range []string{"Files/Public/Team DROP BOX/doc.txt", "Files/Public/Team DROP BOX/private/doc.txt"} {
 				data, err := cc.Server.FS.ReadFile(name)

@@ -1,7 +1,7 @@
 package mobius
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"time"
 
@@ -29,7 +29,7 @@ func HandleSetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	account := cc.Server.AccountManager.Get(login)
 	if account == nil {
-		return cc.NewErrReply(t, ErrMsgAccountNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgAccountNotFoundTemplate, login))
 	}
 	if !holdsAll(cc, account.Access) {
 		return cc.NewErrReply(t, ErrMsgAccountMorePriv)
@@ -56,7 +56,7 @@ func HandleSetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	err := cc.Server.AccountManager.Update(*account, account.Login)
 	if err != nil {
 		cc.Logger.Error("Error updating account", "err", err)
-		return cc.NewErrReply(t, accountUpdateErrMsg(err, account.Login))
+		return cc.NewErrReply(t, cc.accountUpdateErrMsg(err, account.Login))
 	}
 
 	updateAccountSessions(cc, login, *account)
@@ -113,19 +113,20 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 //   - 110 User access    User access privileges bitmap
 func HandleGetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenUser) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedViewAccounts)
+		return cc.NewErrReply(t, ErrMsgNotAllowedGetAccount)
 	}
 
-	account := cc.Server.AccountManager.Get(string(t.Field(hotline.FieldUserLogin).Data))
+	login := string(t.Field(hotline.FieldUserLogin).Data)
+	account := cc.Server.AccountManager.Get(login)
 	if account == nil {
-		return cc.NewErrReply(t, ErrMsgAccountNotExist)
+		return cc.NewErrReply(t, cc.errText(ErrMsgAccountNotFoundTemplate, login))
 	}
 
 	// Never send the stored hash: it is crackable offline, and a client that sends the
 	// field back unchanged in SetUser would have the hash itself become the password.
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldUserName, []byte(account.Name)),
-		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate(t.Field(hotline.FieldUserLogin).Data)),
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))),
 	}
 	if account.HasPassword() {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte(passwordPlaceholder)))
@@ -144,7 +145,7 @@ func HandleGetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 //   - 101 Data  Repeated - Serialized account data for each user
 func HandleListUsers(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenUser) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedViewAccounts)
+		return cc.NewErrReply(t, ErrMsgNotAllowedAdministerAccounts)
 	}
 
 	var userFields []hotline.Field
@@ -186,18 +187,24 @@ func HandleListUsers(cc *ClientConn, t *Transaction) (res []Transaction) {
 // Fields used in the reply:
 // None
 func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
+	// As in the original server, a client with some of these permissions is told which one is
+	// missing for the change it asks for.
+	if !cc.Authorize(hotline.AccessCreateUser) && !cc.Authorize(hotline.AccessDeleteUser) && !cc.Authorize(hotline.AccessModifyUser) {
+		return cc.NewErrReply(t, ErrMsgNotAllowedModifyAccounts)
+	}
+
 	for _, field := range t.Fields {
 		subFields, err := hotline.UnmarshalFields(field.Data)
 		if err != nil {
 			cc.Logger.Error("update user: parse sub-fields", "err", err)
-			return cc.NewErrReply(t, ErrMsgUpdateAccount)
+			return cc.NewErrReply(t, ErrMsgSaveAccounts)
 		}
 
 		// A single FieldData subfield identifies a delete operation.
 		deleteLogin := findField(hotline.FieldData, subFields)
 		if len(subFields) == 1 && deleteLogin != nil {
 			if len(deleteLogin.Data) == 0 {
-				return cc.NewErrReply(t, ErrMsgUpdateAccount)
+				return cc.NewErrReply(t, ErrMsgSaveAccounts)
 			}
 			if !cc.Authorize(hotline.AccessDeleteUser) {
 				return cc.NewErrReply(t, ErrMsgNotAllowedDeleteAccounts)
@@ -209,7 +216,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			target := cc.Server.AccountManager.Get(login)
 			if target == nil {
-				return cc.NewErrReply(t, ErrMsgAccountNotFound)
+				return cc.NewErrReply(t, ErrMsgSaveAccounts)
 			}
 			if !holdsAll(cc, target.Access) {
 				return cc.NewErrReply(t, ErrMsgAccountMorePriv)
@@ -217,7 +224,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			if err := cc.Server.AccountManager.Delete(login); err != nil {
 				cc.Logger.Error("Error deleting account", "err", err)
-				return cc.NewErrReply(t, ErrMsgDeleteAccount)
+				return cc.NewErrReply(t, ErrMsgSaveAccounts)
 			}
 
 			for _, client := range cc.Server.ClientMgr.List() {
@@ -244,13 +251,13 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		// Validate required and fixed-width subfields before changing an account.
 		loginField := findField(hotline.FieldUserLogin, subFields)
 		if loginField == nil || len(loginField.Data) == 0 {
-			return cc.NewErrReply(t, ErrMsgUpdateAccount)
+			return cc.NewErrReply(t, ErrMsgSaveAccounts)
 		}
 		nameField := findField(hotline.FieldUserName, subFields)
 		passwordField := findField(hotline.FieldUserPassword, subFields)
 		accessField := findField(hotline.FieldUserAccess, subFields)
 		if accessField != nil && len(accessField.Data) != len(hotline.AccessBitmap{}) {
-			return cc.NewErrReply(t, ErrMsgUpdateAccount)
+			return cc.NewErrReply(t, ErrMsgSaveAccounts)
 		}
 
 		// login of the account to update
@@ -327,7 +334,10 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			if err != nil {
 				cc.Logger.Error("update user: update account", "err", err)
-				return cc.NewErrReply(t, accountUpdateErrMsg(err, userLogin))
+				if errors.Is(err, ErrInvalidLogin) {
+					return cc.NewErrReply(t, ErrMsgInvalidLogin)
+				}
+				return cc.NewErrReply(t, ErrMsgSaveAccounts)
 			}
 			acc.Login = userLogin
 			updateAccountSessions(cc, accountToUpdate, *acc)
@@ -339,7 +349,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 			cc.Logger.Info("CreateUser", "login", userLogin)
 
 			if err := ValidateLogin(userLogin); err != nil {
-				return cc.NewErrReply(t, ErrMsgInvalidLogin)
+				return cc.NewErrReply(t, cc.accountCreateErrMsg(err, userLogin))
 			}
 
 			var newAccess hotline.AccessBitmap
@@ -368,7 +378,8 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			err := cc.Server.AccountManager.Create(*account)
 			if err != nil {
-				return cc.NewErrReply(t, ErrMsgAccountExists)
+				cc.Logger.Error("Error creating account", "err", err)
+				return cc.NewErrReply(t, cc.accountCreateErrMsg(err, userLogin))
 			}
 		}
 	}
@@ -394,11 +405,11 @@ func HandleNewUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// If the account already exists, reply with an error.
 	if account := cc.Server.AccountManager.Get(login); account != nil {
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgAccountExistsTemplate, login))
+		return cc.NewErrReply(t, cc.accountCreateErrMsg(ErrAccountExists, login))
 	}
 
 	if err := ValidateLogin(login); err != nil {
-		return cc.NewErrReply(t, ErrMsgInvalidLogin)
+		return cc.NewErrReply(t, cc.accountCreateErrMsg(err, login))
 	}
 
 	var newAccess hotline.AccessBitmap
@@ -413,7 +424,8 @@ func HandleNewUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	err := cc.Server.AccountManager.Create(*account)
 	if err != nil {
-		return cc.NewErrReply(t, ErrMsgAccountExists)
+		cc.Logger.Error("Error creating account", "err", err)
+		return cc.NewErrReply(t, cc.accountCreateErrMsg(err, login))
 	}
 
 	return append(res, cc.NewReply(t))
@@ -434,7 +446,7 @@ func HandleDeleteUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	target := cc.Server.AccountManager.Get(login)
 	if target == nil {
-		return cc.NewErrReply(t, ErrMsgAccountNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgAccountNotFoundTemplate, login))
 	}
 	if !holdsAll(cc, target.Access) {
 		return cc.NewErrReply(t, ErrMsgAccountMorePriv)
@@ -442,7 +454,7 @@ func HandleDeleteUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	if err := cc.Server.AccountManager.Delete(login); err != nil {
 		cc.Logger.Error("Error deleting account", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteAccount)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteAccountTemplate, login, failureReason(err)))
 	}
 
 	for _, client := range cc.Server.ClientMgr.List() {

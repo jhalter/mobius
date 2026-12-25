@@ -34,7 +34,7 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 	refused := func(t *testing.T, reply hotline.Transaction) {
 		t.Helper()
 		require.True(t, isError(reply))
-		assert.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply.Field(hotline.FieldError).Data))
+		assert.Contains(t, []string{ErrMsgNotAllowedViewDropBoxes, ErrMsgNotAllowedRenameDropBoxes}, string(reply.Field(hotline.FieldError).Data))
 	}
 
 	t.Run("rename the Drop Box", func(t *testing.T) {

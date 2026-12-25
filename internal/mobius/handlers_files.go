@@ -35,7 +35,7 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("get file info: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 
 	fw, err := NewFile(cc.ReadFileStore(), fullFilePath, 0)
@@ -44,16 +44,16 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if err != nil {
 		cc.Logger.Error("get file info: open file", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 	if _, err := fw.DataFile(); err != nil {
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 
 	encodedName, err := encodeName(cc.TextEncoder(), fw.Name)
 	if err != nil {
 		cc.Logger.Error("get file info: encode name", "err", err)
-		return cc.NewErrReply(t, ErrMsgGetFileInfo)
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 
 	fw.markIncomplete()
@@ -106,12 +106,22 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	filePath := t.Field(hotline.FieldFilePath).Data
 	fileNewName := t.Field(hotline.FieldFileNewName).Data
 
+	notFound := func() []Transaction {
+		return cc.NewErrReply(t, cc.errText(ErrMsgSetFileInfoNotFoundTemplate, string(fileName)))
+	}
+	failed := func(err error) []Transaction {
+		return cc.NewErrReply(t, cc.errText(ErrMsgSetFileInfoTemplate, string(fileName), failureReason(err)))
+	}
+
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("set file info: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return notFound()
 	}
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
+		if fileNewName != nil && isDropBox(string(fileName)) {
+			return cc.NewErrReply(t, ErrMsgNotAllowedRenameDropBoxes)
+		}
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
 
@@ -122,10 +132,10 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if err != nil {
 		cc.Logger.Error("set file info: stat file", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return notFound()
 	}
 	if partial && cc.Server.uploads.active(fullFilePath) {
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgStillUploadingTemplate, string(fileName)))
+		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, string(fileName)))
 	}
 
 	var decodedNewName, fullNewFilePath string
@@ -135,12 +145,12 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		decodedNewName, err = decodeName(cc.TextDecoder(), fileNewName)
 		if err != nil {
 			cc.Logger.Error("set file info: decode new name", "err", err)
-			return cc.NewErrReply(t, ErrMsgRenameFile)
+			return failed(err)
 		}
 		fullNewFilePath, err = ReadPath(cc.FileRoot(), filePath, fileNewName, cc.TextDecoder())
 		if err != nil {
 			cc.Logger.Error("set file info: read new name path", "err", err)
-			return cc.NewErrReply(t, ErrMsgRenameFile)
+			return failed(err)
 		}
 		switch mode := fi.Mode(); {
 		case mode.IsDir():
@@ -156,14 +166,10 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		// unchanged name is a no-op, including when accompanying a comment edit.
 		if fullNewFilePath != fullFilePath {
 			if err := checkFileDestination(cc.Server.FS, path.Dir(fullNewFilePath), decodedNewName); err != nil {
-				if errors.Is(err, os.ErrExist) {
-					return cc.NewErrReply(t, fmt.Sprintf(ErrMsgRenameConflictTemplate, string(fileNewName)))
+				if !errors.Is(err, os.ErrExist) {
+					cc.Logger.Error("set file info: check destination", "err", err)
 				}
-				cc.Logger.Error("set file info: check destination", "err", err)
-				if fi.IsDir() {
-					return cc.NewErrReply(t, ErrMsgRenameFolder)
-				}
-				return cc.NewErrReply(t, ErrMsgRenameFile)
+				return failed(err)
 			}
 		}
 	}
@@ -171,7 +177,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
 	if err != nil {
 		cc.Logger.Error("set file info: open file", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return notFound()
 	}
 	if t.Field(hotline.FieldFileComment).Data != nil {
 		switch mode := fi.Mode(); {
@@ -190,36 +196,27 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 		if err := hlFile.Ffo.Info.SetComment(t.Field(hotline.FieldFileComment).Data); err != nil {
 			cc.Logger.Error("set file info: set comment", "err", err)
-			return cc.NewErrReply(t, ErrMsgSetFileInfo)
+			return failed(err)
 		}
 		w, err := hlFile.InfoForkWriter()
 		if err != nil {
 			cc.Logger.Error("set file info: open info fork writer", "err", err)
-			return cc.NewErrReply(t, ErrMsgSetFileInfo)
+			return failed(err)
 		}
 		_, err = writeBinary(w, hlFile.Ffo.Info)
 		// Close commits buffered writes and completes object-store uploads before any rename.
 		if err = errors.Join(err, w.Close()); err != nil {
 			cc.Logger.Error("set file info: write info fork", "err", err)
-			return cc.NewErrReply(t, ErrMsgSetFileInfo)
+			return failed(err)
 		}
 	}
 
 	if fileNewName != nil && fullNewFilePath != fullFilePath {
-		notFound, failed := ErrMsgCannotRenameFileNotFound, ErrMsgRenameFile
-		if fi.IsDir() {
-			notFound, failed = ErrMsgCannotRenameFolderNotFound, ErrMsgRenameFolder
-		}
-
 		// Move takes the comment along, which a folder keeps beside it as a file does.
 		hlFile.Name = decodedNewName
-		err := hlFile.Move(path.Dir(fullNewFilePath))
-		if os.IsNotExist(err) {
-			return cc.NewErrReply(t, fmt.Sprintf(notFound, string(fileName)))
-		}
-		if err != nil {
+		if err := hlFile.Move(path.Dir(fullNewFilePath)); err != nil {
 			cc.Logger.Error("set file info: rename", "err", err)
-			return cc.NewErrReply(t, failed)
+			return failed(err)
 		}
 	}
 
@@ -243,7 +240,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("delete file: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
 	}
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
@@ -252,12 +249,12 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
 	if err != nil {
 		cc.Logger.Error("delete file: open file", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
 	}
 
 	fi, err := hlFile.DataFile()
 	if err != nil {
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgCannotDeleteFileNotFound, string(fileName)))
+		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
 	}
 
 	switch mode := fi.Mode(); {
@@ -273,7 +270,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	if err := hlFile.Delete(); err != nil {
 		cc.Logger.Error("delete file: delete", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteFile)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileTemplate, string(fileName), failureReason(err)))
 	}
 
 	res = append(res, cc.NewReply(t))
@@ -294,7 +291,7 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	filePath, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("move file: read source path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveNotFoundTemplate, fileName))
 	}
 	if err := cc.CheckDropBoxChange(filePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
@@ -303,7 +300,7 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fileNewPath, err := ReadPath(cc.FileRoot(), t.Field(hotline.FieldFileNewPath).Data, nil, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("move file: read destination path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveFolderNotFoundTemplate, fileName))
 	}
 
 	cc.Logger.Info("Move file", "src", filePath+"/"+fileName, "dst", fileNewPath+"/"+fileName)
@@ -311,12 +308,12 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	hlFile, err := NewFile(cc.Server.FS, filePath, 0)
 	if err != nil {
 		cc.Logger.Error("move file: open file", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveNotFoundTemplate, fileName))
 	}
 
 	fi, err := hlFile.DataFile()
 	if err != nil {
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgCannotDeleteFileNotFound, fileName))
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveNotFoundTemplate, fileName))
 	}
 	switch mode := fi.Mode(); {
 	case mode.IsDir():
@@ -329,21 +326,26 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 	}
 	if _, err := cc.Server.FS.Stat(filePath); errors.Is(err, os.ErrNotExist) && cc.Server.uploads.active(filePath) {
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgStillUploadingTemplate, fileName))
+		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, fileName))
+	}
+	if fi.IsDir() && (fileNewPath == filePath || strings.HasPrefix(fileNewPath, filePath+"/")) {
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveIntoItselfTemplate, fileName))
 	}
 	if err := checkFileDestination(cc.Server.FS, fileNewPath, hlFile.Name); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgMoveConflictTemplate, fileName))
+			return cc.NewErrReply(t, cc.errText(ErrMsgMoveConflictTemplate, fileName))
 		}
 		cc.Logger.Error("move file: check destination", "err", err)
-		return cc.NewErrReply(t, ErrMsgMoveFile)
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveTemplate, fileName, failureReason(err)))
 	}
 
 	if err := hlFile.Move(fileNewPath); err != nil {
 		cc.Logger.Error("move file: move", "err", err)
-		return cc.NewErrReply(t, ErrMsgMoveFile)
+		if errors.Is(err, os.ErrNotExist) { // The item itself was found above.
+			return cc.NewErrReply(t, cc.errText(ErrMsgMoveFolderNotFoundTemplate, fileName))
+		}
+		return cc.NewErrReply(t, cc.errText(ErrMsgMoveTemplate, fileName, failureReason(err)))
 	}
-	// TODO: handle other possible errors; e.g. file delete fails due to permission issue
 
 	res = append(res, cc.NewReply(t))
 	return res
@@ -390,23 +392,31 @@ func HandleNewFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessCreateFolder) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateFolders)
 	}
+
+	// As in the original server, an empty name counts as one that is taken.
+	folderName := string(t.Field(hotline.FieldFileName).Data)
+	if folderName == "" {
+		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderConflictTemplate, folderName))
+	}
+
 	newFolderPath, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("new folder: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgCreateFolder)
+		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderTemplate, folderName, failureReason(err)))
 	}
-	folderName := path.Base(newFolderPath)
 
 	// TODO: check path and folder Name lengths
 
 	if _, err := cc.Server.FS.Stat(newFolderPath); !os.IsNotExist(err) {
-		msg := fmt.Sprintf(ErrMsgFolderCreateConflictTemplate, folderName)
-		return cc.NewErrReply(t, msg)
+		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderConflictTemplate, folderName))
 	}
 
 	if err := cc.Server.FS.Mkdir(newFolderPath, 0777); err != nil {
-		msg := fmt.Sprintf(ErrMsgFolderCreateErrorTemplate, folderName)
-		return cc.NewErrReply(t, msg)
+		cc.Logger.Error("new folder: create", "err", err)
+		if errors.Is(err, os.ErrNotExist) {
+			return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderNotFoundTemplate, folderName))
+		}
+		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderTemplate, folderName, failureReason(err)))
 	}
 
 	return append(res, cc.NewReply(t))
@@ -428,7 +438,7 @@ func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	)
 	if err != nil {
 		cc.Logger.Error("error reading file path", "err", err)
-		return cc.NewErrReply(t, "Cannot get file list.")
+		return cc.NewErrReply(t, ErrMsgFileListNotFound)
 	}
 
 	fileNames, err := GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.liveConfig().IgnoreFiles, cc.TextEncoder(), cc.Logger)
@@ -439,7 +449,7 @@ func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if err != nil {
 		cc.Logger.Error("error getting file name list", "err", err)
-		return cc.NewErrReply(t, "Cannot get file list.")
+		return cc.NewErrReply(t, ErrMsgFileListNotFound)
 	}
 
 	res = append(res, cc.NewReply(t, fileNames...))
@@ -480,7 +490,7 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("make alias: read source path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgAliasNotFoundTemplate, string(fileName)))
 	}
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
@@ -488,17 +498,25 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	if _, err := cc.Server.FS.Stat(fullFilePath); err != nil {
 		cc.Logger.Error("make alias: stat source", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgAliasNotFoundTemplate, string(fileName)))
 	}
 
 	fullNewFilePath, err := ReadItemPath(cc.FileRoot(), fileNewPath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("make alias: read destination path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgAliasFolderNotFoundTemplate, string(fileName)))
 	}
 
 	if err := cc.Server.FS.Symlink(fullFilePath, fullNewFilePath); err != nil {
-		return cc.NewErrReply(t, ErrMsgCreateAlias)
+		cc.Logger.Error("make alias: create", "err", err)
+		switch {
+		case errors.Is(err, os.ErrExist):
+			return cc.NewErrReply(t, cc.errText(ErrMsgAliasConflictTemplate, string(fileName)))
+		case errors.Is(err, os.ErrNotExist):
+			return cc.NewErrReply(t, cc.errText(ErrMsgAliasFolderNotFoundTemplate, string(fileName)))
+		default:
+			return cc.NewErrReply(t, cc.errText(ErrMsgAliasTemplate, string(fileName), failureReason(err)))
+		}
 	}
 
 	res = append(res, cc.NewReply(t))

@@ -1,10 +1,7 @@
 package mobius
 
 import (
-	"context"
 	"time"
-
-	"github.com/jhalter/hotline"
 )
 
 const (
@@ -46,9 +43,9 @@ func (f *floodCounter) exceeded(now time.Time) bool {
 	return f.count > f.limit
 }
 
-// banForFlooding temporarily bans cc's address and tells the user so. The caller then ends the
-// session.
-func (s *Server) banForFlooding(ctx context.Context, cc *ClientConn, limit int) {
+// banForFlooding temporarily bans cc's address. The caller then ends the session. As in the original
+// server, the user is told of the ban only at the next login.
+func (s *Server) banForFlooding(cc *ClientConn, limit int) {
 	cc.Logger.Warn("Banning client for flooding", "name", string(cc.GetUserName()),
 		"limit_per_minute", limit, "ban_duration", BanDuration)
 
@@ -61,15 +58,5 @@ func (s *Server) banForFlooding(ctx context.Context, cc *ClientConn, limit int) 
 				cc.Logger.Error("Error saving ban", "err", err)
 			}
 		}
-	}
-
-	cc.Send(NewTransaction(hotline.TranServerMsg, cc.ID,
-		hotline.NewField(hotline.FieldData, []byte(ErrMsgFloodBan)),
-		hotline.NewField(hotline.FieldChatOptions, []byte{0, 0}),
-	))
-	// Ending the session closes the connection, so give the message time to be written.
-	select {
-	case <-ctx.Done():
-	case <-time.After(time.Second):
 	}
 }

@@ -144,7 +144,8 @@ func newRenameTestClient(t *testing.T, root, encoding string) *ClientConn {
 }
 
 func TestHandleSetFileInfoRenameDestination(t *testing.T) {
-	const conflict = "Cannot rename to \"renamé\" because there is already a file/folder in the destination folder with the same name."
+	const conflict = "Cannot set info for “source”:\rA file or folder with the specified name already exists.\rID 4/115 [-48]"
+	const denied = "Cannot set info for “source”:\rUser does not have permission to change the specified file or folder.\rID 4/118"
 	for _, tt := range []struct {
 		name        string
 		isDir       bool
@@ -171,11 +172,11 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 		{name: "broken partial alias", entry: "%s.incomplete", alias: true, wantError: conflict},
 		{name: "broken resource alias", entry: RsrcForkNameTemplate, alias: true, wantError: conflict},
 		{name: "broken info alias", entry: InfoForkNameTemplate, alias: true, wantError: conflict},
-		{name: "destination permission error", lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
-		{name: "destination storage error", lookupErr: errors.New("storage unavailable"), wantError: ErrMsgRenameFile},
-		{name: "folder lookup error", isDir: true, lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFolder},
-		{name: "fork lookup error", entry: InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
-		{name: "alias lookup error", readLinkErr: fs.ErrPermission, wantError: ErrMsgRenameFile},
+		{name: "destination permission error", lookupErr: fs.ErrPermission, wantError: denied},
+		{name: "destination storage error", lookupErr: errors.New("storage unavailable"), wantError: "Cannot set info for “source”:\rAn unknown file system error has occured.\rID 4/100"},
+		{name: "folder lookup error", isDir: true, lookupErr: fs.ErrPermission, wantError: denied},
+		{name: "fork lookup error", entry: InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: denied},
+		{name: "alias lookup error", readLinkErr: fs.ErrPermission, wantError: denied},
 		{name: "file permission denied", destination: "file", denied: true, wantError: ErrMsgNotAllowedRenameFiles},
 		{name: "folder permission denied", isDir: true, destination: "folder", denied: true, wantError: ErrMsgNotAllowedRenameFolders},
 		{name: "backend without aliases", readLinkErr: &fs.PathError{Op: "readlink", Err: errors.ErrUnsupported}},

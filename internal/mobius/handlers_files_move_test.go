@@ -14,8 +14,9 @@ import (
 )
 
 func TestHandleMoveFileDestination(t *testing.T) {
-	const conflict = "Cannot move \"Ambrosia Software\" because there is already a file/folder in the destination folder with the same name."
-	const encodedConflict = "Cannot move \"Café\" because there is already a file/folder in the destination folder with the same name."
+	const conflict = "Cannot move “Ambrosia Software” because there is already a file/folder in the destination folder with the same name."
+	const encodedConflict = "Cannot move “Café” because there is already a file/folder in the destination folder with the same name."
+	const denied = "Cannot move “Ambrosia Software”:\rUser does not have permission to change the specified file or folder.\rID 4/118"
 	tests := []struct {
 		name        string
 		isDir       bool
@@ -39,8 +40,8 @@ func TestHandleMoveFileDestination(t *testing.T) {
 		{name: "folder into current folder", isDir: true, destination: "same", wantError: conflict},
 		{name: "successful file move"},
 		{name: "successful folder move", isDir: true},
-		{name: "destination permission error", lookupErr: fs.ErrPermission, wantError: ErrMsgMoveFile},
-		{name: "destination storage error", lookupErr: errors.New("storage unavailable"), wantError: ErrMsgMoveFile},
+		{name: "destination permission error", lookupErr: fs.ErrPermission, wantError: denied},
+		{name: "destination storage error", lookupErr: errors.New("storage unavailable"), wantError: "Cannot move “Ambrosia Software”:\rAn unknown file system error has occured.\rID 4/100"},
 		{name: "file permission denied before conflict check", destination: "file", denied: true, wantError: ErrMsgNotAllowedMoveFiles},
 		{name: "folder permission denied before conflict check", isDir: true, destination: "folder", denied: true, wantError: ErrMsgNotAllowedMoveFolders},
 		{name: "Mac Roman filename conflict", fileName: "Café", destination: "file", wantError: encodedConflict},
@@ -56,8 +57,8 @@ func TestHandleMoveFileDestination(t *testing.T) {
 		{name: "broken partial alias", destination: "entry", entryName: "%s.incomplete", alias: true, wantError: conflict},
 		{name: "broken resource alias", destination: "entry", entryName: RsrcForkNameTemplate, alias: true, wantError: conflict},
 		{name: "broken info alias", destination: "entry", entryName: InfoForkNameTemplate, alias: true, wantError: conflict},
-		{name: "fork lookup error", lookupEntry: InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: ErrMsgMoveFile},
-		{name: "alias lookup error", readLinkErr: fs.ErrPermission, wantError: ErrMsgMoveFile},
+		{name: "fork lookup error", lookupEntry: InfoForkNameTemplate, lookupErr: fs.ErrPermission, wantError: denied},
+		{name: "alias lookup error", readLinkErr: fs.ErrPermission, wantError: denied},
 		{name: "backend without alias support", readLinkErr: &fs.PathError{Op: "readlink", Err: errors.ErrUnsupported}},
 	}
 	for _, tt := range tests {

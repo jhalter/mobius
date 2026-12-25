@@ -37,6 +37,8 @@ var (
 	// errNewsItemName is returned for a category or bundle name that is empty, or longer than
 	// the one-byte length the category list gives it.
 	errNewsItemName = errors.New("news item name is empty or longer than 255 bytes")
+	// errNewsItemExists is returned when a new category or bundle has the name of another item.
+	errNewsItemExists = errors.New("news item already exists")
 	// errNewsItemNotFound is returned when the item at a news path does not exist.
 	errNewsItemNotFound = errors.New("news item not found")
 )
@@ -53,7 +55,7 @@ func (n *ThreadedNewsYAML) CreateGrouping(newsPath []string, name string, t [2]b
 		return err
 	}
 	if _, exists := cats[name]; exists {
-		return fmt.Errorf("news item %q already exists", name)
+		return fmt.Errorf("%w: %q", errNewsItemExists, name)
 	}
 	cats[name] = NewsGrouping{
 		Name:     name,

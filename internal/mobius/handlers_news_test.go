@@ -123,7 +123,7 @@ func TestHandleGetMsgs(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to read news.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedReadMessageBoard)),
 					},
 				},
 			},
@@ -168,7 +168,7 @@ func TestHandleDelNewsArt(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete news articles.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedDeleteArticles)),
 					},
 				},
 			},
@@ -215,7 +215,7 @@ func TestHandleDelNewsArt(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Error deleting news article.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgDeleteArticleInvalid)),
 					},
 				},
 			},
@@ -250,7 +250,7 @@ func TestHandleDelNewsItem_emptyPathReturnsError(t *testing.T) {
 			IsReply:   true,
 			ErrorCode: 1,
 			Fields: []hotline.Field{
-				hotline.NewField(hotline.FieldError, []byte(ErrMsgDeleteNewsItem)),
+				hotline.NewField(hotline.FieldError, []byte(ErrMsgDeleteNewsItemNotFound)),
 			},
 		},
 	}
@@ -348,7 +348,7 @@ func TestHandleDelNewsItem(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to delete news folders.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedDeleteNewsBundles)),
 					},
 				},
 			},
@@ -434,7 +434,7 @@ func TestHandleTranOldPostNews(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to post news.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedPostMessageBoard)),
 					},
 				},
 			},
@@ -517,7 +517,7 @@ func TestHandleGetNewsArtData(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to read news.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedReadArticles)),
 					},
 				},
 			},
@@ -624,7 +624,7 @@ func TestHandleGetNewsArtNameList(t *testing.T) {
 					Type:      0,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to read news.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedReadArticles)),
 					},
 				},
 			},
@@ -718,7 +718,7 @@ func TestHandleNewNewsFldr(t *testing.T) {
 					Type:      0,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to create news folders.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedCreateNewsBundles)),
 					},
 				},
 			},
@@ -809,7 +809,7 @@ func TestHandleNewNewsFldr(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Error creating news folder.")),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgCreateBundleTemplate, "testFolder", failureReason(errors.New("write error"))))),
 					},
 				},
 			},
@@ -855,7 +855,7 @@ func TestHandlePostNewsArt(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to post news articles.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedPostArticles)),
 					},
 				},
 			},
@@ -930,7 +930,7 @@ func TestHandlePostNewsArt(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Error posting news article.")),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgPostArticleInvalid)),
 					},
 				},
 			},
@@ -1022,7 +1022,7 @@ func TestHandleNewNewsCat(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgCreateNewsCategory)),
+						hotline.NewField(hotline.FieldError, []byte(macText(ErrMsgCreateCategoryTemplate, "TestCat", failureReason(errors.New("write error"))))),
 					},
 				},
 			},
@@ -1106,7 +1106,7 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 					IsReply:   true,
 					ErrorCode: 1,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedReadNews)),
+						hotline.NewField(hotline.FieldError, []byte(ErrMsgNotAllowedReadArticles)),
 					},
 				},
 			},
@@ -1215,7 +1215,7 @@ func newsHandlerConn(tn *ThreadedNewsYAML, userName string, access ...hotline.Ac
 		Account:  &Account{Access: bits},
 		UserName: []byte(userName),
 		Logger:   NewTestLogger(),
-		Server:   &Server{ThreadedNewsMgr: tn},
+		Server:   &Server{ThreadedNewsMgr: tn, TextEncoder: charmap.Macintosh.NewEncoder()},
 	}
 }
 
@@ -1234,9 +1234,9 @@ func TestHandlePostNewsArt_RefusesWithoutChangingNews(t *testing.T) {
 		title   string
 		wantErr string
 	}{
-		{name: "category that does not exist", path: []string{"Missing"}, title: "junk", wantErr: ErrMsgPostNewsArticle},
-		{name: "category in a bundle that does not exist", path: []string{"Archive", "Missing"}, title: "junk", wantErr: ErrMsgPostNewsArticle},
-		{name: "bundle", path: []string{"Archive"}, title: "junk", wantErr: ErrMsgPostNewsArticle},
+		{name: "category that does not exist", path: []string{"Missing"}, title: "junk", wantErr: ErrMsgPostArticleCategoryNotFound},
+		{name: "category in a bundle that does not exist", path: []string{"Archive", "Missing"}, title: "junk", wantErr: ErrMsgPostArticleCategoryNotFound},
+		{name: "bundle", path: []string{"Archive"}, title: "junk", wantErr: ErrMsgPostArticleCategoryNotFound},
 		{name: "title over 255 bytes", path: []string{"General"}, title: long, wantErr: ErrMsgNewsArticleTitleTooLong},
 	}
 	for _, tt := range tests {
@@ -1316,11 +1316,12 @@ func TestHandleDelNewsArt_RefusesWithoutChangingNews(t *testing.T) {
 		name string
 		path []string
 		id   byte
+		want string
 	}{
-		{name: "category that does not exist", path: []string{"Missing"}, id: 1},
-		{name: "category in a bundle that does not exist", path: []string{"Archive", "Missing"}, id: 1},
-		{name: "bundle", path: []string{"Archive"}, id: 1},
-		{name: "article that does not exist", path: []string{"General"}, id: 99},
+		{name: "category that does not exist", path: []string{"Missing"}, id: 1, want: ErrMsgDeleteArticleCategoryNotFound},
+		{name: "category in a bundle that does not exist", path: []string{"Archive", "Missing"}, id: 1, want: ErrMsgDeleteArticleCategoryNotFound},
+		{name: "bundle", path: []string{"Archive"}, id: 1, want: ErrMsgDeleteArticleCategoryNotFound},
+		{name: "article that does not exist", path: []string{"General"}, id: 99, want: ErrMsgDeleteArticleInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1332,7 +1333,7 @@ func TestHandleDelNewsArt_RefusesWithoutChangingNews(t *testing.T) {
 				hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(tt.path...)),
 				hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, tt.id}),
 			)
-			assert.Equal(t, ErrMsgDeleteNewsArticle, errReplyText(t, HandleDelNewsArt(cc, &tran)))
+			assert.Equal(t, tt.want, errReplyText(t, HandleDelNewsArt(cc, &tran)))
 			assert.Equal(t, before, readNewsFile(t, tn))
 		})
 	}
@@ -1365,11 +1366,11 @@ func TestHandleNewNewsGrouping_RefusesWithoutChangingNews(t *testing.T) {
 		field   hotline.FieldType
 		wantErr string
 	}{
-		{"category under a missing parent", []string{"Missing"}, "New", HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, ErrMsgCreateNewsCategory},
-		{"category inside a category", []string{"General"}, "New", HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, ErrMsgCreateNewsCategory},
-		{"category name over 255 bytes", nil, strings.Repeat("n", 256), HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, ErrMsgCreateNewsCategory},
-		{"folder under a missing parent", []string{"Missing", "Deeper"}, "New", HandleNewNewsFldr, hotline.TranNewNewsFldr, hotline.AccessNewsCreateFldr, hotline.FieldFileName, ErrMsgCreateNewsFolder},
-		{"folder with an empty name", []string{"Archive"}, "", HandleNewNewsFldr, hotline.TranNewNewsFldr, hotline.AccessNewsCreateFldr, hotline.FieldFileName, ErrMsgCreateNewsFolder},
+		{"category under a missing parent", []string{"Missing"}, "New", HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, macText(ErrMsgCreateCategoryNotFoundTemplate, "New")},
+		{"category inside a category", []string{"General"}, "New", HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, macText(ErrMsgCreateCategoryNotFoundTemplate, "New")},
+		{"category name over 255 bytes", nil, strings.Repeat("n", 256), HandleNewNewsCat, hotline.TranNewNewsCat, hotline.AccessNewsCreateCat, hotline.FieldNewsCatName, macText(ErrMsgCreateCategoryTemplate, strings.Repeat("n", 256), failureReason(ErrInvalidPath))},
+		{"folder under a missing parent", []string{"Missing", "Deeper"}, "New", HandleNewNewsFldr, hotline.TranNewNewsFldr, hotline.AccessNewsCreateFldr, hotline.FieldFileName, macText(ErrMsgCreateBundleNotFoundTemplate, "New")},
+		{"folder with an empty name", []string{"Archive"}, "", HandleNewNewsFldr, hotline.TranNewNewsFldr, hotline.AccessNewsCreateFldr, hotline.FieldFileName, macText(ErrMsgCreateBundleConflictTemplate, "")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tn := newTestThreadedNews(t)
@@ -1398,15 +1399,15 @@ func TestHandleDelNewsItem_MissingItems(t *testing.T) {
 			tn := newTestThreadedNews(t)
 			before := readNewsFile(t, tn)
 			cc := newsHandlerConn(tn, "admin", hotline.AccessNewsDeleteCat, hotline.AccessNewsDeleteFldr)
-			assert.Equal(t, ErrMsgDeleteNewsItem, errReplyText(t, del(cc, path...)), "%v", path)
+			assert.Equal(t, ErrMsgDeleteNewsItemNotFound, errReplyText(t, del(cc, path...)), "%v", path)
 			assert.Equal(t, before, readNewsFile(t, tn))
 		}
 	})
 
-	t.Run("a client without delete access is refused before the lookup", func(t *testing.T) {
+	t.Run("a client without delete access is told the same", func(t *testing.T) {
 		tn := newTestThreadedNews(t)
 		cc := newsHandlerConn(tn, "guest")
-		assert.Equal(t, ErrMsgNotAllowedDeleteNewsFolders, errReplyText(t, del(cc, "Missing")))
+		assert.Equal(t, ErrMsgDeleteNewsItemNotFound, errReplyText(t, del(cc, "Missing")))
 	})
 
 	t.Run("an item saved without a type can still be deleted", func(t *testing.T) {

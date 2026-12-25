@@ -21,7 +21,7 @@ import (
 // Fields used in the reply: None
 func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsPostArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedPostNews)
+		return cc.NewErrReply(t, ErrMsgNotAllowedPostMessageBoard)
 	}
 
 	cfg := cc.Server.liveConfig()
@@ -63,13 +63,13 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 //   - 323 News category list data  Repeated - Category information
 func HandleGetNewsCatNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
+		return cc.NewErrReply(t, ErrMsgNotAllowedReadArticles)
 	}
 
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("get news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadNewsCategories)
+		return cc.NewErrReply(t, ErrMsgNewsFolderNotFound)
 	}
 
 	// Every stored item has a type, so one without is not there. The top level always exists.
@@ -82,13 +82,27 @@ func HandleGetNewsCatNameList(cc *ClientConn, t *Transaction) (res []Transaction
 		b, err := cat.listEntry().MarshalBinary()
 		if err != nil {
 			cc.Logger.Error("get news categories", "err", err)
-			return cc.NewErrReply(t, ErrMsgReadNewsCategories)
+			return cc.NewErrReply(t, ErrMsgNewsListInvalid)
 		}
 
 		fields = append(fields, hotline.NewField(hotline.FieldNewsCatListData15, b))
 	}
 
 	return append(res, cc.NewReply(t, fields...))
+}
+
+// createGroupingErrMsg maps an error from creating a news bundle or category to the reply sent to
+// the client. As in the original server, an empty name counts as one that is taken.
+func (cc *ClientConn) createGroupingErrMsg(err error, name, notFound, conflict, failed string) string {
+	switch {
+	case errors.Is(err, errNewsParentNotBundle):
+		return cc.errText(notFound, name)
+	case errors.Is(err, errNewsItemExists), name == "":
+		return cc.errText(conflict, name)
+	case errors.Is(err, errNewsItemName):
+		err = ErrInvalidPath
+	}
+	return cc.errText(failed, name, failureReason(err))
 }
 
 // HandleNewNewsCat creates a new news category on the server.
@@ -109,13 +123,13 @@ func HandleNewNewsCat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("new news category: decode news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgCreateNewsCategory)
+		return cc.NewErrReply(t, cc.errText(ErrMsgCreateCategoryNotFoundTemplate, name))
 	}
 
 	err = cc.Server.ThreadedNewsMgr.CreateGrouping(pathStrs, name, newsCategory)
 	if err != nil {
 		cc.Logger.Error("error creating news category", "err", err)
-		return cc.NewErrReply(t, ErrMsgCreateNewsCategory)
+		return cc.NewErrReply(t, cc.createGroupingErrMsg(err, name, ErrMsgCreateCategoryNotFoundTemplate, ErrMsgCreateCategoryConflictTemplate, ErrMsgCreateCategoryTemplate))
 	}
 
 	return []Transaction{cc.NewReply(t)}
@@ -132,20 +146,20 @@ func HandleNewNewsCat(cc *ClientConn, t *Transaction) (res []Transaction) {
 // Fields used in the reply: None
 func HandleNewNewsFldr(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsCreateFldr) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedCreateNewsfolders)
+		return cc.NewErrReply(t, ErrMsgNotAllowedCreateNewsBundles)
 	}
 
 	name := string(t.Field(hotline.FieldFileName).Data)
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("new news folder: decode news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgCreateNewsFolder)
+		return cc.NewErrReply(t, cc.errText(ErrMsgCreateBundleNotFoundTemplate, name))
 	}
 
 	err = cc.Server.ThreadedNewsMgr.CreateGrouping(pathStrs, name, newsBundle)
 	if err != nil {
 		cc.Logger.Error("error creating news bundle", "err", err)
-		return cc.NewErrReply(t, ErrMsgCreateNewsFolder)
+		return cc.NewErrReply(t, cc.createGroupingErrMsg(err, name, ErrMsgCreateBundleNotFoundTemplate, ErrMsgCreateBundleConflictTemplate, ErrMsgCreateBundleTemplate))
 	}
 
 	return append(res, cc.NewReply(t))
@@ -160,28 +174,28 @@ func HandleNewNewsFldr(cc *ClientConn, t *Transaction) (res []Transaction) {
 //   - 321 News article list data  Optional
 func HandleGetNewsArtNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
+		return cc.NewErrReply(t, ErrMsgNotAllowedReadArticles)
 	}
 
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("get news article list: decode news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
+		return cc.NewErrReply(t, ErrMsgArticleListNotFound)
 	}
 
 	nald, err := cc.Server.ThreadedNewsMgr.ListArticles(pathStrs)
 	if errors.Is(err, errNotNewsCategory) {
-		return cc.NewErrReply(t, ErrMsgNewsCategoryNotFound)
+		return cc.NewErrReply(t, ErrMsgArticleListNotFound)
 	}
 	if err != nil {
 		cc.Logger.Error("get news article list: list articles", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
+		return cc.NewErrReply(t, ErrMsgNewsListInvalid)
 	}
 
 	b, err := nald.MarshalBinary()
 	if err != nil {
 		cc.Logger.Error("get news article list: read article list data", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
+		return cc.NewErrReply(t, ErrMsgNewsListInvalid)
 	}
 
 	return append(res, cc.NewReply(t, hotline.NewField(hotline.FieldNewsArtListData, b)))
@@ -208,24 +222,27 @@ func HandleGetNewsArtNameList(cc *ClientConn, t *Transaction) (res []Transaction
 //   - 333 News article data         Optional - Article content
 func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
+		return cc.NewErrReply(t, ErrMsgNotAllowedReadArticles)
 	}
 
 	newsPath, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("get news article: decode news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
+		return cc.NewErrReply(t, ErrMsgArticleCategoryNotFound)
 	}
 
 	convertedID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {
 		cc.Logger.Error("get news article: decode article ID", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadNewsArticles)
+		return cc.NewErrReply(t, ErrMsgArticleNotFound)
 	}
 
 	art := cc.Server.ThreadedNewsMgr.GetArticle(newsPath, uint32(convertedID))
 	if art == nil {
-		return cc.NewErrReply(t, ErrMsgNewsArticleNotFound)
+		if cc.Server.ThreadedNewsMgr.NewsItem(newsPath).Type != newsCategory {
+			return cc.NewErrReply(t, ErrMsgArticleCategoryNotFound)
+		}
+		return cc.NewErrReply(t, ErrMsgArticleNotFound)
 	}
 
 	res = append(res, cc.NewReply(t,
@@ -254,22 +271,28 @@ func HandleDelNewsItem(cc *ClientConn, t *Transaction) (res []Transaction) {
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil || len(pathStrs) == 0 {
 		cc.Logger.Error("delete news item: invalid news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteNewsItem)
+		return cc.NewErrReply(t, ErrMsgDeleteNewsItemNotFound)
 	}
 
-	item := cc.Server.ThreadedNewsMgr.NewsItem(pathStrs)
-
-	if item.Type == [2]byte{0, 3} {
+	switch cc.Server.ThreadedNewsMgr.NewsItem(pathStrs).Type {
+	case [2]byte{}: // It is not there, or was saved without a type, which counts as a bundle.
+		if !cc.Authorize(hotline.AccessNewsDeleteFldr) {
+			return cc.NewErrReply(t, ErrMsgDeleteNewsItemNotFound)
+		}
+	case newsCategory:
 		if !cc.Authorize(hotline.AccessNewsDeleteCat) {
 			return cc.NewErrReply(t, ErrMsgNotAllowedDeleteNewsCategories)
 		}
-	} else {
+	default:
 		if !cc.Authorize(hotline.AccessNewsDeleteFldr) {
-			return cc.NewErrReply(t, ErrMsgNotAllowedDeleteNewsFolders)
+			return cc.NewErrReply(t, ErrMsgNotAllowedDeleteNewsBundles)
 		}
 	}
 
 	err = cc.Server.ThreadedNewsMgr.DeleteNewsItem(pathStrs)
+	if errors.Is(err, errNewsItemNotFound) {
+		return cc.NewErrReply(t, ErrMsgDeleteNewsItemNotFound)
+	}
 	if err != nil {
 		cc.Logger.Error("delete news item", "err", err)
 		return cc.NewErrReply(t, ErrMsgDeleteNewsItem)
@@ -290,20 +313,20 @@ func HandleDelNewsItem(cc *ClientConn, t *Transaction) (res []Transaction) {
 // Fields used in the reply: None
 func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsDeleteArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedDeleteNewsArticles)
+		return cc.NewErrReply(t, ErrMsgNotAllowedDeleteArticles)
 
 	}
 
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil {
 		cc.Logger.Error("delete news article: decode news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
+		return cc.NewErrReply(t, ErrMsgDeleteArticleCategoryNotFound)
 	}
 
 	articleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {
 		cc.Logger.Error("delete news article: decode article ID", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
+		return cc.NewErrReply(t, ErrMsgDeleteArticleInvalid)
 	}
 
 	// Without the field, only the article itself goes.
@@ -313,7 +336,10 @@ func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 	err = cc.Server.ThreadedNewsMgr.DeleteArticle(pathStrs, uint32(articleID), deleteRecursive)
 	if err != nil {
 		cc.Logger.Error("error deleting news article", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
+		if errors.Is(err, errNotNewsCategory) {
+			return cc.NewErrReply(t, ErrMsgDeleteArticleCategoryNotFound)
+		}
+		return cc.NewErrReply(t, ErrMsgDeleteArticleInvalid)
 	}
 
 	return []Transaction{cc.NewReply(t)}
@@ -334,19 +360,19 @@ func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 // Fields used in the reply: None
 func HandlePostNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsPostArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedPostNewsArticles)
+		return cc.NewErrReply(t, ErrMsgNotAllowedPostArticles)
 	}
 
 	pathStrs, err := t.Field(hotline.FieldNewsPath).DecodeNewsPath()
 	if err != nil || len(pathStrs) == 0 {
 		cc.Logger.Error("post news article: invalid news path", "err", err)
-		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
+		return cc.NewErrReply(t, ErrMsgPostArticleCategoryNotFound)
 	}
 
 	parentArticleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {
 		cc.Logger.Error("post news article: decode parent article ID", "err", err)
-		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
+		return cc.NewErrReply(t, ErrMsgPostArticleInvalid)
 	}
 
 	// The article list encodes the title with a 1-byte length, so a longer title would corrupt it.
@@ -371,7 +397,10 @@ func HandlePostNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if err != nil {
 		cc.Logger.Error("error posting news article", "err", err)
-		return cc.NewErrReply(t, ErrMsgPostNewsArticle)
+		if errors.Is(err, errNotNewsCategory) {
+			return cc.NewErrReply(t, ErrMsgPostArticleCategoryNotFound)
+		}
+		return cc.NewErrReply(t, ErrMsgPostArticleInvalid)
 	}
 
 	return append(res, cc.NewReply(t))
@@ -399,7 +428,7 @@ func newsPosterName(name []byte) string {
 //   - 101 Data  Message text
 func HandleGetMsgs(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessNewsReadArt) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedReadNews)
+		return cc.NewErrReply(t, ErrMsgNotAllowedReadMessageBoard)
 	}
 
 	_, _ = cc.Server.MessageBoard.Seek(0, 0)

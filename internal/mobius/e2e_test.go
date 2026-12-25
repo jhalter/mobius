@@ -273,7 +273,7 @@ func TestE2E_ThreadedNewsPostChecks(t *testing.T) {
 	for _, path := range [][]string{{"JunkCat"}, {"TestBundle", "JunkCat"}, {"TestBundle"}} {
 		reply := post(guest, "junk", path...)
 		require.True(t, isError(reply), "post to %v should be refused", path)
-		assert.Equal(t, ErrMsgPostNewsArticle, string(reply.Field(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgPostArticleCategoryNotFound, string(reply.Field(hotline.FieldError).Data))
 	}
 
 	reply := post(guest, strings.Repeat("A", 300), "TestCat")
@@ -333,14 +333,14 @@ func TestE2E_ThreadedNewsGroupingChecks(t *testing.T) {
 			hotline.NewField(hotline.FieldNewsCatName, []byte("JunkCat")),
 		))
 		require.True(t, isError(reply), "creating a category in %v should be refused", path)
-		assert.Equal(t, ErrMsgCreateNewsCategory, string(reply.Field(hotline.FieldError).Data))
+		assert.Equal(t, macText(ErrMsgCreateCategoryNotFoundTemplate, "JunkCat"), string(reply.Field(hotline.FieldError).Data))
 
 		reply = admin.roundTrip(newReq(hotline.TranNewNewsFldr,
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
 			hotline.NewField(hotline.FieldFileName, []byte("JunkFolder")),
 		))
 		require.True(t, isError(reply), "creating a folder in %v should be refused", path)
-		assert.Equal(t, ErrMsgCreateNewsFolder, string(reply.Field(hotline.FieldError).Data))
+		assert.Equal(t, macText(ErrMsgCreateBundleNotFoundTemplate, "JunkFolder"), string(reply.Field(hotline.FieldError).Data))
 	}
 
 	reply := admin.roundTrip(newReq(hotline.TranNewNewsCat,
@@ -354,7 +354,7 @@ func TestE2E_ThreadedNewsGroupingChecks(t *testing.T) {
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)),
 		))
 		require.True(t, isError(reply), "deleting %v should be refused", path)
-		assert.Equal(t, ErrMsgDeleteNewsItem, string(reply.Field(hotline.FieldError).Data))
+		assert.Equal(t, ErrMsgDeleteNewsItemNotFound, string(reply.Field(hotline.FieldError).Data))
 	}
 	assert.Equal(t, before, readNews(), "refused changes must not rewrite the news file")
 

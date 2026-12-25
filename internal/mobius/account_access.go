@@ -3,7 +3,7 @@ package mobius
 import (
 	"bytes"
 	"errors"
-	"fmt"
+	"strings"
 
 	"github.com/jhalter/hotline"
 )
@@ -54,18 +54,25 @@ func hasAllAccess(access hotline.AccessBitmap) bool {
 	return true
 }
 
-// accountUpdateErrMsg maps an account manager error to the reply sent to the client.
-func accountUpdateErrMsg(err error, login string) string {
+// accountCreateErrMsg maps an error from creating an account to the reply sent to the client. The
+// original server says that a login exists when it is empty or has a colon in it, too.
+func (cc *ClientConn) accountCreateErrMsg(err error, login string) string {
 	switch {
+	case errors.Is(err, ErrAccountExists), login == "", strings.Contains(login, ":"):
+		return cc.errText(ErrMsgAccountExistsTemplate, login)
 	case errors.Is(err, ErrInvalidLogin):
 		return ErrMsgInvalidLogin
-	case errors.Is(err, ErrAccountExists):
-		return fmt.Sprintf(ErrMsgLoginInUseTemplate, login)
-	case errors.Is(err, ErrAccountNotFound):
-		return ErrMsgAccountNotFound
 	default:
-		return ErrMsgUpdateAccount
+		return cc.errText(ErrMsgCreateAccountTemplate, login, failureReason(err))
 	}
+}
+
+// accountUpdateErrMsg maps an error from changing an account to the reply sent to the client.
+func (cc *ClientConn) accountUpdateErrMsg(err error, login string) string {
+	if errors.Is(err, ErrAccountNotFound) {
+		return cc.errText(ErrMsgAccountNotFoundTemplate, login)
+	}
+	return cc.errText(ErrMsgModifyAccountTemplate, login, failureReason(err))
 }
 
 // passwordPlaceholder is sent by HandleGetUser in place of an account's password. Clients that

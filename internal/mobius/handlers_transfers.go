@@ -2,7 +2,7 @@ package mobius
 
 import (
 	"errors"
-	"fmt"
+	"os"
 
 	"github.com/jhalter/hotline"
 )
@@ -43,12 +43,12 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("download file: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadNotFoundTemplate, string(fileName)))
 	}
 
 	hlFile, err := newDownloadFile(cc.ReadFileStore(), fullFilePath, resume, cc.TextEncoder())
 	if errors.Is(err, ErrDropBoxAccess) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadDropBoxTemplate, string(fileName)))
 	}
 	if errors.Is(err, ErrResumeOffset) {
 		cc.Logger.Error("download file: resume", "err", err)
@@ -56,7 +56,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if err != nil {
 		cc.Logger.Error("download file: open file", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadNotFoundTemplate, string(fileName)))
 	}
 
 	// Both fork headers already give the remaining sizes.
@@ -122,16 +122,23 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDownloadFolders)
 	}
 
+	folderName := string(t.Field(hotline.FieldFileName).Data)
 	fullFilePath, err := ReadPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("download folder: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgFileNotFound)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrNotFoundTemplate, folderName))
 	}
 
 	store := cc.ReadFileStore()
+	if info, err := store.Stat(fullFilePath); err == nil && !info.IsDir() {
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrNotFoundTemplate, folderName))
+	}
 	transferSize, err := CalcTotalSize(store, fullFilePath)
 	if errors.Is(err, ErrDropBoxAccess) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrDropBoxTemplate, folderName))
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrNotFoundTemplate, folderName))
 	}
 	if err != nil {
 		cc.Logger.Error("download folder: calc total size", "err", err)
@@ -168,6 +175,20 @@ func queueErrReply(cc *ClientConn, t *Transaction, err error) []Transaction {
 	return nil
 }
 
+// uploadFolderExists reports whether the folder that an upload is for is there. The file root always
+// is. An error other than its absence is left for the transfer to run into.
+func (cc *ClientConn) uploadFolderExists(fp hotline.FilePath, filePath []byte) bool {
+	if len(fp) == 0 {
+		return true
+	}
+	folder, err := ReadPath(cc.FileRoot(), filePath, nil, cc.TextDecoder())
+	if err != nil {
+		return false
+	}
+	_, err = cc.Server.FS.Stat(folder)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // HandleUploadFolder uploads all files from a local folder and its subfolders to the server.
 //
 // Access: Upload File (1)
@@ -186,11 +207,13 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedUploadFolders)
 	}
 
+	folderName := string(t.Field(hotline.FieldFileName).Data)
+
 	var fp hotline.FilePath
 	if t.Field(hotline.FieldFilePath).Data != nil {
 		if err := fp.UnmarshalBinary(t.Field(hotline.FieldFilePath).Data); err != nil {
 			cc.Logger.Error("upload folder: parse file path", "err", err)
-			return cc.NewErrReply(t, ErrMsgUploadFolder)
+			return cc.NewErrReply(t, cc.errText(ErrMsgUploadFolderNotFoundTemplate, "folder", folderName))
 		}
 	}
 
@@ -198,14 +221,17 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// transfer will actually write to.
 	if _, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
 		cc.Logger.Error("upload folder: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgUploadFolder)
+		return cc.NewErrReply(t, cc.errText(ErrMsgUploadTemplate, folderName, failureReason(err)))
 	}
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
 		if !IsUploadDir(fp) && !IsDropBoxPath(fp) {
-			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "folder", string(t.Field(hotline.FieldFileName).Data)))
+			return cc.NewErrReply(t, cc.errText(ErrMsgUploadRestrictedTemplate, "folder", folderName))
 		}
+	}
+	if !cc.uploadFolderExists(fp, t.Field(hotline.FieldFilePath).Data) {
+		return cc.NewErrReply(t, cc.errText(ErrMsgUploadFolderNotFoundTemplate, "folder", folderName))
 	}
 
 	itemCount, err := t.Field(hotline.FieldFolderItemCount).DecodeInt()
@@ -260,24 +286,30 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if filePath != nil {
 		if err := fp.UnmarshalBinary(filePath); err != nil {
 			cc.Logger.Error("upload file: parse file path", "err", err)
-			return cc.NewErrReply(t, ErrMsgUploadFile)
+			return cc.NewErrReply(t, cc.errText(ErrMsgUploadFolderNotFoundTemplate, "file", string(fileName)))
 		}
 	}
 
 	// Handle special cases for Upload and Drop Box folders
 	if !cc.Authorize(hotline.AccessUploadAnywhere) {
 		if !IsUploadDir(fp) && !IsDropBoxPath(fp) {
-			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
+			return cc.NewErrReply(t, cc.errText(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
 		}
 	}
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("upload file: read path", "err", err)
-		return cc.NewErrReply(t, ErrMsgUploadFile)
+		return cc.NewErrReply(t, cc.errText(ErrMsgUploadTemplate, string(fileName), failureReason(err)))
+	}
+	if !cc.uploadFolderExists(fp, filePath) {
+		return cc.NewErrReply(t, cc.errText(ErrMsgUploadFolderNotFoundTemplate, "file", string(fileName)))
 	}
 
 	if _, err := cc.Server.FS.Stat(fullFilePath); err == nil {
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgFileUploadConflictTemplate, string(fileName)))
+		if transferOptions != nil {
+			return cc.NewErrReply(t, cc.errText(ErrMsgResumeUploadCompleteTemplate, string(fileName)))
+		}
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileUploadConflictTemplate, string(fileName)))
 	}
 
 	var resumeField []hotline.Field
@@ -305,7 +337,7 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		// A whole file sent after an interrupted upload would be added to the end of the part that
 		// is already here. As in the original servers, the partial file counts as an existing one:
 		// the client must resume it, or have it deleted first.
-		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgFileUploadConflictTemplate, string(fileName)))
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileUploadConflictTemplate, string(fileName)))
 	}
 
 	ft := cc.NewFileTransfer(FileUpload, cc.FileRoot(), fileName, filePath, transferSize, func(ft *FileTransfer) {

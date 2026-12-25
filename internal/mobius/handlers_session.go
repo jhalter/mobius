@@ -17,7 +17,7 @@ import (
 // Fields used in the reply: None
 func HandleUserBroadcast(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessBroadcast) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedSendBroadcast)
+		return cc.NewErrReply(t, ErrMsgNotAllowedBroadcast)
 	}
 
 	cc.SendAll(
@@ -46,12 +46,12 @@ func HandleGetClientInfoText(cc *ClientConn, t *Transaction) (res []Transaction)
 
 	clientID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	if !ok {
-		return cc.NewErrReply(t, ErrMsgInvalidUserID)
+		return cc.NewErrReply(t, ErrMsgClientInfoNotFound)
 	}
 
 	clientConn := cc.Server.ClientMgr.Get(clientID)
 	if clientConn == nil {
-		return cc.NewErrReply(t, ErrMsgUserNotFound)
+		return cc.NewErrReply(t, ErrMsgClientInfoNotFound)
 	}
 
 	return append(res, cc.NewReply(t,
@@ -186,17 +186,15 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDisconnectUsers)
 	}
 
-	clientID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
-	if !ok {
-		return cc.NewErrReply(t, ErrMsgInvalidUserID)
-	}
+	clientID, _ := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	clientConn := cc.Server.ClientMgr.Get(clientID)
 	if clientConn == nil {
-		return cc.NewErrReply(t, ErrMsgUserNotFound)
+		// As in the original server, a user who is gone already counts as disconnected.
+		return append(res, cc.NewReply(t))
 	}
 
 	if clientConn.Authorize(hotline.AccessCannotBeDiscon) {
-		return cc.NewErrReply(t, clientConn.GetAccount().Login+" is not allowed to be disconnected.")
+		return cc.NewErrReply(t, cc.errText(ErrMsgUserProtectedTemplate, string(clientConn.GetUserName())))
 	}
 
 	// If FieldOptions is set, then the client IP is banned in addition to disconnected.
