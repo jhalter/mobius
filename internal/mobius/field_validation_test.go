@@ -124,7 +124,10 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 			var access hotline.AccessBitmap
 			access.Set(hotline.AccessDownloadFile)
 			require.NoError(t, cc.Server.AccountManager.Create(*NewAccount("existing", "Keep this name", "original", access)))
-			fields := []hotline.Field{hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("existing")))}
+			fields := []hotline.Field{
+				hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte("existing"))),
+				hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("existing"))),
+			}
 			if tc.data != nil {
 				fields = append(fields, hotline.NewField(hotline.FieldUserPassword, tc.data))
 			}

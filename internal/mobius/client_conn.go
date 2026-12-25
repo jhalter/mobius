@@ -704,7 +704,7 @@ func (cc *ClientConn) String() string {
 		cc.GetUserName(),
 		account.Name,
 		account.Login,
-		cc.RemoteAddr,
+		cc.remoteHost(),
 		formatDownloadList(started(cc.ClientFileTransferMgr.Get(FileDownload))),
 		formatDownloadList(started(cc.ClientFileTransferMgr.Get(FolderDownload))),
 		formatDownloadList(cc.ClientFileTransferMgr.Get(FileUpload)),
@@ -713,4 +713,13 @@ func (cc *ClientConn) String() string {
 	)
 
 	return strings.ReplaceAll(template, "\n", "\r")
+}
+
+// remoteHost is the client's address without its port, as the original servers show it.
+func (cc *ClientConn) remoteHost() string {
+	host, _, err := net.SplitHostPort(cc.RemoteAddr)
+	if err != nil {
+		return cc.RemoteAddr
+	}
+	return host
 }

@@ -2,7 +2,6 @@ package mobius
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -92,7 +91,7 @@ func (m *FeedNewsManager) importFeedArticles(
 			continue
 		}
 
-		articleID, previousID, err := nextNewsArticleID(working.Articles)
+		articleID, _, err := nextNewsArticleID(working.Articles)
 		if err != nil {
 			return feedImportResult{}, err
 		}
@@ -102,20 +101,10 @@ func (m *FeedNewsManager) importFeedArticles(
 		article.ParentArt = [4]byte{}
 		article.FirstChildArt = [4]byte{}
 		article.DataFlav = []byte(hotline.NewsFlavor)
-
-		var oldPreviousNext [4]byte
-		if previousID != 0 {
-			oldPreviousNext = working.Articles[previousID].NextArt
-			binary.BigEndian.PutUint32(article.PrevArt[:], previousID)
-			binary.BigEndian.PutUint32(working.Articles[previousID].NextArt[:], articleID)
-		}
 		working.Articles[articleID] = &article
 
 		if err := validateNewsArticleListSize(working.Articles); err != nil {
 			delete(working.Articles, articleID)
-			if previousID != 0 {
-				working.Articles[previousID].NextArt = oldPreviousNext
-			}
 			if errors.Is(err, errNewsArticleListTooLarge) {
 				result.limitReached = true
 				break
@@ -131,6 +120,10 @@ func (m *FeedNewsManager) importFeedArticles(
 		working.FeedState.SourceURL = sourceURL
 		working.FeedState.ETag = etag
 		working.FeedState.LastModified = lastModified
+	}
+
+	if result.count > 0 {
+		linkArticles(working.Articles)
 	}
 
 	if result.count == 0 && feedStateEqual(original.FeedState, working.FeedState) {

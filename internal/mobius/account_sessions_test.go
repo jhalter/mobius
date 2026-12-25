@@ -18,9 +18,8 @@ func accountUpdateField(t *testing.T, oldLogin, newLogin string, access hotline.
 		hotline.NewField(hotline.FieldUserPassword, []byte{0}),
 		hotline.NewField(hotline.FieldUserAccess, access[:]),
 	}
-	if oldLogin != newLogin {
-		fields = append(fields, hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte(oldLogin))))
-	}
+	// An edit names the old login, changed or not, as the 1.9 client's does.
+	fields = append(fields, hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte(oldLogin))))
 	block := make([]byte, 2)
 	binary.BigEndian.PutUint16(block, uint16(len(fields)))
 	for _, f := range fields {

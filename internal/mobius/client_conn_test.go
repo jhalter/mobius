@@ -382,7 +382,7 @@ func TestClientConn_String(t *testing.T) {
 	assert.Contains(t, result, "TestUser")
 	assert.Contains(t, result, "Test Account")
 	assert.Contains(t, result, "testlogin")
-	assert.Contains(t, result, "192.168.1.10:54321")
+	assert.Contains(t, result, "Address:    192.168.1.10\r")
 	assert.Contains(t, result, "None.")
 	assert.NotContains(t, result, "\n", "all newlines should be replaced with carriage returns")
 	assert.Contains(t, result, "\r")

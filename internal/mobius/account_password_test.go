@@ -47,6 +47,7 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 
 	t.Run("UpdateUser", func(t *testing.T) {
 		fields := []hotline.Field{
+			hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte("target"))),
 			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("target"))),
 			hotline.NewField(hotline.FieldUserName, []byte("Renamed by UpdateUser")),
 			hotline.NewField(hotline.FieldUserPassword, placeholder),

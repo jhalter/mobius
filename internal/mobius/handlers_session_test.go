@@ -392,7 +392,7 @@ func TestHandleGetClientInfoText(t *testing.T) {
 							strings.ReplaceAll(`Nickname:   Testy McTest
 Name:       test
 Account:    test
-Address:    1.2.3.4:12345
+Address:    1.2.3.4
 
 -------- File Downloads ---------
 

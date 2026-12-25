@@ -168,9 +168,9 @@ func TestHandleChatSend_CannotFakeLines(t *testing.T) {
 		want                string
 	}{
 		{"message", "Mallory", "x" + fake, nil, "\r      Mallory:  x\r      Mallory:            Bob:  hi"},
-		{"emote", "Mallory", "waves" + fake, []byte{0, 1}, "\r*** Mallory waves\r*** Mallory           Bob:  hi"},
+		{"emote", "Mallory", "waves" + fake, []byte{0, 1}, "\r *** Mallory waves\r *** Mallory           Bob:  hi"},
 		{"name", "M\rBob:  hi", "x", nil, "\r   M Bob:  hi:  x"},
-		{"name in emote", "M" + fake, "x", []byte{0, 1}, "\r*** M           Bob:  hi x"},
+		{"name in emote", "M" + fake, "x", []byte{0, 1}, "\r *** M           Bob:  hi x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var access hotline.AccessBitmap
@@ -851,7 +851,11 @@ func TestE2E_AutomaticResponse(t *testing.T) {
 			r.send()
 			text, option := next()
 			assert.Equal(t, r.refusal, text)
-			assert.Equal(t, []byte{0, 2}, option)
+			refused := []byte{0, 2} // a message
+			if r.pushed == hotline.TranInviteToChat {
+				refused = []byte{0, 3} // a chat
+			}
+			assert.Equal(t, refused, option)
 			text, option = next()
 			assert.Equal(t, "away", text)
 			assert.Equal(t, []byte{0, 4}, option)
@@ -916,7 +920,8 @@ func newsLinks(tn *ThreadedNewsYAML) map[uint32][4]uint32 {
 }
 
 func TestDeleteArticleWithReplies(t *testing.T) {
-	posted := map[uint32][4]uint32{1: {0, 3, 0, 2}, 2: {0, 0, 1, 3}, 3: {1, 4, 2, 4}, 4: {3, 0, 3, 5}, 5: {1, 0, 4, 0}}
+	// parent, first reply, previous and next: the last two among the articles with the same parent
+	posted := map[uint32][4]uint32{1: {0, 3, 0, 2}, 2: {0, 0, 1, 0}, 3: {1, 4, 0, 5}, 4: {3, 0, 0, 0}, 5: {1, 0, 3, 0}}
 	for _, tt := range []struct {
 		name      string
 		delete    uint32
@@ -924,9 +929,9 @@ func TestDeleteArticleWithReplies(t *testing.T) {
 		want      map[uint32][4]uint32
 	}{
 		{"whole thread", 1, true, map[uint32][4]uint32{2: {}}},
-		{"part of a thread", 3, true, map[uint32][4]uint32{1: {0, 5, 0, 2}, 2: {0, 0, 1, 5}, 5: {1, 0, 2, 0}}},
-		{"parent only", 1, false, map[uint32][4]uint32{2: {0, 0, 0, 3}, 3: {0, 4, 2, 4}, 4: {3, 0, 3, 5}, 5: {0, 0, 4, 0}}},
-		{"middle only", 3, false, map[uint32][4]uint32{1: {0, 4, 0, 2}, 2: {0, 0, 1, 4}, 4: {1, 0, 2, 5}, 5: {1, 0, 4, 0}}},
+		{"part of a thread", 3, true, map[uint32][4]uint32{1: {0, 5, 0, 2}, 2: {0, 0, 1, 0}, 5: {1, 0, 0, 0}}},
+		{"parent only", 1, false, map[uint32][4]uint32{2: {0, 0, 0, 3}, 3: {0, 4, 2, 5}, 4: {3, 0, 0, 0}, 5: {0, 0, 3, 0}}},
+		{"middle only", 3, false, map[uint32][4]uint32{1: {0, 4, 0, 2}, 2: {0, 0, 1, 0}, 4: {1, 0, 0, 5}, 5: {1, 0, 4, 0}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tn := newsThread(t)

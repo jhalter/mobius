@@ -99,6 +99,8 @@ const (
 	ErrMsgUploadFolderNotFoundTemplate = "Cannot accept upload of the %s “%s” because the specified folder could not be found."
 	ErrMsgUploadRestrictedTemplate     = "Cannot accept upload of the %s “%s” because you are only allowed to upload to the “Uploads” folder."
 	ErrMsgFileUploadConflictTemplate   = "Cannot accept upload because there is already a file named “%s”. Try choosing a different name."
+	ErrMsgFolderUploadConflictTemplate = "Cannot accept upload because there is already a folder named “%s”. Try choosing a different name."
+	ErrMsgResumeFolderMissingTemplate  = "Cannot resume upload of the folder “%s” because it does not exist."
 	ErrMsgResumeUploadCompleteTemplate = "Cannot resume upload of the file “%s” because it is already fully transfered."
 	ErrMsgUploadTemplate               = "Cannot accept upload of “%s”:\r%s"
 

@@ -275,6 +275,22 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 			accountToUpdate = userLogin
 		}
 
+		// A record without the old login is a new account, as in Hotline Server 1.9.1: the 1.9
+		// client names the old login in every edit. If the login is taken, the sender is told in a
+		// server message and the existing account is left alone.
+		if findField(hotline.FieldData, subFields) == nil && cc.Server.AccountManager.Get(userLogin) != nil {
+			if !cc.Authorize(hotline.AccessCreateUser) {
+				return cc.NewErrReply(t, ErrMsgNotAllowedCreateAccounts)
+			}
+			res = append(res,
+				NewTransaction(hotline.TranServerMsg, cc.ID,
+					hotline.NewField(hotline.FieldData, []byte(cc.errText(ErrMsgAccountExistsTemplate, userLogin))),
+					hotline.NewField(hotline.FieldChatOptions, []byte{0, 1}),
+				),
+			)
+			continue
+		}
+
 		// Check if accountToUpdate has an existing account.  If so, we know we are updating an existing user.
 		if acc := cc.Server.AccountManager.Get(accountToUpdate); acc != nil {
 			if loginToRename != "" {

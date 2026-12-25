@@ -939,7 +939,11 @@ func TestHandleUpdateUser(t *testing.T) {
 					hotline.TranUpdateUser,
 					0,
 					hotline.NewField(hotline.FieldData, []byte{
-						0x00, 0x04, // field count
+						0x00, 0x05, // field count
+
+						0x00, 0x65, // FieldData = 101, the old login
+						0x00, 0x03,
+						0x9d, 0x9d, 0x9d,
 
 						0x00, 0x69, // FieldUserLogin = 105
 						0x00, 0x03,
@@ -993,7 +997,11 @@ func TestHandleUpdateUser(t *testing.T) {
 					hotline.TranUpdateUser,
 					0,
 					hotline.NewField(hotline.FieldData, []byte{
-						0x00, 0x03, // field count (3 subfields, no password)
+						0x00, 0x04, // field count (4 subfields, no password)
+
+						0x00, 0x65, // FieldData = 101, the old login
+						0x00, 0x03,
+						0x9d, 0x9d, 0x9d,
 
 						0x00, 0x69, // FieldUserLogin = 105
 						0x00, 0x03,

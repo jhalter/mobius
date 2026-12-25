@@ -99,7 +99,7 @@ type Server struct {
 	TLSPort   int
 
 	// connRateLimit and connRateBurst bound how frequently a single IP may connect. They default to
-	// the production values (perIPRateLimit, 1) and are overridable via WithConnectionRateLimit,
+	// the production values (perIPRateLimit, perIPRateBurst) and are overridable via WithConnectionRateLimit,
 	// which tests set to rate.Inf to avoid the 2s-per-connection throttle.
 	connRateLimit rate.Limit
 	connRateBurst int
@@ -331,7 +331,7 @@ func NewServer(options ...Option) (*Server, error) {
 		TrackerRegistrar: udpTrackerRegistrar{},
 		trackerChanged:   make(chan struct{}, 1),
 		connRateLimit:    perIPRateLimit,
-		connRateBurst:    1,
+		connRateBurst:    perIPRateBurst,
 	}
 
 	for _, opt := range options {
@@ -524,9 +524,14 @@ func (s *Server) Send(t Transaction) {
 	}
 }
 
-// perIPRateLimit controls how frequently an IP address can connect before being throttled.
-// 0.5 = 1 connection every 2 seconds
-const perIPRateLimit = rate.Limit(0.5)
+// perIPRateLimit and perIPRateBurst control how often an IP address can connect before being
+// throttled: 10 connections at once, and one more every 3 seconds. The original servers allow 10
+// connections in 30 seconds, which lets several people behind one router, or a client that
+// reconnects at once, in.
+const (
+	perIPRateLimit = rate.Limit(1.0 / 3)
+	perIPRateBurst = 10
+)
 
 // rateLimiterTTL is how long the rate limiter for an idle IP address is retained before eviction.
 const rateLimiterTTL = 7 * 24 * time.Hour
@@ -918,6 +923,11 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	var clientLogin Transaction
 	if err := clientLogin.UnmarshalBinary(buf); err != nil {
 		return fmt.Errorf("decode login: %w: %w", errInvalidTransaction, err)
+	}
+
+	// Hotline Server 1.9.1 hangs up on a connection whose first request is not a login.
+	if clientLogin.Type != hotline.TranLogin {
+		return fmt.Errorf("first transaction is type %d, not a login: %w", clientLogin.Type, errInvalidTransaction)
 	}
 
 	login := clientLogin.Field(hotline.FieldUserLogin).DecodeObfuscatedString()

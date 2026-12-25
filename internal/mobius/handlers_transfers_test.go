@@ -291,7 +291,7 @@ func TestHandleDownloadFile(t *testing.T) {
 						hotline.NewField(hotline.FieldRefNum, []byte{0x52, 0xfd, 0xfc, 0x07}),
 						hotline.NewField(hotline.FieldWaitingCount, []byte{0x00, 0x00}),
 						hotline.NewField(hotline.FieldTransferSize, []byte{0x00, 0x00, 0x03, 0x9d}),
-						hotline.NewField(hotline.FieldFileSize, []byte{0x00, 0x00, 0x03, 0x00}),
+						hotline.NewField(hotline.FieldFileSize, []byte{0x00, 0x00, 0x04, 0x00}), // the whole file, not what is left
 					},
 				},
 			},

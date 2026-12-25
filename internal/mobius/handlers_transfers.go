@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"bytes"
 	"errors"
 	"os"
 
@@ -69,7 +70,11 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// Optional field for when a client requests file preview
 	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
 	// The value will always be 2
+	// Any other value is an ordinary download, as on the original servers.
 	options := t.Field(hotline.FieldFileTransferOptions).Data
+	if !bytes.Equal(options, []byte{0, 2}) {
+		options = nil
+	}
 	if options != nil {
 		// A preview sends the data fork alone.
 		xferSize = hlFile.Ffo.DataHeader.DataSize
@@ -98,7 +103,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
 		NewWaitingCountField(waiting),
 		hotline.NewField(hotline.FieldTransferSize, be32(xferSize)),
-		hotline.NewField(hotline.FieldFileSize, be32(hlFile.Ffo.DataHeader.DataSize)),
+		hotline.NewField(hotline.FieldFileSize, be32(wholeFileSize(hlFile))),
 	))
 
 	return res
@@ -219,7 +224,8 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Validate the destination now, so the upload-folder check below sees the folder the
 	// transfer will actually write to.
-	if _, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder()); err != nil {
+	fullFolderPath, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
+	if err != nil {
 		cc.Logger.Error("upload folder: read path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgUploadTemplate, folderName, failureReason(err)))
 	}
@@ -232,6 +238,17 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if !cc.uploadFolderExists(fp, t.Field(hotline.FieldFilePath).Data) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgUploadFolderNotFoundTemplate, "folder", folderName))
+	}
+
+	// As in Hotline Server 1.9.1, a folder is added to only when the client asks to resume it
+	// (option 1), and can be resumed only if it is there.
+	resume := bytes.Equal(t.Field(hotline.FieldFileTransferOptions).Data, []byte{0, 1})
+	_, statErr := cc.Server.FS.Stat(fullFolderPath)
+	switch {
+	case statErr == nil && !resume:
+		return cc.NewErrReply(t, cc.errText(ErrMsgFolderUploadConflictTemplate, folderName))
+	case statErr != nil && resume:
+		return cc.NewErrReply(t, cc.errText(ErrMsgResumeFolderMissingTemplate, folderName))
 	}
 
 	itemCount, err := t.Field(hotline.FieldFolderItemCount).DecodeInt()
@@ -380,4 +397,11 @@ func HandleDownloadBanner(cc *ClientConn, t *Transaction) (res []Transaction) {
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
 		hotline.NewField(hotline.FieldTransferSize, ft.TransferSize),
 	))
+}
+
+// wholeFileSize is the size of both forks together. Hotline Server 1.9.1 sends it as the file size
+// of every download, whether resumed, previewed or neither.
+func wholeFileSize(f *File) uint32 {
+	size := int64(f.Ffo.DataHeader.DataSize) + f.dataOffset + int64(f.Ffo.ResourceHeader.DataSize) + f.rsrcOffset
+	return clamp32(size)
 }

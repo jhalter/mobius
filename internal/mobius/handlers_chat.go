@@ -60,7 +60,7 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// This is indicated by the presence of the optional field FieldChatOptions set to a value of 1.
 	// Most clients do not send this option for normal chat messages.
 	if t.Field(hotline.FieldChatOptions).Data != nil && bytes.Equal(t.Field(hotline.FieldChatOptions).Data, []byte{0, 1}) {
-		prefix = fmt.Sprintf("*** %s ", chatUserName(cc))
+		prefix = fmt.Sprintf(" *** %s ", chatUserName(cc))
 	}
 
 	formattedMsg := formatChat(prefix, string(t.Field(hotline.FieldData).Data))
@@ -202,7 +202,7 @@ func (cc *ClientConn) inviteToChat(target *ClientConn, chatID []byte) []Transact
 			hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(target.GetUserName()), "private chats"))),
 			hotline.NewField(hotline.FieldUserName, target.GetUserName()),
 			hotline.NewField(hotline.FieldUserID, target.ID.Bytes()),
-			hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
+			hotline.NewField(hotline.FieldOptions, []byte{0, 3}), // a refused chat, as opposed to 2 for a refused message
 		)
 	}
 	return append([]Transaction{invitation}, cc.autoReplyFrom(target)...)
@@ -248,7 +248,7 @@ func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 //   - 103 User ID  Required - User to invite
 //   - 114 Chat ID  Required
 //
-// Reply is not expected.
+// There is no reply, as on the original servers.
 func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessOpenChat) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateChat)
@@ -257,17 +257,7 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	targetID, _ := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
 	chatID := t.Field(hotline.FieldChatID).Data
 
-	return append(
-		cc.inviteToChat(cc.Server.presentClient(targetID), chatID),
-		cc.NewReply(
-			t,
-			hotline.NewField(hotline.FieldChatID, chatID),
-			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
-			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
-		),
-	)
+	return cc.inviteToChat(cc.Server.presentClient(targetID), chatID)
 }
 
 // HandleRejectChatInvite rejects an invitation to join a chat.

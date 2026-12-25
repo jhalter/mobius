@@ -87,7 +87,8 @@ func creatorName(info *hotline.InfoFork) string {
 	if strings.EqualFold(string(info.CreatorSignature), "ttxt") {
 		return "SimpleText"
 	}
-	return info.FriendlyCreator()
+	// A folder has no creator: the original servers say so without the space that pads the code.
+	return strings.TrimRight(info.FriendlyCreator(), " ")
 }
 
 // HandleSetFileInfo sets information for the specified file on the server.

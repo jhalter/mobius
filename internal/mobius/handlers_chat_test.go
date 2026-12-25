@@ -416,7 +416,7 @@ func TestHandleChatSend(t *testing.T) {
 					IsReply:  false,
 					Type:     106,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("\r*** Testy McTest performed action")),
+						hotline.NewField(hotline.FieldData, []byte("\r *** Testy McTest performed action")),
 					},
 				},
 				{
@@ -424,7 +424,7 @@ func TestHandleChatSend(t *testing.T) {
 					IsReply:  false,
 					Type:     106,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("\r*** Testy McTest performed action")),
+						hotline.NewField(hotline.FieldData, []byte("\r *** Testy McTest performed action")),
 					},
 				},
 			},
@@ -980,7 +980,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						hotline.NewField(hotline.FieldData, []byte("UserB does not accept private chats.")),
 						hotline.NewField(hotline.FieldUserName, []byte("UserB")),
 						hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-						hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
+						hotline.NewField(hotline.FieldOptions, []byte{0, 3}),
 					},
 				},
 				{
@@ -1386,17 +1386,6 @@ func TestHandleInviteToChat(t *testing.T) {
 					},
 				},
 				// Reply to inviting user
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Type:     0, // Reply type is [0, 0]
-					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldUserName, []byte("Inviter")),
-						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-						hotline.NewField(hotline.FieldUserIconID, []byte{0, 2}),
-						hotline.NewField(hotline.FieldUserFlags, []byte{0, 3}),
-					},
-				},
 			},
 		},
 		{
@@ -1441,18 +1430,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						hotline.NewField(hotline.FieldData, []byte("Invitee does not accept private chats.")),
 						hotline.NewField(hotline.FieldUserName, []byte("Invitee")),
 						hotline.NewField(hotline.FieldUserID, []byte{0, 5}),
-						hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
-					},
-				},
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Type:     0,
-					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldUserName, []byte("Inviter")),
-						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-						hotline.NewField(hotline.FieldUserIconID, []byte{0, 2}),
-						hotline.NewField(hotline.FieldUserFlags, []byte{0, 3}),
+						hotline.NewField(hotline.FieldOptions, []byte{0, 3}),
 					},
 				},
 			},
@@ -1487,20 +1465,7 @@ func TestHandleInviteToChat(t *testing.T) {
 					},
 				},
 			},
-			want: []Transaction{
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Type:     0,
-					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldChatID, []byte{0, 0, 0, 10}),
-						hotline.NewField(hotline.FieldUserName, []byte("Inviter")),
-						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-						hotline.NewField(hotline.FieldUserIconID, nil),
-						hotline.NewField(hotline.FieldUserFlags, []byte{0, 0}),
-					},
-				},
-			},
+			want: []Transaction{},
 		},
 		{
 			name: "returns error when user lacks permission",
@@ -1577,17 +1542,6 @@ func TestHandleInviteToChat(t *testing.T) {
 					},
 				},
 				// Reply to inviting user
-				{
-					ClientID: 10,
-					IsReply:  true,
-					Type:     0, // Reply type is [0, 0]
-					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldUserName, []byte("Host")),
-						hotline.NewField(hotline.FieldUserID, []byte{0, 10}),
-						hotline.NewField(hotline.FieldUserIconID, []byte{0, 15}),
-						hotline.NewField(hotline.FieldUserFlags, []byte{0, 20}),
-					},
-				},
 			},
 		},
 	}

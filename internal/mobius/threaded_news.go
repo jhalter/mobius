@@ -204,13 +204,9 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 		return fmt.Errorf("parent article %d does not exist", parentID)
 	}
 
-	nextID, prevID, err := nextNewsArticleID(cat.Articles)
+	nextID, _, err := nextNewsArticleID(cat.Articles)
 	if err != nil {
 		return err
-	}
-	hasPrev := prevID != 0
-	if hasPrev {
-		binary.BigEndian.PutUint32(article.PrevArt[:], prevID)
 	}
 
 	// Refuse the post if the category's article list would no longer fit in its 2-byte field.
@@ -219,37 +215,13 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 		delete(cat.Articles, nextID)
 		return err
 	}
-
-	var oldNextArt [4]byte
-	if hasPrev {
-		// Save old value for rollback
-		oldNextArt = cat.Articles[prevID].NextArt
-
-		// Set next article Type
-		binary.BigEndian.PutUint32(cat.Articles[prevID].NextArt[:], nextID)
-	}
-
-	// Update parent article with first child reply
-	setFirstChild := false
-	if parentID != 0 {
-		parentArt := cat.Articles[parentID]
-
-		if parentArt.FirstChildArt == [4]byte{0, 0, 0, 0} {
-			setFirstChild = true
-			binary.BigEndian.PutUint32(parentArt.FirstChildArt[:], nextID)
-		}
-	}
+	linkArticles(cat.Articles)
 
 	cats[catName] = cat
 
 	if err := n.writeFile(); err != nil {
 		delete(cat.Articles, nextID)
-		if hasPrev {
-			cat.Articles[prevID].NextArt = oldNextArt
-		}
-		if setFirstChild {
-			cat.Articles[parentID].FirstChildArt = [4]byte{}
-		}
+		linkArticles(cat.Articles)
 		cats[catName] = cat
 		return err
 	}
@@ -332,24 +304,40 @@ func articlesWithout(articles map[uint32]*NewsArticle, id uint32, recursive bool
 	return kept
 }
 
-// linkArticles sets each article's links to the ones before and after it and to its first reply.
+// linkArticles sets each article's links as Hotline Server 1.9.1 does: previous and next are the
+// neighbours among the articles with the same parent, in the order they were posted, and the first
+// child is the oldest reply. A reply whose parent is gone counts as a top-level article.
 func linkArticles(articles map[uint32]*NewsArticle) {
 	for _, art := range articles {
 		art.PrevArt, art.NextArt, art.FirstChildArt = [4]byte{}, [4]byte{}, [4]byte{}
 	}
 
-	var prevID uint32
+	lastSibling := map[uint32]uint32{}
 	for _, id := range slices.Sorted(maps.Keys(articles)) {
 		art := articles[id]
-		if prev := articles[prevID]; prev != nil {
-			binary.BigEndian.PutUint32(art.PrevArt[:], prevID)
-			binary.BigEndian.PutUint32(prev.NextArt[:], id)
+		parentID := binary.BigEndian.Uint32(art.ParentArt[:])
+		parent := articles[parentID]
+		if parent == nil || parent == art {
+			parentID, parent = 0, nil
 		}
-		parent := articles[binary.BigEndian.Uint32(art.ParentArt[:])]
-		if parent != nil && parent != art && parent.FirstChildArt == [4]byte{} {
+		if prevID, ok := lastSibling[parentID]; ok {
+			binary.BigEndian.PutUint32(art.PrevArt[:], prevID)
+			binary.BigEndian.PutUint32(articles[prevID].NextArt[:], id)
+		} else if parent != nil {
 			binary.BigEndian.PutUint32(parent.FirstChildArt[:], id)
 		}
-		prevID = id
+		lastSibling[parentID] = id
+	}
+}
+
+// linkGroupings links the articles of every category in groupings, bundles included. Files written
+// by earlier versions chained all of a category's articles together whatever their parent.
+func linkGroupings(groupings map[string]NewsGrouping) {
+	for _, g := range groupings {
+		if len(g.Articles) > 0 {
+			linkArticles(g.Articles)
+		}
+		linkGroupings(g.SubCats)
 	}
 }
 
@@ -379,7 +367,12 @@ func (n *ThreadedNewsYAML) Reload() error {
 
 	n.ThreadedNews = ThreadedNews{}
 
-	return yaml.NewDecoder(fh).Decode(&n.ThreadedNews)
+	if err := yaml.NewDecoder(fh).Decode(&n.ThreadedNews); err != nil {
+		return err
+	}
+	linkGroupings(n.ThreadedNews.Categories)
+
+	return nil
 }
 
 func (n *ThreadedNewsYAML) writeFile() error {
