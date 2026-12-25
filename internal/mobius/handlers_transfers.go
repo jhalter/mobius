@@ -46,7 +46,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	hlFile, err := newDownloadFile(cc.ReadFileStore(), fullFilePath, resume)
+	hlFile, err := newDownloadFile(cc.ReadFileStore(), fullFilePath, resume, cc.TextEncoder())
 	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}

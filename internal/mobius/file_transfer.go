@@ -282,17 +282,17 @@ type FileTransfer struct {
 	cancel context.CancelFunc
 }
 
-// textDecoder and textEncoder convert the names in a folder transfer from and to the client's text
+// textDecoder and textEncoder convert the names of files from and to the client's text
 // encoding. A FileTransfer that was not made by newFileTransfer leaves them as they are.
 func (ft *FileTransfer) textDecoder() *encoding.Decoder {
-	if ft.ClientConn == nil || ft.ClientConn.TextDecoder() == nil {
+	if ft.ClientConn == nil || ft.ClientConn.Server == nil || ft.ClientConn.TextDecoder() == nil {
 		return encoding.Nop.NewDecoder()
 	}
 	return ft.ClientConn.TextDecoder()
 }
 
 func (ft *FileTransfer) textEncoder() *encoding.Encoder {
-	if ft.ClientConn == nil || ft.ClientConn.TextEncoder() == nil {
+	if ft.ClientConn == nil || ft.ClientConn.Server == nil || ft.ClientConn.TextEncoder() == nil {
 		return encoding.Nop.NewEncoder()
 	}
 	return ft.ClientConn.TextEncoder()
@@ -451,24 +451,21 @@ func (fu *folderUpload) FormattedPath(decoder *encoding.Decoder) (string, error)
 		if len(segmentData) >= 3 {
 			segLen := int(segmentData[2])
 			if len(segmentData) >= 3+segLen {
-				segment, err := decoder.String(string(segmentData[3 : 3+segLen]))
+				segment, err := decodeName(decoder, segmentData[3:3+segLen])
 				if err != nil {
-					return "", fmt.Errorf("invalid folder upload item encoding: %w", err)
-				}
-				if !ValidPathComponent(segment) {
-					return "", fmt.Errorf("%w: folder upload item %q", ErrInvalidPath, segment)
+					return "", fmt.Errorf("folder upload item: %w", err)
 				}
 				pathSegments = append(pathSegments, segment)
 			}
 		}
 	}
 
-	return path.Join(pathSegments...), nil
+	return joinNames(pathSegments...)
 }
 
 func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, fs FileStore, rLogger *slog.Logger, preserveForks bool) error {
 	fs = fileTransfer.ClientConn.storeForReads(fs, fileTransfer.FileRoot)
-	hlFile, err := newDownloadFile(fs, fullPath, fileTransfer.FileResumeData)
+	hlFile, err := newDownloadFile(fs, fullPath, fileTransfer.FileResumeData, fileTransfer.textEncoder())
 	if err != nil {
 		return fmt.Errorf("reading file header: %w", err)
 	}
@@ -744,7 +741,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return nil
 		}
 
-		hlFile, err := newDownloadFile(fileStore, walkPath, resume)
+		hlFile, err := newDownloadFile(fileStore, walkPath, resume, fileTransfer.textEncoder())
 		if err != nil {
 			return err
 		}
@@ -841,6 +838,10 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			return err
 		}
 		itemPath := path.Join(fullPath, itemRelPath)
+		// A file without a path would be stored beside the uploaded folder, not in it.
+		if itemRelPath == "" && fu.IsFolder != [2]byte{0, 1} {
+			return fmt.Errorf("%w: folder upload item without a name", ErrInvalidPath)
+		}
 
 		if fu.IsFolder == [2]byte{0, 1} {
 			if _, err := fileStore.Stat(itemPath); os.IsNotExist(err) {

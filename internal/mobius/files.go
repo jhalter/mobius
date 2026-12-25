@@ -109,8 +109,8 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
 		}
 
-		strippedName := strings.ReplaceAll(file.Name(), ".incomplete", "")
-		encodedName, err := encoder.String(strippedName)
+		strippedName := strings.TrimSuffix(file.Name(), IncompleteFileSuffix)
+		encodedName, err := encoder.String(toClientName(strippedName))
 		if err != nil {
 			// Clients can only ask for the composed form of the name, which does not find the file
 			// on every filesystem.

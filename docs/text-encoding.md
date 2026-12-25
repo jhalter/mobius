@@ -68,6 +68,14 @@ Mac Roman supports 256 characters, covering most Western European languages. If 
 
 Files copied from a Mac can have names in which an accented letter is stored as two characters, the letter and its accent. Mobius sends clients the single accented letter. Linux treats the two forms as different names, so a client could not open the file, and Mobius leaves it out of file lists there and logs a warning. Rename such files, for example with `convmv -f utf8 -t utf8 --nfc`, to list them.
 
+### Slashes and colons in names
+
+Names on a classic Mac can contain a slash, which other systems use to separate folders. Mobius stores a slash as a colon, as macOS does, and sends colons to clients as slashes. A file that a client names `AC/DC` is `AC:DC` on disk, and the Finder shows it as `AC/DC`. A classic Mac name can't contain a colon, so the two never clash. This happens with either `Encoding`.
+
+Windows can't use slashes, backslashes or colons in names, so a server on Windows stores each as an underscore, and clients see the underscore.
+
+Mobius refuses a name that some system could take for a path out of its folder, such as `../file`, `/file` or `a/.ssh`. If a file on disk already has such a name, clients see it with underscores in place of the slashes, and cannot open it until you rename it.
+
 ### Mixing client types
 
 The [Mobius client](https://github.com/jhalter/mobius-hotline-client) sends Mac Roman unless a bookmark's Text Encoding is set to UTF-8. Other modern Hotline clients that send UTF-8 for file operations may produce unexpected file names on disk, since the server assumes all clients send Mac Roman. If you primarily serve modern clients, consider setting `Encoding: utf8` in your config to disable the Mac Roman conversion.

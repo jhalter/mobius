@@ -18,6 +18,7 @@ import (
 	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 )
 
@@ -453,7 +454,7 @@ func TestIncompleteUploadIsDescribedAsPartial(t *testing.T) {
 	write("part.txt"+IncompleteFileSuffix, []byte("half"))
 	file := filepath.Join(dir, "part.txt")
 
-	partial, err := newDownloadFile(&OSFileStore{}, file, nil)
+	partial, err := newDownloadFile(&OSFileStore{}, file, nil, encoding.Nop.NewEncoder())
 	require.NoError(t, err)
 	assert.EqualValues(t, "HTft", partial.Ffo.Info.TypeSignature)
 	assert.EqualValues(t, "HTLC", partial.Ffo.Info.CreatorSignature)
@@ -464,7 +465,7 @@ func TestIncompleteUploadIsDescribedAsPartial(t *testing.T) {
 	assert.EqualValues(t, "TEXT", kept.Ffo.Info.TypeSignature)
 
 	write("part.txt", []byte("whole"))
-	whole, err := newDownloadFile(&OSFileStore{}, file, nil)
+	whole, err := newDownloadFile(&OSFileStore{}, file, nil, encoding.Nop.NewEncoder())
 	require.NoError(t, err)
 	assert.EqualValues(t, "TEXT", whole.Ffo.Info.TypeSignature)
 }

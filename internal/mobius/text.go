@@ -7,10 +7,11 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// encodeName encodes the name of a file or folder for clients. macOS can store an accented letter
-// as the letter and a separate accent, which Mac Roman lacks, so a name that has no encoding as it
-// is gets one from its composed form.
+// encodeName encodes the name on disk of a file or folder for clients. macOS can store an accented
+// letter as the letter and a separate accent, which Mac Roman lacks, so a name that has no encoding
+// as it is gets one from its composed form.
 func encodeName(encoder *encoding.Encoder, name string) (string, error) {
+	name = toClientName(name)
 	encoded, err := encoder.String(name)
 	if err != nil {
 		return encoder.String(norm.NFC.String(name))
@@ -25,7 +26,7 @@ func encodeNameLossy(encoder *encoding.Encoder, name string) string {
 		return encoded
 	}
 	var b strings.Builder
-	for _, r := range norm.NFC.String(name) {
+	for _, r := range norm.NFC.String(toClientName(name)) {
 		encoded, err := encoder.String(string(r))
 		if err != nil {
 			encoded = "_"

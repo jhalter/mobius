@@ -62,7 +62,7 @@ func TestReadPathRejectsMultiComponentNames(t *testing.T) {
 	}{
 		{"parent file name", nil, ".."},
 		{"dot file name", nil, "."},
-		{"slash in file name", nil, "Drop Box/doc.txt"},
+		{"parent in file name", nil, "Drop Box/../doc.txt"},
 		{"backslash in file name", nil, `..\Users\admin.yaml`},
 		{"NUL in file name", nil, "a\x00b"},
 		{"parent path item", rawFilePath(".."), "x"},
@@ -186,7 +186,7 @@ func TestItemRequestsRequireAName(t *testing.T) {
 }
 
 func TestNewFolderRejectsMultiComponentNames(t *testing.T) {
-	for _, name := range []string{"..", "a/b", `..\escape`, "Public/Team Drop Box/new"} {
+	for _, name := range []string{"..", "a/../b", `..\escape`, "Public/Team Drop Box/../new"} {
 		t.Run(name, func(t *testing.T) {
 			cc, store := fileSecurityClient(t)
 			tr := NewTransaction(hotline.TranNewFolder, cc.ID,
@@ -199,7 +199,17 @@ func TestNewFolderRejectsMultiComponentNames(t *testing.T) {
 		})
 	}
 
+	// A slash is part of the name, not a way into another folder.
 	cc, store := fileSecurityClient(t)
+	req := NewTransaction(hotline.TranNewFolder, cc.ID,
+		hotline.NewField(hotline.FieldFileName, []byte("Public/Team Drop Box/new")))
+	require.Zero(t, HandleNewFolder(cc, &req)[0].ErrorCode)
+	_, err := store.Stat("Files/Public/Team Drop Box/new")
+	assert.Error(t, err)
+	_, err = store.Stat("Files/" + localNames.Replace("Public/Team Drop Box/new"))
+	assert.NoError(t, err)
+
+	cc, store = fileSecurityClient(t)
 	tr := NewTransaction(hotline.TranNewFolder, cc.ID,
 		hotline.NewField(hotline.FieldFilePath, rawFilePath("Public")),
 		hotline.NewField(hotline.FieldFileName, []byte("New Folder")))

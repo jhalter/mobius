@@ -130,14 +130,11 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	var decodedNewName, fullNewFilePath string
 	if fileNewName != nil {
-		decodedNewName, err = cc.TextDecoder().String(string(fileNewName))
+		// File.Move joins this directly to the destination directory, so it must be a single
+		// component.
+		decodedNewName, err = decodeName(cc.TextDecoder(), fileNewName)
 		if err != nil {
 			cc.Logger.Error("set file info: decode new name", "err", err)
-			return cc.NewErrReply(t, ErrMsgRenameFile)
-		}
-		// File.Move joins Name directly to the destination directory. Require a single
-		// component, rejecting both Unix and Windows separators before any mutations.
-		if decodedNewName == "" || decodedNewName == "." || decodedNewName == ".." || strings.ContainsAny(decodedNewName, "/\\\x00") {
 			return cc.NewErrReply(t, ErrMsgRenameFile)
 		}
 		fullNewFilePath, err = ReadPath(cc.FileRoot(), filePath, fileNewName, cc.TextDecoder())

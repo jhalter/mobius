@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding"
@@ -15,16 +18,106 @@ import (
 // entry inside its parent folder.
 var ErrInvalidPath = errors.New("invalid file path")
 
-// ValidPathComponent reports whether name, decoded from a client request, names exactly one
-// entry inside its parent folder on this platform. Names are rejected rather than cleaned:
-// cleaning "upload/.." or `..\x` yields a different folder from the one the client named,
-// which permission checks on the raw item would not see.
-func ValidPathComponent(name string) bool {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+// validLocalName reports whether name names exactly one entry inside its parent folder on the
+// operating system goos. Names are rejected rather than cleaned: cleaning "upload/.." yields a
+// different folder from the one the client named, which permission checks on the raw item would not
+// see.
+func validLocalName(goos, name string) bool {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 		return false
 	}
-	// On Windows a colon names a drive or an alternate data stream.
-	return runtime.GOOS != "windows" || !strings.Contains(name, ":")
+	// Windows also separates folders by backslashes, uses colons for drives and alternate data
+	// streams, and ignores dots and spaces at the end of a name.
+	return goos != "windows" || !strings.ContainsAny(name, `\:`) && strings.TrimRight(name, " .") != ""
+}
+
+// leavesFolder reports whether some program could read name as a path that leads out of the folder
+// it is in: one that starts at the root, or has ".." in it, with any system's separators. Windows
+// ignores spaces and dots at the end of a name, and older versions took "..." for two folders up.
+// A name that would be a path to a hidden file, such as "x/.ssh", counts too.
+func leavesFolder(name string) bool {
+	name = strings.TrimFunc(name, isBlank)
+	parts := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune(`/\:`, r) })
+	return strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) ||
+		slices.ContainsFunc(parts, func(part string) bool {
+			part = strings.TrimFunc(part, isBlank)
+			onlyDots := strings.TrimFunc(part, func(r rune) bool { return r == '.' || isBlank(r) }) == ""
+			return strings.HasPrefix(part, ".") && (part != name || onlyDots)
+		})
+}
+
+// isBlank reports whether r may show as nothing, or is a byte that is not valid UTF-8, which may be
+// a space in another encoding.
+func isBlank(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r) || r == unicode.ReplacementChar
+}
+
+// Names on a classic Mac can contain slashes and backslashes, but not colons.
+var (
+	localNames  = newLocalNameReplacer(runtime.GOOS)
+	clientNames = newClientNameReplacer(runtime.GOOS)
+)
+
+// toClientName returns the name for clients of the file or folder called name on disk. It never
+// returns a path out of the folder that a client saves the file in: a name on disk that would be
+// one, which clients cannot give a file, is defused.
+func toClientName(name string) string {
+	converted := clientNames.Replace(name)
+	if converted == "" || leavesFolder(converted) {
+		return "_" + unsafeNameParts.Replace(converted)
+	}
+	return converted
+}
+
+var unsafeNameParts = strings.NewReplacer("/", "_", `\`, "_", ":", "_")
+
+// newLocalNameReplacer returns the replacer that turns a client's name for a file into its name on
+// disk. A slash becomes a colon, as on macOS, whose Finder shows it as a slash again. Windows can
+// use none of these characters.
+func newLocalNameReplacer(goos string) *strings.Replacer {
+	if goos == "windows" {
+		return strings.NewReplacer("/", "_", `\`, "_", ":", "_")
+	}
+	return strings.NewReplacer("/", ":")
+}
+
+// newClientNameReplacer returns the replacer that turns a name on disk into the one for clients.
+func newClientNameReplacer(goos string) *strings.Replacer {
+	if goos == "windows" {
+		// Only an object store filled from another system can have such names.
+		return strings.NewReplacer("/", "_", `\`, "_", ":", "_")
+	}
+	return strings.NewReplacer(":", "/")
+}
+
+// decodeName returns the name on disk for a name from a client, which must name one entry inside
+// its parent folder.
+//
+// A name that looks like a path out of that folder would be harmless on disk, but is refused all
+// the same: other clients that it is listed to might follow it.
+func decodeName(decoder *encoding.Decoder, name []byte) (string, error) {
+	decoded, err := decoder.String(string(name))
+	if err != nil {
+		return "", fmt.Errorf("invalid name encoding: %w", err)
+	}
+	local := localNames.Replace(decoded)
+	// File lists show a partial file without its suffix, so what remains must be safe too.
+	listed := strings.TrimSuffix(decoded, IncompleteFileSuffix)
+	if leavesFolder(decoded) || leavesFolder(listed) || !validLocalName(runtime.GOOS, local) || !filepath.IsLocal(local) {
+		return "", fmt.Errorf("%w: name %q", ErrInvalidPath, decoded)
+	}
+	return local, nil
+}
+
+// joinNames joins names from decodeName into a relative path. Each is a single name, so the path
+// cannot lead out of the folder that it is relative to. This checks that again on the result, in
+// case a name ever gets here unchecked.
+func joinNames(names ...string) (string, error) {
+	joined := path.Join(names...)
+	if joined != "" && !filepath.IsLocal(joined) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidPath, joined)
+	}
+	return joined, nil
 }
 
 // ReadPath returns the path of fileName within filePath under fileRoot. Every path item and a
@@ -38,29 +131,30 @@ func ReadPath(fileRoot string, filePath, fileName []byte, decoder *encoding.Deco
 		}
 	}
 
-	// Decode only client-provided path components using the configured text encoding.
-	// The fileRoot is already a UTF-8 filesystem path and must not be decoded.
-	var subPath string
+	// Decode only client-provided path components. The fileRoot is already a UTF-8 filesystem path
+	// and must not be decoded.
+	var names []string
 	for _, pathItem := range fp {
-		name, err := decoder.String(pathItem)
+		name, err := decodeName(decoder, []byte(pathItem))
 		if err != nil {
-			return "", fmt.Errorf("invalid filepath encoding: %w", err)
+			return "", fmt.Errorf("path item: %w", err)
 		}
-		if !ValidPathComponent(name) {
-			return "", fmt.Errorf("%w: path item %q", ErrInvalidPath, name)
-		}
-		subPath = path.Join(subPath, name)
+		names = append(names, name)
 	}
 
-	decodedFileName, err := decoder.String(string(fileName))
+	if len(fileName) > 0 {
+		name, err := decodeName(decoder, fileName)
+		if err != nil {
+			return "", fmt.Errorf("file name: %w", err)
+		}
+		names = append(names, name)
+	}
+
+	relPath, err := joinNames(names...)
 	if err != nil {
-		return "", fmt.Errorf("invalid filename encoding: %w", err)
+		return "", err
 	}
-	if decodedFileName != "" && !ValidPathComponent(decodedFileName) {
-		return "", fmt.Errorf("%w: file name %q", ErrInvalidPath, decodedFileName)
-	}
-
-	return path.Join(fileRoot, subPath, decodedFileName), nil
+	return path.Join(fileRoot, relPath), nil
 }
 
 // ReadItemPath is ReadPath for a request that acts on one named file or folder. The name is

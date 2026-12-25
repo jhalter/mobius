@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/jhalter/hotline"
+	"golang.org/x/text/encoding"
 )
 
 const (
@@ -39,7 +40,7 @@ type File struct {
 //
 // It applies resume entries by fork type. The information fork is always sent in full, and a
 // missing entry means the client has none of that fork.
-func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData) (*File, error) {
+func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData, encoder *encoding.Encoder) (*File, error) {
 	var dataOffset, rsrcOffset int64
 	if resume != nil {
 		for _, entry := range resume.Forks {
@@ -63,6 +64,9 @@ func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData) 
 		return nil, fmt.Errorf("%s is a folder", f.Name)
 	}
 	f.markIncomplete()
+	// The information fork can carry any name that an uploader chose. Send the one that the file is
+	// listed by, which is safe for clients to save it under.
+	f.Ffo.Info.Name = []byte(encodeNameLossy(encoder, f.Name))
 	return f, nil
 }
 
