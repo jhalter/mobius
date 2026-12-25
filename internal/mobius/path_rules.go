@@ -12,6 +12,7 @@ import (
 
 	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding"
+	"golang.org/x/text/unicode/norm"
 )
 
 // ErrInvalidPath indicates a client file name or path item that does not name exactly one
@@ -52,16 +53,18 @@ func isBlank(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r) || r == unicode.ReplacementChar
 }
 
-// foldName returns name in lower case and without invisible characters. Some filesystems ignore
-// either when they look up a name: letter case on macOS and Windows, and invisible characters on
-// HFS+.
+// foldName returns name with every difference removed that some filesystem ignores when it looks
+// up a name: letter case on macOS and Windows, invisible characters on HFS+ and on ext4 with case
+// folding, and the different forms of a character, such as full-width letters, on ZFS with
+// normalization. No filesystem ignores all of them, so two names that fold alike may be two
+// folders. A rule that protects a name therefore protects more than it has to, never less.
 func foldName(name string) string {
 	return strings.ToLower(strings.Map(func(r rune) rune {
 		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 			return -1
 		}
 		return r
-	}, name))
+	}, norm.NFKD.String(name)))
 }
 
 // isCompanion reports whether name is one that Mobius gives the hidden files beside a file that
