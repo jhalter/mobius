@@ -246,8 +246,8 @@ func TestMemClientMgr_AddSkipsIDsInUse(t *testing.T) {
 	assert.Equal(t, hotline.ClientID(1), reused.ID)
 }
 
-// A login from an address that already has MaxConnectionsPerIP sessions is refused with a
-// message. IPv4 addresses seen through an IPv6 socket count as the same address.
+// A connection from an address that already has MaxConnectionsPerIP of them is closed after the
+// handshake without a word, as in the original server. IPv4 addresses seen through an IPv6 socket count as the same address.
 func TestServer_handleNewConnection_maxConnectionsPerIP(t *testing.T) {
 	srv := newLoginTestServer(map[string]*Account{
 		"admin": accountWithPassword(t, "admin", "password"),
@@ -262,23 +262,23 @@ func TestServer_handleNewConnection_maxConnectionsPerIP(t *testing.T) {
 		require.NoError(t, srv.handleNewConnection(context.Background(), conn, remote))
 		srv.connWG.Wait()
 
-		assert.Contains(t, string(conn.written()), "Too many connections from your address", remote)
+		assert.Equal(t, string(hotline.ServerHandshake), string(conn.written()), remote)
 		assert.Empty(t, srv.ClientMgr.List())
 	}
-	assert.Equal(t, 2, srv.ipSessions[full], "refused logins are not counted")
+	assert.Equal(t, 2, srv.ipSessions[full], "refused connections are not counted")
 
 	// Another address is unaffected, and a session gives its place back when it ends.
 	other := &scriptedConn{in: loginInput(t, "admin", "password")}
 	require.NoError(t, srv.handleNewConnection(context.Background(), other, "5.6.7.8:1000"))
 	srv.connWG.Wait()
-	assert.NotContains(t, string(other.written()), "Too many connections")
+	assert.Contains(t, string(other.written()), "Test Server")
 	assert.NotContains(t, srv.ipSessions, netip.MustParseAddr("5.6.7.8"))
 
 	srv.releaseIPSession(full)
 	again := &scriptedConn{in: loginInput(t, "admin", "password")}
 	require.NoError(t, srv.handleNewConnection(context.Background(), again, "1.2.3.4:5002"))
 	srv.connWG.Wait()
-	assert.NotContains(t, string(again.written()), "Too many connections", "a freed place can be used")
+	assert.Contains(t, string(again.written()), "Test Server", "a freed place can be used")
 	assert.Equal(t, 1, srv.ipSessions[full])
 }
 

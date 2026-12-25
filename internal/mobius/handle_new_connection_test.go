@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -61,9 +63,13 @@ func loginInput(t *testing.T, login, password string, extraFields ...hotline.Fie
 	}, extraFields...)
 
 	buf := bytes.NewBuffer([]byte(hotline.ClientHandshake))
-	buf.Write(serializeTransaction(t, NewTransaction(hotline.TranLogin, 0, fields...)))
+	request := NewTransaction(hotline.TranLogin, 0, fields...)
+	request.ID = loginInputID
+	buf.Write(serializeTransaction(t, request))
 	return buf
 }
+
+const loginInputID uint32 = 7
 
 // newLoginTestServer builds a Server wired with the minimum dependencies handleNewConnection needs
 // to run a login to completion.
@@ -169,13 +175,18 @@ func TestServer_handleNewConnection_incorrectLogin(t *testing.T) {
 		"admin": accountWithPassword(t, "admin", "password"),
 	})
 
+	presence := &stubPresence{}
+	srv.Presence = presence
+
 	conn := &scriptedConn{in: loginInput(t, "admin", "wrongpassword")}
 
 	require.NoError(t, srv.handleNewConnection(context.Background(), conn, "192.168.1.5:1234"))
 	srv.connWG.Wait()
 
-	assert.Contains(t, string(conn.written()), "Incorrect login")
+	assertLoginRefused(t, conn, "Incorrect login.")
 	assert.Empty(t, srv.ClientMgr.List())
+	assert.Empty(t, presence.connected, "someone who never got in was reported online")
+	assert.Empty(t, presence.disconnected)
 }
 
 func TestServer_handleNewConnection_bannedUsername(t *testing.T) {
@@ -190,7 +201,7 @@ func TestServer_handleNewConnection_bannedUsername(t *testing.T) {
 	require.NoError(t, srv.handleNewConnection(context.Background(), conn, "1.2.3.4:9999"))
 	srv.connWG.Wait()
 
-	assert.Contains(t, string(conn.written()), "banned")
+	assertLoginRefused(t, conn, "You are permanently banned on this server.")
 	// The offending IP should have been added to the ban list.
 	assert.Equal(t, []string{"1.2.3.4"}, ban.added)
 	// A banned user never becomes a live connection.
@@ -201,15 +212,80 @@ func TestServer_handleNewConnection_bannedIP(t *testing.T) {
 	srv := newLoginTestServer(map[string]*Account{
 		"admin": accountWithPassword(t, "admin", "password"),
 	})
-	srv.BanList = &stubBanMgr{ipBanned: true} // permaban (nil expiry)
+	until := time.Now().Add(time.Hour)
+	for want, ban := range map[string]*stubBanMgr{
+		"You are permanently banned on this server.": {ipBanned: true},
+		"You are temporarily banned on this server.": {ipBanned: true, banUntil: &until},
+	} {
+		srv.BanList = ban
+		// The ban is what a banned user hears of, even with a wrong password.
+		for _, password := range []string{"password", "wrong"} {
+			conn := &scriptedConn{in: loginInput(t, "admin", password)}
 
-	conn := &scriptedConn{in: loginInput(t, "admin", "password")}
+			require.NoError(t, srv.handleNewConnection(context.Background(), conn, "5.6.7.8:1111"))
+			srv.connWG.Wait()
 
-	require.NoError(t, srv.handleNewConnection(context.Background(), conn, "5.6.7.8:1111"))
-	srv.connWG.Wait()
+			assertLoginRefused(t, conn, want)
+			assert.Empty(t, srv.ClientMgr.List())
+		}
+	}
+}
 
-	assert.Contains(t, string(conn.written()), "permanently banned")
-	assert.Empty(t, srv.ClientMgr.List())
+// assertLoginRefused checks that the server's whole answer to the login of loginInput is an error
+// reply with the given text, as in the original servers.
+func assertLoginRefused(t *testing.T, conn *scriptedConn, text string) {
+	t.Helper()
+	want := serializeTransaction(t, Transaction{
+		IsReply: true, ID: loginInputID, ErrorCode: 1,
+		Fields: []hotline.Field{hotline.NewField(hotline.FieldError, []byte(text))},
+	})
+	assert.Equal(t, string(hotline.ServerHandshake)+string(want), string(conn.written()))
+}
+
+// A refused client is left to hang up, or it might not get to read why it was refused. What it
+// sends in the meantime is ignored, and it cannot stay for ever.
+func TestServer_handleNewConnection_refusedClientHangsUp(t *testing.T) {
+	serve := func(t *testing.T, timeout time.Duration) (net.Conn, chan error) {
+		srv := newLoginTestServer(nil)
+		srv.BanList = &stubBanMgr{ipBanned: true}
+		srv.loginTimeout = timeout
+		client, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close() })
+		done := make(chan error, 1)
+		go func() {
+			done <- srv.handleNewConnection(context.Background(), server, "5.6.7.8:1111")
+			_ = server.Close()
+		}()
+		require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
+		go func() { _, _ = client.Write(loginInput(t, "guest", "").Bytes()) }()
+		_, err := io.ReadFull(client, make([]byte, len(hotline.ServerHandshake)))
+		require.NoError(t, err)
+		reply := make([]byte, 512)
+		n, err := client.Read(reply)
+		require.NoError(t, err)
+		require.Contains(t, string(reply[:n]), ErrMsgPermanentBan)
+		return client, done
+	}
+
+	t.Run("the client hangs up", func(t *testing.T) {
+		client, done := serve(t, time.Minute)
+		_, err := client.Write(serializeTransaction(t, NewTransaction(hotline.TranKeepAlive, 0)))
+		require.NoError(t, err, "the connection was closed on the client")
+		select {
+		case err := <-done:
+			t.Fatalf("the server did not wait for the client to hang up: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		require.NoError(t, client.Close())
+		require.NoError(t, <-done)
+	})
+
+	t.Run("the client stays", func(t *testing.T) {
+		client, done := serve(t, 100*time.Millisecond)
+		_, err := client.Read(make([]byte, 1))
+		assert.ErrorIs(t, err, io.EOF)
+		require.NoError(t, <-done)
+	})
 }
 
 func TestServer_handleNewConnection_legacyNicknameBan(t *testing.T) {
@@ -273,8 +349,8 @@ func TestServer_handleNewConnection_legacyNicknameBan(t *testing.T) {
 			out := string(conn.written())
 			if tc.wantBanned {
 				assert.False(t, handled, "banned users must not reach the transaction loop")
-				assert.Contains(t, out, "You are banned on this server")
-				assert.NotContains(t, out, "Test Server", "do not send a successful login reply")
+				assertLoginRefused(t, conn, "You are permanently banned on this server.")
+				assert.Empty(t, presence.connected)
 				assert.Equal(t, []string{"192.0.2.1"}, ban.added)
 				assert.Empty(t, presence.renamed, "do not announce the banned nickname")
 				assert.Zero(t, srv.Stats.Get(StatConnectionCounter))

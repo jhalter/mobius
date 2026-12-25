@@ -120,9 +120,8 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if err := cc.Server.BanList.Add(ip, nil); err != nil {
 			cc.Logger.Error("Failed to ban IP for banned nickname", "err", err)
 		}
-		cc.Disconnect()
-		// Connection is being torn down; no reply is sent to the client.
-		return res
+		cc.dismissBanned()
+		return res // Nobody is left to reply to.
 	}
 
 	cc.SetIcon(t.Field(hotline.FieldUserIconID).Data)
@@ -214,14 +213,12 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 				return cc.NewErrReply(t, ErrMsgSaveBan)
 			}
 
-			// send message: "You are temporarily banned on this server"
 			cc.Logger.Info("Disconnect & temporarily ban user", "username", string(clientConn.GetUserName()))
 
 			res = append(res, NewTransaction(
 				hotline.TranServerMsg,
 				clientConn.ID,
 				hotline.NewField(hotline.FieldData, []byte(ErrMsgTemporaryBan)),
-				hotline.NewField(hotline.FieldChatOptions, []byte{0, 0}),
 			))
 
 		case 2:
@@ -232,14 +229,12 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 				return cc.NewErrReply(t, ErrMsgSaveBan)
 			}
 
-			// send message: "You are permanently banned on this server"
 			cc.Logger.Info("Disconnect & ban user", "username", string(clientConn.GetUserName()))
 
 			res = append(res, NewTransaction(
 				hotline.TranServerMsg,
 				clientConn.ID,
 				hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan)),
-				hotline.NewField(hotline.FieldChatOptions, []byte{0, 0}),
 			))
 		}
 	}
@@ -284,9 +279,9 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 			if err := cc.Server.BanList.Add(ip, nil); err != nil {
 				cc.Logger.Error("Failed to ban IP for banned nickname", "err", err)
 			}
-			cc.Disconnect()
-			// Connection is being torn down; no reply is sent to the client.
-			return res
+			cc.SetUserName([]byte(oldNickname)) // others never get to see the banned one
+			cc.dismissBanned()
+			return res // Nobody is left to reply to.
 		}
 	}
 

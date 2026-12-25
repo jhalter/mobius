@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jhalter/hotline"
 	"golang.org/x/crypto/bcrypt"
@@ -599,6 +600,14 @@ func (cc *ClientConn) disconnect() {
 	if err := cc.closeConnection(); err != nil {
 		cc.Server.Logger.Debug("error closing client connection", "remote_addr", cc.RemoteAddr)
 	}
+}
+
+// dismissBanned tells the client that it is permanently banned and ends its session. It runs in the
+// session's own goroutine, so nothing more is read from the client meanwhile.
+func (cc *ClientConn) dismissBanned() {
+	cc.Send(NewTransaction(hotline.TranServerMsg, cc.ID, hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan))))
+	time.Sleep(time.Second) // for the message to be written
+	cc.Disconnect()
 }
 
 // NotifyOthers returns transaction t addressed to every other present user.

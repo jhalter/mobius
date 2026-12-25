@@ -927,14 +927,6 @@ func TestServer_registerWithAllTrackers(t *testing.T) {
 	}
 }
 
-func TestSendBanMessage(t *testing.T) {
-	buf := &bytes.Buffer{}
-	sendBanMessage(buf, "You are banned")
-
-	assert.Greater(t, buf.Len(), 0)
-	assert.Contains(t, buf.String(), "You are banned")
-}
-
 // findFreePortPair returns a port p where both p and p+1 are free to listen on, as required by
 // ListenAndServe for the Hotline and file transfer listeners.
 

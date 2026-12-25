@@ -122,13 +122,13 @@ type Server struct {
 	connsClosed   bool // set once shutdown force-closes connections; later conns are closed on arrival
 	connWG        sync.WaitGroup
 
-	// ipSessions counts logged-in sessions by remote address, for MaxConnectionsPerIP. It is
+	// ipSessions counts open connections by remote address, for MaxConnectionsPerIP. It is
 	// lazily initialized under ipSessionsMu so test-constructed Servers keep working.
 	ipSessions   map[netip.Addr]int
 	ipSessionsMu sync.Mutex
 }
 
-// sessionAddr returns the address a session counts against for MaxConnectionsPerIP. IPv4
+// sessionAddr returns the address a connection counts against for MaxConnectionsPerIP. IPv4
 // addresses seen through an IPv6 socket count as plain IPv4.
 func sessionAddr(remoteAddr string) (netip.Addr, bool) {
 	ap, err := netip.ParseAddrPort(remoteAddr)
@@ -138,9 +138,9 @@ func sessionAddr(remoteAddr string) (netip.Addr, bool) {
 	return ap.Addr().Unmap().WithZone(""), true
 }
 
-// acquireIPSession counts a new session from addr and reports whether it is within
-// MaxConnectionsPerIP. Checking and counting together means simultaneous logins cannot both
-// slip under the limit. A session that is let in must call releaseIPSession when it ends.
+// acquireIPSession counts a new connection from addr and reports whether it is within
+// MaxConnectionsPerIP. Checking and counting together means simultaneous connections cannot both
+// slip under the limit. A connection that is let in must call releaseIPSession when it ends.
 func (s *Server) acquireIPSession(addr netip.Addr) bool {
 	s.ipSessionsMu.Lock()
 	defer s.ipSessionsMu.Unlock()
@@ -830,15 +830,18 @@ func (s *Server) NewClientConn(conn io.ReadWriteCloser, remoteAddr string) *Clie
 	return clientConn
 }
 
-func sendBanMessage(rwc io.Writer, message string) {
-	t := NewTransaction(
-		hotline.TranServerMsg,
-		0,
-		hotline.NewField(hotline.FieldData, []byte(message)),
-		hotline.NewField(hotline.FieldChatOptions, []byte{0, 0}),
-	)
-	_, _ = writeBinary(rwc, t)
-	time.Sleep(1 * time.Second)
+// refuseLogin answers a login with an error, as the original servers do: clients show the text of
+// the reply, and close the connection themselves. Closing it here could keep them from reading the
+// reply. Whatever else the client sends is ignored, and it has as long to hang up as it had to log
+// in.
+func (s *Server) refuseLogin(rwc io.ReadWriter, login *Transaction, message string) error {
+	var c ClientConn
+	if _, err := writeBinary(rwc, c.NewErrReply(login, message)[0]); err != nil {
+		return err
+	}
+	setReadTimeout(rwc, s.loginTimeoutOrDefault())
+	_, _ = io.Copy(io.Discard, io.LimitReader(rwc, maxRequestSize))
+	return nil
 }
 
 // handleNewConnection takes a new net.Conn and performs the initial login sequence
@@ -866,6 +869,17 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	}
 	log.handshakeOK = true
 	log.stage = "login"
+
+	// Count the connection against its address for as long as it lasts, logged in or not. One over
+	// the limit is closed without a word, as in the original server.
+	if addr, ok := sessionAddr(remoteAddr); ok {
+		if !s.acquireIPSession(addr) {
+			log.reason = "too_many_connections"
+			log.logger.Debug("Disconnecting address over MaxConnectionsPerIP")
+			return nil
+		}
+		defer s.releaseIPSession(addr)
+	}
 
 	// Create a new scanner for parsing incoming bytes into transaction tokens
 	reader := &transactionReader{Reader: rwc}
@@ -905,9 +919,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	if s.BanList != nil && s.BanList.IsUsernameBanned(login) {
 		log.reason = "banned_username"
 		_ = s.BanList.Add(ipAddr, nil)
-		sendBanMessage(rwc, "You are banned on this server")
-		log.logger.Debug("Disconnecting banned user", "login", login)
-		return nil
+		log.logger.Debug("Refusing banned user", "login", login)
+		return s.refuseLogin(rwc, &clientLogin, ErrMsgPermanentBan)
 	}
 
 	// Check if IP is banned
@@ -916,29 +929,16 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 			// permaban
 			if banUntil == nil {
 				log.reason = "banned_ip"
-				sendBanMessage(rwc, "You are permanently banned on this server")
-				log.logger.Debug("Disconnecting permanently banned IP")
-				return nil
+				log.logger.Debug("Refusing permanently banned IP")
+				return s.refuseLogin(rwc, &clientLogin, ErrMsgPermanentBan)
 			}
 			// temporary ban
 			if time.Now().Before(*banUntil) {
 				log.reason = "banned_ip"
-				sendBanMessage(rwc, "You are temporarily banned on this server")
-				log.logger.Debug("Disconnecting temporarily banned IP")
-				return nil
+				log.logger.Debug("Refusing temporarily banned IP")
+				return s.refuseLogin(rwc, &clientLogin, ErrMsgTemporaryBan)
 			}
 		}
-	}
-
-	// Count the session against its address for as long as it lasts.
-	if addr, ok := sessionAddr(remoteAddr); ok {
-		if !s.acquireIPSession(addr) {
-			log.reason = "too_many_connections"
-			sendBanMessage(rwc, "Too many connections from your address")
-			log.logger.Debug("Disconnecting address over MaxConnectionsPerIP")
-			return nil
-		}
-		defer s.releaseIPSession(addr)
 	}
 
 	c := s.NewClientConn(rwc, remoteAddr)
@@ -953,13 +953,10 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		c.writeLoop()
 	}()
 
-	if s.Presence != nil {
-		s.Presence.UserConnected(login, ipAddr)
-	}
-
 	// Remove the client from the list of connected clients when they disconnect
+	admitted := false
 	defer func() {
-		if s.Presence != nil {
+		if admitted && s.Presence != nil {
 			s.Presence.UserDisconnected(login, string(c.GetUserName()), ipAddr)
 		}
 		c.Disconnect()
@@ -968,18 +965,11 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	encodedPassword := clientLogin.Field(hotline.FieldUserPassword).Data
 	c.Version = clientLogin.Field(hotline.FieldVersion).Data
 
-	// If authentication fails, send error reply and close connection
+	// If authentication fails, send an error reply
 	if !c.Authenticate(login, encodedPassword) {
 		log.reason = "authentication_failed"
 		c.Logger.Info("Authentication failed")
-		t := c.NewErrReply(&clientLogin, "Incorrect login.")[0]
-
-		_, err := writeBinary(rwc, t)
-		if err != nil {
-			return err
-		}
-
-		return nil
+		return s.refuseLogin(rwc, &clientLogin, "Incorrect login.")
 	}
 	log.authenticated = true
 	c.Logger.Info("Authentication succeeded")
@@ -1012,15 +1002,19 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 			if err := s.BanList.Add(ipAddr, nil); err != nil {
 				c.Logger.Error("Failed to ban IP for banned nickname", "err", err)
 			}
-			sendBanMessage(rwc, "You are banned on this server")
-			c.Logger.Debug("Disconnecting banned nickname", "name", string(c.GetUserName()))
-			return nil
+			c.Logger.Debug("Refusing banned nickname", "name", string(c.GetUserName()))
+			return s.refuseLogin(rwc, &clientLogin, ErrMsgPermanentBan)
 		}
 	}
 
 	c.updateAccessFlags()
 
 	c.awaitingAgreement = len(c.GetUserName()) == 0
+
+	admitted = true
+	if s.Presence != nil {
+		s.Presence.UserConnected(login, ipAddr)
+	}
 
 	// Publish the client to the manager only now that its session state (Account, Version,
 	// UserName, Flags) is fully initialized.  Other goroutines iterate ClientMgr.List() and

@@ -700,6 +700,47 @@ func TestNicknameBanned(t *testing.T) {
 	assert.False(t, cc.nicknameBanned([]byte("bad")))
 }
 
+// Someone who takes a banned nickname once logged in is told of the ban, like someone an admin bans,
+// before the connection closes, and the reply to their next login says the same.
+func TestE2E_BannedNicknameIsToldWhy(t *testing.T) {
+	s := startE2EServer(t)
+	require.NoError(t, s.srv.BanList.BanNickname("bad"))
+	watcher := connectE2ENamed(t, s.addr, "watcher", e2eAdminLogin, e2eAdminPass)
+	renamer := connectE2ENamed(t, s.addr, "good", e2eAdminLogin, e2eAdminPass)
+	waiting := connectWaiting(t, s)
+	watcher.waitFor(hotline.TranNotifyChangeUser)
+
+	bad := hotline.NewField(hotline.FieldUserName, []byte("bad"))
+	for name, tt := range map[string]struct {
+		client *e2eClient
+		take   hotline.TranType
+	}{
+		"agreeing": {waiting, hotline.TranAgreed},
+		"renaming": {renamer, hotline.TranSetClientUserInfo},
+	} {
+		require.NoError(t, tt.client.client.Send(t.Context(), newReq(tt.take, bad)), name)
+		message := tt.client.waitFor(hotline.TranServerMsg)
+		assert.Equal(t, []hotline.Field{hotline.NewField(hotline.FieldData, []byte("You are permanently banned on this server."))}, message.Fields, name)
+		assert.Eventually(t, func() bool {
+			_, err := tt.client.client.Do(t.Context(), newReq(hotline.TranKeepAlive))
+			return err != nil
+		}, 5*time.Second, 20*time.Millisecond, "%s: still connected", name)
+	}
+
+	watcher.waitFor(hotline.TranNotifyDeleteUser)
+	assert.Equal(t, []string{"watcher"}, userNames(t, watcher))
+	watcher.mu.Lock()
+	for _, tr := range watcher.incoming {
+		assert.NotEqual(t, "bad", string(tr.Field(hotline.FieldUserName).Data), "others were shown the banned name")
+	}
+	watcher.mu.Unlock()
+
+	_, err := hotline.Dial(t.Context(), s.addr, hotline.Config{Login: "guest", Logger: NewTestLogger()})
+	var refused *hotline.ReplyError
+	require.ErrorAs(t, err, &refused)
+	assert.Contains(t, refused.Error(), "You are permanently banned on this server.")
+}
+
 // The text of a post is followed by one line ending and the separator, whatever the text ends in.
 func TestE2E_MessageBoardPostLayout(t *testing.T) {
 	s := startE2EServer(t)

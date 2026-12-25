@@ -96,9 +96,9 @@ MaxDownloads: 0
 # no limit.
 MaxDownloadsPerClient: 0
 
-# Maximum simultaneous logged-in sessions from one IP address; 0 for no limit.
-# A login over the limit is told so and disconnected. File transfer connections
-# are not counted.
+# Maximum simultaneous connections from one IP address, logged in or not; 0 for
+# no limit. A connection over the limit is closed without a message, as in the
+# original server. File transfer connections are not counted.
 MaxConnectionsPerIP: 0
 
 # Maximum transactions a session may send in a minute; 0 for no limit. A client

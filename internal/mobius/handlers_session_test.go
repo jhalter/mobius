@@ -219,7 +219,6 @@ func TestHandleDisconnectUser(t *testing.T) {
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgTemporaryBan)),
-						hotline.NewField(hotline.FieldChatOptions, []byte{0, 0}),
 					},
 				},
 				{
@@ -283,7 +282,6 @@ func TestHandleDisconnectUser(t *testing.T) {
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan)),
-						hotline.NewField(hotline.FieldChatOptions, []byte{0, 0}),
 					},
 				},
 				{

@@ -73,7 +73,7 @@ Both use the same reload operation. Connected clients and active transfers stay 
 | Setting in `config.yaml` | When the change takes effect |
 | --- | --- |
 | `MaxDownloads`, `MaxDownloadsPerClient` | Increasing a limit immediately admits eligible queued downloads. Lowering it lets transfers holding a slot finish before admitting more. |
-| `MaxConnectionsPerIP` | The next login from an address counts all sessions already connected from it. |
+| `MaxConnectionsPerIP` | The next connection from an address counts all those already open from it, logged in or not. |
 | `MaxTransactionsPerMinute` | Each session starts a fresh counting window on its next request if the limit changed. |
 | `IgnoreFiles` | The next directory listing uses the new regular expressions, including for folder item counts. These filters control visibility in listings, not access permissions. |
 | `BannerFile`, `BannerDirectory`, `BannerURL` | New sessions get the updated [banner and link](banners.md). |
