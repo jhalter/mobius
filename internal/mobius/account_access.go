@@ -23,6 +23,37 @@ func holdsAll(cc *ClientConn, access hotline.AccessBitmap) bool {
 	return true
 }
 
+// User flags that Hotline 1.9.1 sends besides those in the hotline package. The 1.9 client shows
+// them in the status column of its user list.
+const (
+	userFlagAllAccess hotline.UserFlags = 1 << 4 // The account has every permission.
+	userFlagNoAccess  hotline.UserFlags = 1 << 5 // The account has no permission at all.
+)
+
+// allAccess holds the permissions that 1.9.1 asks of an account to call it all-powerful: every
+// one that the original clients can grant except "Don't Show Agreement", which is no power.
+var allAccess = func() hotline.AccessBitmap {
+	var bits hotline.AccessBitmap
+	for a := hotline.AccessDeleteFile; a <= hotline.AccessSendPrivMsg; a++ {
+		switch a {
+		case hotline.AccessCloseChat, hotline.AccessShowInList, hotline.AccessChangeOwnPass, 19, hotline.AccessNoAgreement:
+		default:
+			bits.Set(a)
+		}
+	}
+	return bits
+}()
+
+// hasAllAccess reports whether access holds every permission in allAccess.
+func hasAllAccess(access hotline.AccessBitmap) bool {
+	for i, want := range allAccess {
+		if want&^access[i] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // accountUpdateErrMsg maps an account manager error to the reply sent to the client.
 func accountUpdateErrMsg(err error, login string) string {
 	switch {

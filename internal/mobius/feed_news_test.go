@@ -130,7 +130,8 @@ func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 	// deleted even though the source still returns it.
 	list, err = manager.ListArticles([]string{"Afterglow Releases"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, len(list.Articles))
+	require.Len(t, list.Articles, 1)
+	assert.Equal(t, "Local root", list.Articles[0].Title)
 	assert.Nil(t, manager.GetArticle([]string{"Afterglow Releases"}, rootID))
 	assert.Equal(t, 2, requests)
 

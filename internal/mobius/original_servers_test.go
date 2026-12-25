@@ -633,3 +633,276 @@ func TestListingWhileAnUploadFinishes(t *testing.T) {
 	_, err = GetFileNameList(store, filepath.Join(root, "missing"), nil, charmap.Macintosh.NewEncoder(), NewTestLogger())
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+func TestNickname(t *testing.T) {
+	for _, tt := range []struct{ name, sent, want string }{
+		{"short", "bob", "bob"},
+		{"blank", "", "***"},
+		{"longest", strings.Repeat("n", 31), strings.Repeat("n", 31)},
+		{"too long", strings.Repeat("n", 32), strings.Repeat("n", 31)},
+		{"too long in Mac Roman", strings.Repeat("\x8e", 40), strings.Repeat("\x8e", 31)},
+		{"too long in UTF-8", strings.Repeat("é", 20), strings.Repeat("é", 15)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, string(nickname([]byte(tt.sent))))
+		})
+	}
+}
+
+func TestE2E_NicknamesAreCutAndNeverBlank(t *testing.T) {
+	s := startE2EServer(t)
+	long, cut := strings.Repeat("abcde", 8), strings.Repeat("abcde", 8)[:31]
+	name := func(n string) hotline.Field { return hotline.NewField(hotline.FieldUserName, []byte(n)) }
+
+	c := connectE2ENamed(t, s.addr, long, e2eAdminLogin, e2eAdminPass)
+	newName := func() string {
+		change := c.waitFor(hotline.TranNotifyChangeUser)
+		return string(change.Field(hotline.FieldUserName).Data)
+	}
+	assert.Equal(t, []string{cut}, userNames(t, c), "named at login")
+
+	for sent, want := range map[string]string{"": "***", long: cut} {
+		require.NoError(t, c.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo, name(sent))))
+		assert.Equal(t, want, newName(), "renamed to %q", sent)
+	}
+
+	for sent, want := range map[string]string{"": "***", long + "2": cut} {
+		waiting := connectWaiting(t, s)
+		require.False(t, isError(waiting.roundTrip(newReq(hotline.TranAgreed, name(sent)))))
+		assert.Equal(t, want, newName(), "agreed as %q", sent)
+	}
+
+	// Using the server without giving a name.
+	connectWaiting(t, s).roundTrip(newReq(hotline.TranGetFileNameList))
+	names := userNames(t, c)
+	assert.Equal(t, "***", names[len(names)-1])
+}
+
+// A name that is cut short for others is still the banned one.
+func TestNicknameBanned(t *testing.T) {
+	long := strings.Repeat("n", 40)
+	srv, err := NewServer(WithLogger(NewTestLogger()))
+	require.NoError(t, err)
+	srv.BanList = &stubBanMgr{bannedNicknames: map[string]bool{long: true, "bad": true}}
+	cc := srv.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:1")
+	account := &Account{Login: "a", Name: "Account"}
+	account.Access.Set(hotline.AccessAnyName)
+	cc.SetAccount(account)
+
+	for sent, want := range map[string]bool{long: true, "bad": true, "good": false, strings.Repeat("n", 31): false} {
+		cc.SetUserName(nickname([]byte(sent)))
+		assert.Equal(t, want, cc.nicknameBanned([]byte(sent)), "%q", sent)
+	}
+
+	// Nobody sees the name that someone sends without the right to choose one.
+	cc.SetAccount(&Account{Login: "a", Name: "Account"})
+	cc.SetUserName([]byte("Account"))
+	assert.False(t, cc.nicknameBanned([]byte("bad")))
+}
+
+func TestAccessFlags(t *testing.T) {
+	without := func(bits hotline.AccessBitmap, a hotline.Access) hotline.AccessBitmap {
+		var bit hotline.AccessBitmap
+		bit.Set(a)
+		bits[a/8] &^= bit[a/8]
+		return bits
+	}
+	full := hotline.AccessBitmap{0xff, 0xf3, 0xcf, 0xef, 0xff, 0x80} // an administrator's on 1.9.1
+	require.Equal(t, full, allAccess)
+	noAgreement := full
+	noAgreement.Set(hotline.AccessNoAgreement)
+	var unused hotline.AccessBitmap
+	unused.Set(hotline.AccessCloseChat)
+
+	for name, tt := range map[string]struct {
+		access hotline.AccessBitmap
+		want   hotline.UserFlags
+	}{
+		"everything":                   {full, 18},
+		"everything, and no agreement": {noAgreement, 18},
+		"all but broadcasting":         {without(full, hotline.AccessBroadcast), 2},
+		"all but disconnecting users":  {without(full, hotline.AccessDisconUser), 0},
+		"nothing":                      {hotline.AccessBitmap{}, 32},
+		"only an unused permission":    {unused, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The flags replace those of the account's earlier permissions, and leave the others.
+			cc := &ClientConn{Flags: 2 | 16 | 32}
+			cc.SetFlag(hotline.UserFlagAway, true)
+			cc.SetAccount(&Account{Access: tt.access})
+			cc.updateAccessFlags()
+			assert.Equal(t, tt.want|hotline.UserFlagAway, cc.GetFlags())
+		})
+	}
+}
+
+// 1.9.1 sends the automatic response alone when the user also refuses the request. Mobius sends
+// the refusal too, or the sender could not tell that nothing was delivered.
+func TestE2E_AutomaticResponse(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	toBob := hotline.NewField(hotline.FieldUserID, findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "bob").Bytes())
+	setOptions := func(options byte) {
+		require.NoError(t, bob.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo,
+			hotline.NewField(hotline.FieldOptions, []byte{0, options}),
+			hotline.NewField(hotline.FieldAutomaticResponse, []byte("away")))))
+		bob.roundTrip(newReq(hotline.TranKeepAlive))
+	}
+	// next returns the text and option of the next message to alice.
+	next := func() (string, []byte) {
+		msg := alice.waitFor(hotline.TranServerMsg)
+		assert.Equal(t, "bob", string(msg.Field(hotline.FieldUserName).Data))
+		return string(msg.Field(hotline.FieldData).Data), msg.Field(hotline.FieldOptions).Data
+	}
+	var chatID hotline.Field
+	requests := []struct {
+		name, refusal string
+		pushed        hotline.TranType
+		send          func()
+	}{
+		{"message", "bob does not accept private messages.", hotline.TranServerMsg, func() {
+			require.False(t, isError(alice.roundTrip(newReq(hotline.TranSendInstantMsg, toBob, hotline.NewField(hotline.FieldData, []byte("hi"))))))
+		}},
+		{"new chat", "bob does not accept private chats.", hotline.TranInviteToChat, func() {
+			reply := alice.roundTrip(newReq(hotline.TranInviteNewChat, toBob))
+			require.False(t, isError(reply))
+			chatID = *reply.Field(hotline.FieldChatID)
+		}},
+		{"existing chat", "bob does not accept private chats.", hotline.TranInviteToChat, func() {
+			require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranInviteToChat, toBob, chatID)))
+		}},
+	}
+	setOptions(4)
+	for _, r := range requests {
+		t.Run(r.name, func(t *testing.T) {
+			r.send()
+			bob.waitFor(r.pushed)
+			text, option := next()
+			assert.Equal(t, "away", text)
+			assert.Equal(t, []byte{0, 4}, option)
+		})
+	}
+	setOptions(7)
+	for _, r := range requests {
+		t.Run(r.name+", refused", func(t *testing.T) {
+			r.send()
+			text, option := next()
+			assert.Equal(t, r.refusal, text)
+			assert.Equal(t, []byte{0, 2}, option)
+			text, option = next()
+			assert.Equal(t, "away", text)
+			assert.Equal(t, []byte{0, 4}, option)
+		})
+	}
+}
+
+func TestE2E_AccountNameChangesAtOnce(t *testing.T) {
+	s := startE2EServer(t)
+	var own hotline.AccessBitmap
+	own.Set(hotline.AccessAnyName)
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("fixed", "Fixed", "", hotline.AccessBitmap{})))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("free", "Free", "", own)))
+	admin := connectE2ENamed(t, s.addr, "admin", e2eAdminLogin, e2eAdminPass)
+	connectE2ENamed(t, s.addr, "wanted", "fixed", "")
+	connectE2ENamed(t, s.addr, "chosen", "free", "")
+	require.ElementsMatch(t, []string{"admin", "Fixed", "chosen"}, userNames(t, admin))
+	set := func(login, name string, access hotline.AccessBitmap) {
+		require.False(t, isError(admin.roundTrip(newReq(hotline.TranSetUser,
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))),
+			hotline.NewField(hotline.FieldUserPassword, []byte{0}),
+			hotline.NewField(hotline.FieldUserName, []byte(name)),
+			hotline.NewField(hotline.FieldUserAccess, access[:])))))
+	}
+
+	set("fixed", "Renamed", hotline.AccessBitmap{})
+	assert.ElementsMatch(t, []string{"admin", "Renamed", "chosen"}, userNames(t, admin))
+	set("free", "Freed", own)
+	assert.ElementsMatch(t, []string{"admin", "Renamed", "chosen"}, userNames(t, admin), "a name of the user's own stays")
+	set("free", "Freed", hotline.AccessBitmap{})
+	assert.ElementsMatch(t, []string{"admin", "Renamed", "Freed"}, userNames(t, admin), "until they lose the right to it")
+}
+
+// newsThread is a category with these articles:
+//
+//	1 Parent
+//	   3 Reply
+//	      4 Reply to the reply
+//	   5 Second reply
+//	2 Other
+func newsThread(t *testing.T) *ThreadedNewsYAML {
+	t.Helper()
+	tn := newTestThreadedNews(t)
+	require.NoError(t, tn.CreateGrouping(nil, "Thread", newsCategory))
+	for _, parent := range []uint32{0, 0, 1, 3, 1} {
+		require.NoError(t, tn.PostArticle([]string{"Thread"}, parent, NewsArticle{Title: "t"}))
+	}
+	return tn
+}
+
+// newsLinks returns each article's parent, first reply, previous and next article.
+func newsLinks(tn *ThreadedNewsYAML) map[uint32][4]uint32 {
+	links := map[uint32][4]uint32{}
+	for id, a := range tn.NewsItem([]string{"Thread"}).Articles {
+		for i, link := range [][4]byte{a.ParentArt, a.FirstChildArt, a.PrevArt, a.NextArt} {
+			l := links[id]
+			l[i] = binary.BigEndian.Uint32(link[:])
+			links[id] = l
+		}
+	}
+	return links
+}
+
+func TestDeleteArticleWithReplies(t *testing.T) {
+	posted := map[uint32][4]uint32{1: {0, 3, 0, 2}, 2: {0, 0, 1, 3}, 3: {1, 4, 2, 4}, 4: {3, 0, 3, 5}, 5: {1, 0, 4, 0}}
+	for _, tt := range []struct {
+		name      string
+		delete    uint32
+		recursive bool
+		want      map[uint32][4]uint32
+	}{
+		{"whole thread", 1, true, map[uint32][4]uint32{2: {}}},
+		{"part of a thread", 3, true, map[uint32][4]uint32{1: {0, 5, 0, 2}, 2: {0, 0, 1, 5}, 5: {1, 0, 2, 0}}},
+		{"parent only", 1, false, map[uint32][4]uint32{2: {0, 0, 0, 3}, 3: {0, 4, 2, 4}, 4: {3, 0, 3, 5}, 5: {0, 0, 4, 0}}},
+		{"middle only", 3, false, map[uint32][4]uint32{1: {0, 4, 0, 2}, 2: {0, 0, 1, 4}, 4: {1, 0, 2, 5}, 5: {1, 0, 4, 0}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tn := newsThread(t)
+			require.Equal(t, posted, newsLinks(tn))
+			require.NoError(t, tn.DeleteArticle([]string{"Thread"}, tt.delete, tt.recursive))
+			assert.Equal(t, tt.want, newsLinks(tn))
+			require.NoError(t, tn.Reload())
+			assert.Equal(t, tt.want, newsLinks(tn), "saved")
+		})
+	}
+
+	t.Run("failed save", func(t *testing.T) {
+		tn := newsThread(t)
+		tn.filePath = filepath.Join(t.TempDir(), "missing", "news.yaml")
+		require.Error(t, tn.DeleteArticle([]string{"Thread"}, 1, true))
+		assert.Equal(t, posted, newsLinks(tn))
+	})
+}
+
+func TestE2E_DeleteArticleWithReplies(t *testing.T) {
+	// Integers may be sent in 2 or 4 bytes.
+	for _, recurse := range [][]byte{{0, 1}, {0, 0, 0, 1}} {
+		s := startE2EServer(t)
+		c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+		require.False(t, isError(c.roundTrip(newReq(hotline.TranNewNewsCat, hotline.NewField(hotline.FieldNewsCatName, []byte("Thread"))))))
+		path := hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("Thread"))
+		for _, parent := range []uint32{0, 1} {
+			require.False(t, isError(c.roundTrip(newReq(hotline.TranPostNewsArt, path,
+				hotline.NewField(hotline.FieldNewsArtID, u32(parent)),
+				hotline.NewField(hotline.FieldNewsArtTitle, []byte("t")),
+				hotline.NewField(hotline.FieldNewsArtDataFlav, []byte("text/plain")),
+				hotline.NewField(hotline.FieldNewsArtData, []byte("b"))))))
+		}
+		require.False(t, isError(c.roundTrip(newReq(hotline.TranDelNewsArt, path,
+			hotline.NewField(hotline.FieldNewsArtID, u32(1)),
+			hotline.NewField(hotline.FieldNewsArtRecurseDel, recurse)))))
+		list, err := s.srv.ThreadedNewsMgr.ListArticles([]string{"Thread"})
+		require.NoError(t, err)
+		assert.Empty(t, list.Articles, "%x", recurse)
+	}
+}

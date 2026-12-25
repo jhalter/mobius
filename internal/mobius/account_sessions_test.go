@@ -49,6 +49,9 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 		c.waitFor(hotline.TranUserAccess) // Consume the initial login access notification.
 	}
 
+	list := admin.roundTrip(newReq(hotline.TranGetUserNameList))
+	ids := []hotline.ClientID{findUserID(t, list, "first"), findUserID(t, list, "second")}
+
 	for _, step := range []struct {
 		name, oldLogin, newLogin string
 		access                   hotline.AccessBitmap
@@ -71,12 +74,11 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 			update := c.waitFor(hotline.TranUserAccess)
 			assert.Equal(t, step.access[:], update.Field(hotline.FieldUserAccess).Data)
 		}
-		list := admin.roundTrip(newReq(hotline.TranGetUserNameList))
-		for _, nickname := range []string{"first", "second"} {
-			id := findUserID(t, list, nickname)
+		for _, id := range ids {
 			client := s.srv.ClientMgr.Get(id)
 			assert.Equal(t, step.newLogin, client.GetAccount().Login)
 			assert.Equal(t, step.access.IsSet(hotline.AccessDisconUser), client.IsFlagSet(hotline.UserFlagAdmin))
+			assert.Equal(t, "Updated account", string(client.GetUserName()), "losing the right to a name of their own")
 		}
 		// Updating the target account must not revoke another account's permissions.
 		reply = admin.roundTrip(newReq(hotline.TranDownloadFile, hotline.NewField(hotline.FieldFileName, []byte("testfile.txt"))))

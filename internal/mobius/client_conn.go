@@ -193,6 +193,17 @@ func (cc *ClientConn) SetFlag(flag hotline.UserFlags, on bool) {
 	cc.Flags.Set(flag, on)
 }
 
+// updateAccessFlags sets the user flags that show what the client's account may do.
+func (cc *ClientConn) updateAccessFlags() {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
+	access := cc.Account.Access
+	cc.Flags.Set(hotline.UserFlagAdmin, access.IsSet(hotline.AccessDisconUser))
+	cc.Flags.Set(userFlagAllAccess, hasAllAccess(access))
+	cc.Flags.Set(userFlagNoAccess, access == hotline.AccessBitmap{})
+}
+
 // IsFlagSet reports whether the user flag is set.
 func (cc *ClientConn) IsFlagSet(flag hotline.UserFlags) bool {
 	cc.mu.RLock()
@@ -323,11 +334,19 @@ func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == oth
 // arrive makes the user present: listed, and sent what everyone is. A client that gives a name
 // when it logs in, as 1.2.3 does, is present at once. Others are once they accept the agreement,
 // or sooner if they make any request that uses the server, so that nobody can use it unseen.
+// Someone who has given no name by then is given one.
 func (cc *ClientConn) arrive() {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 
 	cc.awaitingAgreement = false
+	if len(cc.UserName) == 0 {
+		var name []byte
+		if cc.Account != nil && !cc.Account.Access.IsSet(hotline.AccessAnyName) {
+			name = []byte(cc.Account.Name)
+		}
+		cc.UserName = nickname(name)
+	}
 }
 
 // isPresent reports whether the user has arrived: see arrive.

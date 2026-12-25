@@ -994,16 +994,20 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	}
 	c.SetAccount(account)
 
-	if clientLogin.Field(hotline.FieldUserName).Data != nil {
-		if c.Authorize(hotline.AccessAnyName) {
-			c.SetUserName(clientLogin.Field(hotline.FieldUserName).Data)
-		} else {
-			c.SetUserName([]byte(account.Name))
+	if sentName := clientLogin.Field(hotline.FieldUserName).Data; sentName != nil {
+		name := sentName
+		if !c.Authorize(hotline.AccessAnyName) {
+			name = []byte(account.Name)
 		}
+		// An empty name stays empty here: the client is yet to give one.
+		if len(name) != 0 {
+			name = nickname(name)
+		}
+		c.SetUserName(name)
 
 		// Legacy clients set their nickname here instead of in TranAgreed. Check the
 		// resolved name before publishing the client or sending a successful login reply.
-		if s.BanList != nil && s.BanList.IsNicknameBanned(string(c.GetUserName())) {
+		if c.nicknameBanned(sentName) {
 			log.reason = "banned_nickname"
 			if err := s.BanList.Add(ipAddr, nil); err != nil {
 				c.Logger.Error("Failed to ban IP for banned nickname", "err", err)
@@ -1014,9 +1018,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		}
 	}
 
-	if c.Authorize(hotline.AccessDisconUser) {
-		c.SetFlag(hotline.UserFlagAdmin, true)
-	}
+	c.updateAccessFlags()
 
 	c.awaitingAgreement = len(c.GetUserName()) == 0
 

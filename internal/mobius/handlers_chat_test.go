@@ -769,7 +769,7 @@ func TestHandleSendInstantMsg(t *testing.T) {
 					hotline.NewField(hotline.FieldData, []byte("autohai")),
 					hotline.NewField(hotline.FieldUserName, []byte("User2")),
 					hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-					hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
+					hotline.NewField(hotline.FieldOptions, []byte{0, 4}),
 				),
 				{
 					ClientID: 1,

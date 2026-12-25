@@ -160,21 +160,24 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 		res = append(res, reply)
 	}
 
-	// Respond with auto reply if other client has it enabled
-	if len(otherClient.GetAutoReply()) > 0 {
-		res = append(res,
-			NewTransaction(
-				hotline.TranServerMsg,
-				cc.ID,
-				hotline.NewField(hotline.FieldData, otherClient.GetAutoReply()),
-				hotline.NewField(hotline.FieldUserName, otherClient.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, otherClient.ID.Bytes()),
-				hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
-			),
-		)
-	}
+	return append(append(res, cc.autoReplyFrom(otherClient)...), cc.NewReply(t))
+}
 
-	return append(res, cc.NewReply(t))
+// autoReplyFrom returns the message that tells cc of the other user's automatic response, if they
+// have one. Original servers send it for private messages and for invitations to a chat.
+func (cc *ClientConn) autoReplyFrom(other *ClientConn) []Transaction {
+	text := other.GetAutoReply()
+	if len(text) == 0 {
+		return nil
+	}
+	return []Transaction{NewTransaction(
+		hotline.TranServerMsg,
+		cc.ID,
+		hotline.NewField(hotline.FieldData, text),
+		hotline.NewField(hotline.FieldUserName, other.GetUserName()),
+		hotline.NewField(hotline.FieldUserID, other.ID.Bytes()),
+		hotline.NewField(hotline.FieldOptions, []byte{0, 4}), // myOpt_AutomaticResponse
+	)}
 }
 
 // HandleInviteNewChat invites users to a new chat.
@@ -230,6 +233,8 @@ func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 			),
 		)
 	}
+
+	res = append(res, cc.autoReplyFrom(targetClient)...)
 
 	return append(
 		res,
@@ -290,6 +295,8 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 			),
 		)
 	}
+
+	res = append(res, cc.autoReplyFrom(targetClient)...)
 
 	return append(res,
 		cc.NewReply(

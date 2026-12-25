@@ -76,15 +76,20 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 		// mutating identity fields that other goroutines may still be reading.
 		updated := account
 		c.SetAccount(&updated)
-		if account.Access.IsSet(hotline.AccessDisconUser) {
-			c.SetFlag(hotline.UserFlagAdmin, true)
-		} else {
-			c.SetFlag(hotline.UserFlagAdmin, false)
-		}
+		c.updateAccessFlags()
 
 		c.Send(NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
 		if !c.isPresent() {
 			continue // Others learn of the user, and these flags, on arrival.
+		}
+
+		// Someone who may not choose a name goes by the account's.
+		if !account.Access.IsSet(hotline.AccessAnyName) {
+			oldName, newName := string(c.GetUserName()), nickname([]byte(account.Name))
+			c.SetUserName(newName)
+			if cc.Server.Presence != nil && oldName != string(newName) {
+				cc.Server.Presence.UserRenamed(previousLogin, oldName, string(newName), c.IP())
+			}
 		}
 		cc.SendAll(
 			hotline.TranNotifyChangeUser,

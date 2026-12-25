@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -254,35 +255,100 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 	return nil
 }
 
-func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, _ bool) error {
+// DeleteArticle deletes an article. With recursive, every reply below it goes too; otherwise its
+// replies move up to the article that it was itself a reply to, or to the top.
+func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, recursive bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-
-	//if recursive {
-	//	// TODO: Handle delete recursive
-	//}
 
 	if len(newsPath) == 0 {
 		return fmt.Errorf("invalid news path")
 	}
 
-	_, _, cat, ok := n.feedCategoryLocked(newsPath)
+	cats, catName, cat, ok := n.feedCategoryLocked(newsPath)
 	if !ok || cat.Type != newsCategory {
 		return errNotNewsCategory
 	}
-
-	oldArticle, ok := cat.Articles[articleID]
-	if !ok {
+	if cat.Articles[articleID] == nil {
 		return fmt.Errorf("news article %d does not exist", articleID)
 	}
-	delete(cat.Articles, articleID)
+
+	// Work on a copy, so that a failed write changes nothing.
+	oldCat := cat
+	cat.Articles = articlesWithout(oldCat.Articles, articleID, recursive)
+	cats[catName] = cat
 
 	if err := n.writeFile(); err != nil {
-		cat.Articles[articleID] = oldArticle
+		cats[catName] = oldCat
 		return err
 	}
 
 	return nil
+}
+
+// articlesWithout returns a copy of articles without the article id, linked up again as if it had
+// never been posted. See DeleteArticle for what becomes of its replies.
+func articlesWithout(articles map[uint32]*NewsArticle, id uint32, recursive bool) map[uint32]*NewsArticle {
+	replies := map[uint32][]uint32{}
+	for replyID, art := range articles {
+		parentID := binary.BigEndian.Uint32(art.ParentArt[:])
+		replies[parentID] = append(replies[parentID], replyID)
+	}
+
+	deleted := map[uint32]bool{id: true}
+	if recursive {
+		for pending := []uint32{id}; len(pending) > 0; pending = pending[1:] {
+			for _, replyID := range replies[pending[0]] {
+				if !deleted[replyID] {
+					deleted[replyID] = true
+					pending = append(pending, replyID)
+				}
+			}
+		}
+	}
+
+	kept := make(map[uint32]*NewsArticle, len(articles))
+	for keptID, art := range articles {
+		if !deleted[keptID] {
+			artCopy := *art
+			kept[keptID] = &artCopy
+		}
+	}
+
+	// The parent may itself be missing: older versions left replies to deleted articles behind.
+	newParent := articles[id].ParentArt
+	if kept[binary.BigEndian.Uint32(newParent[:])] == nil {
+		newParent = [4]byte{}
+	}
+	for _, replyID := range replies[id] {
+		if art := kept[replyID]; art != nil {
+			art.ParentArt = newParent
+		}
+	}
+
+	linkArticles(kept)
+	return kept
+}
+
+// linkArticles sets each article's links to the ones before and after it and to its first reply.
+func linkArticles(articles map[uint32]*NewsArticle) {
+	for _, art := range articles {
+		art.PrevArt, art.NextArt, art.FirstChildArt = [4]byte{}, [4]byte{}, [4]byte{}
+	}
+
+	var prevID uint32
+	for _, id := range slices.Sorted(maps.Keys(articles)) {
+		art := articles[id]
+		if prev := articles[prevID]; prev != nil {
+			binary.BigEndian.PutUint32(art.PrevArt[:], prevID)
+			binary.BigEndian.PutUint32(prev.NextArt[:], id)
+		}
+		parent := articles[binary.BigEndian.Uint32(art.ParentArt[:])]
+		if parent != nil && parent != art && parent.FirstChildArt == [4]byte{} {
+			binary.BigEndian.PutUint32(parent.FirstChildArt[:], id)
+		}
+		prevID = id
+	}
 }
 
 // ListArticles returns the articles in the category at newsPath, or errNotNewsCategory if there is

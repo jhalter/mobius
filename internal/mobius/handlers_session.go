@@ -96,11 +96,12 @@ func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 //
 // Fields used in the reply: None
 func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
-	if t.Field(hotline.FieldUserName).Data != nil {
+	sentName := t.Field(hotline.FieldUserName).Data
+	if sentName != nil {
 		if cc.Authorize(hotline.AccessAnyName) {
-			cc.SetUserName(t.Field(hotline.FieldUserName).Data)
+			cc.SetUserName(nickname(sentName))
 		} else {
-			cc.SetUserName([]byte(cc.GetAccount().Name))
+			cc.SetUserName(nickname([]byte(cc.GetAccount().Name)))
 		}
 	}
 
@@ -112,7 +113,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	// Ban check for nickname
-	if cc.Server.BanList != nil && cc.Server.BanList.IsNicknameBanned(string(cc.GetUserName())) {
+	if cc.nicknameBanned(sentName) {
 		if cc.Server.Presence != nil {
 			cc.Server.Presence.UserDisconnected(login, string(cc.GetUserName()), ip)
 		}
@@ -265,8 +266,8 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 	// A request without a name, such as one that only changes the icon, keeps the current name.
 	if name := t.Field(hotline.FieldUserName).Data; name != nil && cc.Authorize(hotline.AccessAnyName) {
 		oldNickname := string(cc.GetUserName())
-		newNickname := string(name)
-		cc.SetUserName(name)
+		cc.SetUserName(nickname(name))
+		newNickname := string(cc.GetUserName())
 
 		login := cc.GetAccount().Login
 		ip := cc.IP()
@@ -276,7 +277,7 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 		}
 
 		// Ban check for nickname
-		if cc.Server.BanList != nil && cc.Server.BanList.IsNicknameBanned(newNickname) {
+		if cc.nicknameBanned(name) {
 			if cc.Server.Presence != nil {
 				cc.Server.Presence.UserDisconnected(login, newNickname, ip)
 			}

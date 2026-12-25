@@ -1,7 +1,6 @@
 package mobius
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -307,7 +306,9 @@ func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgDeleteNewsArticle)
 	}
 
-	deleteRecursive := bytes.Equal([]byte{0, 1}, t.Field(hotline.FieldNewsArtRecurseDel).Data)
+	// Without the field, only the article itself goes.
+	recurse, _ := t.Field(hotline.FieldNewsArtRecurseDel).DecodeInt()
+	deleteRecursive := recurse == 1
 
 	err = cc.Server.ThreadedNewsMgr.DeleteArticle(pathStrs, uint32(articleID), deleteRecursive)
 	if err != nil {
