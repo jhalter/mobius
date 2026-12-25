@@ -700,6 +700,21 @@ func TestNicknameBanned(t *testing.T) {
 	assert.False(t, cc.nicknameBanned([]byte("bad")))
 }
 
+// The text of a post is followed by one line ending and the separator, whatever the text ends in.
+func TestE2E_MessageBoardPostLayout(t *testing.T) {
+	s := startE2EServer(t)
+	c := connectE2ENamed(t, s.addr, "Al", e2eAdminLogin, e2eAdminPass)
+	for _, text := range []string{"one line", "two\rlines", "ends in cr\r", "\rstarts with cr", ""} {
+		require.False(t, isError(c.roundTrip(newReq(hotline.TranOldPostNews, hotline.NewField(hotline.FieldData, []byte(text))))))
+		posted := c.waitFor(hotline.TranNewMsg)
+		post := string(posted.Field(hotline.FieldData).Data)
+		assert.Regexp(t, `^From Al \(\w{3}\d\d \d\d:\d\d\):\r\r`+text+`\r_{58}\r$`, post)
+		reply := c.roundTrip(newReq(hotline.TranGetMsgs))
+		board := string(reply.Field(hotline.FieldData).Data)
+		assert.True(t, strings.HasPrefix(board, post), "%q", board)
+	}
+}
+
 func TestAccessFlags(t *testing.T) {
 	without := func(bits hotline.AccessBitmap, a hotline.Access) hotline.AccessBitmap {
 		var bit hotline.AccessBitmap

@@ -46,7 +46,7 @@ func TestFitFieldText(t *testing.T) {
 
 func TestMessageBoardPostEnd(t *testing.T) {
 	s := &Server{Config: Config{}}
-	assert.Equal(t, "\r\r__________________________________________________________\r", string(s.messageBoardPostEnd()))
+	assert.Equal(t, "\r__________________________________________________________\r", string(s.messageBoardPostEnd()))
 
 	s.Config.NewsDelimiter = "%s at %s: %s\n=====\n"
 	assert.Equal(t, "\r=====\r\r", string(s.messageBoardPostEnd()))
