@@ -285,8 +285,9 @@ func (m *MockChatManager) Join(id hotline.ChatID, cc *ClientConn) bool {
 	return m.Called(id, cc).Bool(0)
 }
 
-func (m *MockChatManager) LeaveAll(clientID hotline.ClientID) {
-	m.Called(clientID)
+func (m *MockChatManager) LeaveAll(clientID hotline.ClientID) map[hotline.ChatID][]*ClientConn {
+	left, _ := m.Called(clientID).Get(0).(map[hotline.ChatID][]*ClientConn)
+	return left
 }
 
 func (m *MockChatManager) Leave(id hotline.ChatID, clientID hotline.ClientID) {

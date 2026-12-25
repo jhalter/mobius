@@ -408,17 +408,21 @@ func HandleLeaveChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.Server.ChatMgr.Leave(chatID, cc.ID)
 
 	// Notify the remaining members of the private chat that the user has left
-	for _, c := range slices.DeleteFunc(members, cc.isSameClient) {
+	return chatLeftNotices(chatID, cc.ID, slices.DeleteFunc(members, cc.isSameClient))
+}
+
+// chatLeftNotices tells members that the user with ID leaver has left a private chat.
+func chatLeftNotices(chatID hotline.ChatID, leaver hotline.ClientID, members []*ClientConn) (res []Transaction) {
+	for _, c := range members {
 		res = append(res,
 			NewTransaction(
 				hotline.TranNotifyChatDeleteUser,
 				c.ID,
 				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
-				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
+				hotline.NewField(hotline.FieldUserID, leaver.Bytes()),
 			),
 		)
 	}
-
 	return res
 }
 

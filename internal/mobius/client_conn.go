@@ -550,9 +550,15 @@ func (cc *ClientConn) disconnect() {
 	// Remove the client from the manager first so no new transactions are routed to it.
 	cc.Server.ClientMgr.Delete(cc.ID)
 
-	// A private chat closes when its last member is gone, however they left.
+	// A private chat closes when its last member is gone, however they left. Members who remain
+	// are told, as in the original servers: clients do not take the user off a private chat's
+	// list when they are told that the user left the server.
 	if cc.Server.ChatMgr != nil {
-		cc.Server.ChatMgr.LeaveAll(cc.ID)
+		for chatID, members := range cc.Server.ChatMgr.LeaveAll(cc.ID) {
+			for _, t := range chatLeftNotices(chatID, cc.ID, members) {
+				cc.Server.Send(t)
+			}
+		}
 	}
 
 	// Reference numbers issued to this session stop working with it, and its queued downloads

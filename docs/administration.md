@@ -46,8 +46,8 @@ folder whose name contains `Drop Box`, in any case, is a Drop Box.
 
 - Accounts with the corresponding upload permission can upload to it.
 - Accounts without the `ViewDropBoxes` permission see the folder in its parent listing with an
-  item count of zero. They cannot list, inspect, preview, or download its contents, and
-  downloading a parent folder skips it.
+  item count of zero, and it looks empty when they open it. They cannot list, inspect, preview,
+  or download its contents, and downloading a parent folder skips it.
 - Accounts with `ViewDropBoxes` still need the usual file or folder download permission to
   download from it.
 

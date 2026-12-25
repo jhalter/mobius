@@ -16,6 +16,11 @@ import (
 
 func resumeFolderUpload(t *testing.T, store FileStore, root string, payload []byte) error {
 	t.Helper()
+	return resumeFolderUploadWithForks(t, store, root, payload, false)
+}
+
+func resumeFolderUploadWithForks(t *testing.T, store FileStore, root string, payload []byte, preserveForks bool) error {
+	t.Helper()
 	count, encodedPath := encodeFolderUploadPath("resume.txt")
 	size := len(encodedPath) + 4
 	wire := []byte{byte(size >> 8), byte(size), 0, 0, byte(count >> 8), byte(count)}
@@ -25,7 +30,7 @@ func resumeFolderUpload(t *testing.T, store FileStore, root string, payload []by
 	wire = append(wire, payload...)
 	transfer := &FileTransfer{FolderItemCount: 1, bytesSentCounter: &WriteCounter{}}
 	return UploadFolderHandler(readWriter{r: bytes.NewReader(wire)}, root, transfer, store,
-		slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+		slog.New(slog.NewTextHandler(io.Discard, nil)), preserveForks)
 }
 
 func TestUploadFolderResumePreservesInterruptedFile(t *testing.T) {
@@ -93,5 +98,25 @@ func TestUploadFolderResumeDoesNotFinalizeOnCloseError(t *testing.T) {
 	_, err = store.Stat(filepath.Join(root, "resume.txt"))
 	assert.True(t, os.IsNotExist(err))
 	_, err = store.Stat(partial)
+	assert.NoError(t, err)
+}
+
+func TestUploadFolderResumeKeepsResourceFork(t *testing.T) {
+	store := NewMemFileStore()
+	root := t.TempDir()
+	name := filepath.Join(root, "resume.txt")
+	require.NoError(t, store.WriteFile(name+IncompleteFileSuffix, []byte("012"), 0644))
+
+	require.NoError(t, resumeFolderUploadWithForks(t, store, root, flatFileBytes("resume.txt", []byte("345"), []byte("resources")), true))
+
+	file, err := NewFile(store, name, 0)
+	require.NoError(t, err)
+	data, err := store.ReadFile(name)
+	require.NoError(t, err)
+	assert.Equal(t, "012345", string(data))
+	rsrc, err := store.ReadFile(file.rsrcPath)
+	require.NoError(t, err)
+	assert.Equal(t, "resources", string(rsrc))
+	_, err = store.Stat(file.infoPath)
 	assert.NoError(t, err)
 }

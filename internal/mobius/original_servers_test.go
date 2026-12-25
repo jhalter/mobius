@@ -7,15 +7,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // requireError checks that reply is an error with the given message.
@@ -470,4 +473,162 @@ func TestCreatorName(t *testing.T) {
 	for code, want := range map[hotline.FourCC]string{"ttxt": "SimpleText", "TTXT": "SimpleText", "HTLC": "Hotline", "ogle": "ogle"} {
 		assert.Equal(t, want, creatorName(&hotline.InfoFork{CreatorSignature: code}))
 	}
+}
+
+// Clients keep a user who hangs up on a private chat's list until they are told that the user left
+// the chat, whatever they are told about the server.
+func TestE2E_HangingUpLeavesPrivateChats(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", "guest", "")
+	bob := connectE2ENamed(t, s.addr, "bob", "guest", "")
+	carol := connectE2ENamed(t, s.addr, "carol", "guest", "")
+	bobID := findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "bob")
+	invite := alice.roundTrip(newReq(hotline.TranInviteNewChat, hotline.NewField(hotline.FieldUserID, bobID.Bytes())))
+	chat := hotline.NewField(hotline.FieldChatID, invite.Field(hotline.FieldChatID).Data)
+	require.False(t, isError(bob.roundTrip(newReq(hotline.TranJoinChat, chat))))
+
+	require.NoError(t, bob.client.Close())
+
+	left := alice.waitFor(hotline.TranNotifyChatDeleteUser)
+	assert.Equal(t, chat.Data, left.Field(hotline.FieldChatID).Data)
+	assert.Equal(t, bobID.Bytes(), left.Field(hotline.FieldUserID).Data)
+	alice.waitFor(hotline.TranNotifyDeleteUser)
+	carol.waitFor(hotline.TranNotifyDeleteUser)
+	assert.NotContains(t, carol.received(), hotline.TranNotifyChatDeleteUser.String(), "carol was not in the chat")
+}
+
+func TestMemChatManager_LeaveAll(t *testing.T) {
+	cm := NewMemChatManager()
+	alice, bob := &ClientConn{ID: 1}, &ClientConn{ID: 2}
+	shared, alone, others := cm.New(alice), cm.New(alice), cm.New(bob)
+	require.True(t, cm.Join(shared, bob))
+
+	assert.Equal(t, map[hotline.ChatID][]*ClientConn{shared: {bob}}, cm.LeaveAll(alice.ID))
+	assert.Empty(t, cm.Members(alone))
+	assert.Equal(t, []*ClientConn{bob}, cm.Members(others))
+	assert.Empty(t, cm.LeaveAll(alice.ID))
+}
+
+func setInfo(cc *ClientConn, name string, fields ...hotline.Field) *Transaction {
+	req := NewTransaction(hotline.TranSetFileInfo, cc.ID, append([]hotline.Field{hotline.NewField(hotline.FieldFileName, []byte(name))}, fields...)...)
+	return &HandleSetFileInfo(cc, &req)[0]
+}
+
+func getInfo(cc *ClientConn, name string) *Transaction {
+	req := NewTransaction(hotline.TranGetFileInfo, cc.ID, hotline.NewField(hotline.FieldFileName, []byte(name)))
+	return &HandleGetFileInfo(cc, &req)[0]
+}
+
+func TestRenamedFolderKeepsItsComment(t *testing.T) {
+	for _, store := range []FileStore{&OSFileStore{}, NewMemFileStore()} {
+		root := t.TempDir()
+		require.NoError(t, store.Mkdir(filepath.Join(root, "old"), 0755))
+		cc := newRenameTestClient(t, root, "macintosh")
+		cc.Server.FS = store
+		require.Zero(t, setInfo(cc, "old", hotline.NewField(hotline.FieldFileComment, []byte("hi"))).ErrorCode)
+
+		require.Zero(t, setInfo(cc, "old", hotline.NewField(hotline.FieldFileNewName, []byte("new"))).ErrorCode)
+
+		reply := getInfo(cc, "new")
+		assert.Equal(t, "hi", string(reply.Field(hotline.FieldFileComment).Data))
+		require.NoError(t, store.Mkdir(filepath.Join(root, "old"), 0755))
+		reply = getInfo(cc, "old")
+		require.Zero(t, reply.ErrorCode)
+		assert.Empty(t, reply.Field(hotline.FieldFileComment).Data, "another folder with the old name")
+	}
+}
+
+func TestUnfinishedUploadCanBeRenamedAndMoved(t *testing.T) {
+	for _, store := range []FileStore{&OSFileStore{}, NewMemFileStore()} {
+		root := t.TempDir()
+		require.NoError(t, store.Mkdir(filepath.Join(root, "dest"), 0755))
+		require.NoError(t, store.WriteFile(filepath.Join(root, "part.jpg"+IncompleteFileSuffix), []byte("half"), 0644))
+		cc := newRenameTestClient(t, root, "macintosh")
+		cc.Server.FS = store
+		cc.Account.Access.Set(hotline.AccessMoveFile)
+		rename := hotline.NewField(hotline.FieldFileNewName, []byte("new.jpg"))
+		move := NewTransaction(hotline.TranMoveFile, cc.ID,
+			hotline.NewField(hotline.FieldFileName, []byte("new.jpg")),
+			hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("dest")))
+
+		// Not while it is arriving, whether alone or in a folder.
+		for _, uploading := range []string{filepath.Join(root, "part.jpg"), root} {
+			end := cc.Server.uploads.begin(uploading)
+			assert.Equal(t, `Cannot change "part.jpg" because it is still being uploaded.`,
+				string(setInfo(cc, "part.jpg", rename).Field(hotline.FieldError).Data))
+			end()
+		}
+
+		require.Zero(t, setInfo(cc, "part.jpg", rename, hotline.NewField(hotline.FieldFileComment, []byte("hi"))).ErrorCode)
+		end := cc.Server.uploads.begin(filepath.Join(root, "new.jpg"))
+		require.NotZero(t, HandleMoveFile(cc, &move)[0].ErrorCode)
+		end()
+		require.Zero(t, HandleMoveFile(cc, &move)[0].ErrorCode)
+
+		data, err := store.ReadFile(filepath.Join(root, "dest", "new.jpg"+IncompleteFileSuffix))
+		require.NoError(t, err)
+		assert.Equal(t, "half", string(data))
+		// The comment did not save the type of a partial file, which would outlive the upload.
+		file, err := NewFile(store, filepath.Join(root, "dest", "new.jpg"), 0)
+		require.NoError(t, err)
+		assert.Equal(t, "hi", string(file.Ffo.Info.Comment))
+		assert.EqualValues(t, "JPEG", file.Ffo.Info.TypeSignature)
+		entries, err := store.ReadDir(root)
+		require.NoError(t, err)
+		assert.Len(t, entries, 1, "nothing is left behind")
+	}
+}
+
+func TestE2E_UploadInProgressCannotBeRenamed(t *testing.T) {
+	s := startE2EServer(t)
+	c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+	payload := buildUploadFFO("slow.txt", []byte("0123456789"))
+	conn := dialTransfer(t, s.xferAddr, refNum(t, requestUpload(c, "slow.txt", len(payload))), len(payload))
+	_, err := conn.Write(payload[:len(payload)-5])
+	require.NoError(t, err)
+	rename := newReq(hotline.TranSetFileInfo,
+		hotline.NewField(hotline.FieldFileName, []byte("slow.txt")),
+		hotline.NewField(hotline.FieldFileNewName, []byte("other.txt")))
+	require.Eventually(t, func() bool {
+		reply := c.roundTrip(rename)
+		return string(reply.Field(hotline.FieldError).Data) ==
+			`Cannot change "slow.txt" because it is still being uploaded.`
+	}, 5*time.Second, 20*time.Millisecond)
+
+	_, err = conn.Write(payload[len(payload)-5:])
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789", string(readUploadedFile(t, s, "slow.txt")))
+	require.False(t, isError(c.roundTrip(rename)))
+}
+
+// finishingUploadStore finishes an upload just after the folder that it is in has been read.
+type finishingUploadStore struct {
+	FileStore
+	finish func()
+}
+
+func (s *finishingUploadStore) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := s.FileStore.ReadDir(name)
+	s.finish()
+	return entries, err
+}
+
+func TestListingWhileAnUploadFinishes(t *testing.T) {
+	root := t.TempDir()
+	name := filepath.Join(root, "new.txt")
+	require.NoError(t, os.WriteFile(name+IncompleteFileSuffix, []byte("data"), 0644))
+	store := &finishingUploadStore{FileStore: &OSFileStore{}, finish: sync.OnceFunc(func() {
+		require.NoError(t, os.Rename(name+IncompleteFileSuffix, name))
+	})}
+
+	fields, err := GetFileNameList(store, root, nil, charmap.Macintosh.NewEncoder(), NewTestLogger())
+	require.NoError(t, err)
+	require.Len(t, fields, 1)
+	var file hotline.FileNameWithInfo
+	require.NoError(t, file.UnmarshalBinary(fields[0].Data))
+	assert.Equal(t, "new.txt", string(file.Name))
+	assert.EqualValues(t, "TEXT", file.Type)
+
+	_, err = GetFileNameList(store, filepath.Join(root, "missing"), nil, charmap.Macintosh.NewEncoder(), NewTestLogger())
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

@@ -28,6 +28,18 @@ func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType, err error) {
 }
 
 func GetFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
+	// A file can be gone by the time it is looked at, most often because its upload finished and it
+	// got its final name. Clients ask for a list just then, so read the folder again.
+	for range 3 {
+		fields, err = readFileNameList(fileStore, path, ignoreList, encoder, logger)
+		if !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+	}
+	return fields, err
+}
+
+func readFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	files, err := fileStore.ReadDir(path)
 	if err != nil {
 		return fields, fmt.Errorf("error reading path: %s: %w", path, err)

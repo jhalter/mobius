@@ -880,28 +880,8 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					return err
 				}
 
-				file, err := fileStore.OpenFile(itemPath+IncompleteFileSuffix, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-				if err != nil {
-					return err
-				}
-
-				receiveErr := hotline.ReceiveFile(rwc, hotline.ForkWriters{
-					Data: io.MultiWriter(file, fileTransfer.bytesSentCounter),
-					Rsrc: fileTransfer.bytesSentCounter,
-				})
-				// Close even after a failed receive to save resumable progress on stores
-				// that buffer writes. Only promote the file after both operations succeed.
-				closeErr := file.Close()
-				if receiveErr != nil {
-					return fmt.Errorf("receive resumed file: %w", errors.Join(receiveErr, closeErr))
-				}
-				if closeErr != nil {
-					return fmt.Errorf("close resumed file: %w", closeErr)
-				}
-
-				err = fileStore.Rename(itemPath+IncompleteFileSuffix, itemPath)
-				if err != nil {
-					return err
+				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks); err != nil {
+					return fmt.Errorf("resumed file: %w", err)
 				}
 
 			case hotline.FolderActionSendFile:
@@ -909,59 +889,9 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					return err
 				}
 
-				filePath := itemPath
+				rLogger.Info("Starting file transfer", "path", itemPath, "fileNum", i+1, "fileSize", binary.BigEndian.Uint32(fileSize))
 
-				hlFile, err := NewFile(fileStore, filePath, 0)
-				if err != nil {
-					return err
-				}
-
-				rLogger.Info("Starting file transfer", "path", filePath, "fileNum", i+1, "fileSize", binary.BigEndian.Uint32(fileSize))
-
-				incWriter, err := hlFile.incFileWriter()
-				if err != nil {
-					return err
-				}
-
-				var rForkWriter, iForkWriter = io.Discard, io.Discard
-				var forkClosers []io.Closer
-				if preserveForks {
-					iFork, err := hlFile.InfoForkWriter()
-					if err != nil {
-						return err
-					}
-					iForkWriter = iFork
-					forkClosers = append(forkClosers, iFork)
-
-					rFork, err := hlFile.rsrcForkWriter()
-					if err != nil {
-						return err
-					}
-					rForkWriter = rFork
-					forkClosers = append(forkClosers, rFork)
-				}
-				if err := hotline.ReceiveFile(rwc, hotline.ForkWriters{
-					Data: io.MultiWriter(incWriter, fileTransfer.bytesSentCounter),
-					Rsrc: io.MultiWriter(rForkWriter, fileTransfer.bytesSentCounter),
-					Info: iForkWriter,
-				}); err != nil {
-					return err
-				}
-
-				// Close the data fork and the resource/info fork writers before
-				// renaming. Closing the fork writers is required for backends
-				// that only commit on Close and avoids leaking descriptors.
-				if err := incWriter.Close(); err != nil {
-					return fmt.Errorf("close file: %v", err)
-				}
-				for _, c := range forkClosers {
-					if err := c.Close(); err != nil {
-						return fmt.Errorf("close fork: %v", err)
-					}
-				}
-
-				// Rename the temporary upload file to the final file name.
-				if err := fileStore.Rename(filePath+".incomplete", filePath); err != nil {
+				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks); err != nil {
 					return err
 				}
 			}
@@ -974,4 +904,59 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 	}
 	rLogger.Info("Folder upload complete")
 	return nil
+}
+
+// receiveFolderFile receives one file of a folder upload, whole or from where its partial file
+// ends, and gives it its final name. A resumed file comes with its information and resource forks
+// in full, because the client is only given an offset for the data fork.
+func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfer, fileStore FileStore, preserveForks bool) error {
+	hlFile, err := NewFile(fileStore, itemPath, 0)
+	if err != nil {
+		return err
+	}
+
+	data, err := hlFile.incFileWriter()
+	if err != nil {
+		return err
+	}
+	files := []io.Closer{data}
+	// Every file is closed even after a failed receive, to save resumable progress on stores that
+	// buffer writes.
+	closeAll := func() error {
+		var errs []error
+		for _, f := range files {
+			errs = append(errs, f.Close())
+		}
+		return errors.Join(errs...)
+	}
+
+	var rsrc, info = io.Discard, io.Discard
+	if preserveForks {
+		iFork, err := hlFile.InfoForkWriter()
+		if err != nil {
+			return errors.Join(err, closeAll())
+		}
+		files, info = append(files, iFork), iFork
+
+		rFork, err := hlFile.rsrcForkWriter()
+		if err != nil {
+			return errors.Join(err, closeAll())
+		}
+		files, rsrc = append(files, rFork), rFork
+	}
+
+	receiveErr := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+		Data: io.MultiWriter(data, fileTransfer.bytesSentCounter),
+		Rsrc: io.MultiWriter(rsrc, fileTransfer.bytesSentCounter),
+		Info: info,
+	})
+	closeErr := closeAll()
+	if receiveErr != nil {
+		return fmt.Errorf("receive file: %w", errors.Join(receiveErr, closeErr))
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close file: %w", closeErr)
+	}
+
+	return fileStore.Rename(itemPath+IncompleteFileSuffix, itemPath)
 }

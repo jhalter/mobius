@@ -116,9 +116,16 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	fi, err := cc.Server.FS.Stat(fullFilePath)
+	partial := errors.Is(err, os.ErrNotExist)
+	if partial {
+		fi, err = cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix)
+	}
 	if err != nil {
 		cc.Logger.Error("set file info: stat file", "err", err)
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
+	}
+	if partial && cc.Server.uploads.active(fullFilePath) {
+		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgStillUploadingTemplate, string(fileName)))
 	}
 
 	var decodedNewName, fullNewFilePath string
@@ -181,6 +188,9 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 			}
 		}
 
+		if partial {
+			hlFile.unmarkIncomplete()
+		}
 		if err := hlFile.Ffo.Info.SetComment(t.Field(hotline.FieldFileComment).Data); err != nil {
 			cc.Logger.Error("set file info: set comment", "err", err)
 			return cc.NewErrReply(t, ErrMsgSetFileInfo)
@@ -199,32 +209,20 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	if fileNewName != nil && fullNewFilePath != fullFilePath {
-		switch mode := fi.Mode(); {
-		case mode.IsDir():
-			err = cc.Server.FS.Rename(fullFilePath, fullNewFilePath)
-			if os.IsNotExist(err) {
-				return cc.NewErrReply(t, fmt.Sprintf(ErrMsgCannotRenameFolderNotFound, string(fileName)))
-			}
-			if err != nil {
-				cc.Logger.Error("set file info: rename folder", "err", err)
-				return cc.NewErrReply(t, ErrMsgRenameFolder)
-			}
-		case mode.IsRegular():
-			fileDir, err := ReadPath(cc.FileRoot(), filePath, []byte{}, cc.TextDecoder())
-			if err != nil {
-				cc.Logger.Error("set file info: read file dir", "err", err)
-				return cc.NewErrReply(t, ErrMsgRenameFile)
-			}
-			hlFile.Name = decodedNewName
+		notFound, failed := ErrMsgCannotRenameFileNotFound, ErrMsgRenameFile
+		if fi.IsDir() {
+			notFound, failed = ErrMsgCannotRenameFolderNotFound, ErrMsgRenameFolder
+		}
 
-			err = hlFile.Move(fileDir)
-			if os.IsNotExist(err) {
-				return cc.NewErrReply(t, fmt.Sprintf(ErrMsgCannotRenameFileNotFound, string(fileName)))
-			}
-			if err != nil {
-				cc.Logger.Error("set file info: rename file", "err", err)
-				return cc.NewErrReply(t, ErrMsgRenameFile)
-			}
+		// Move takes the comment along, which a folder keeps beside it as a file does.
+		hlFile.Name = decodedNewName
+		err := hlFile.Move(path.Dir(fullNewFilePath))
+		if os.IsNotExist(err) {
+			return cc.NewErrReply(t, fmt.Sprintf(notFound, string(fileName)))
+		}
+		if err != nil {
+			cc.Logger.Error("set file info: rename", "err", err)
+			return cc.NewErrReply(t, failed)
 		}
 	}
 
@@ -333,6 +331,9 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 			return cc.NewErrReply(t, ErrMsgNotAllowedMoveFiles)
 		}
 	}
+	if _, err := cc.Server.FS.Stat(filePath); errors.Is(err, os.ErrNotExist) && cc.Server.uploads.active(filePath) {
+		return cc.NewErrReply(t, fmt.Sprintf(ErrMsgStillUploadingTemplate, fileName))
+	}
 	if err := checkFileDestination(cc.Server.FS, fileNewPath, hlFile.Name); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return cc.NewErrReply(t, fmt.Sprintf(ErrMsgMoveConflictTemplate, fileName))
@@ -435,7 +436,9 @@ func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	fileNames, err := GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.liveConfig().IgnoreFiles, cc.TextEncoder(), cc.Logger)
 	if errors.Is(err, ErrDropBoxAccess) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+		// As in the original servers, a Drop Box looks empty to those who may not see inside, so
+		// that they can open it and upload to it without being shown an error.
+		return append(res, cc.NewReply(t))
 	}
 	if err != nil {
 		cc.Logger.Error("error getting file name list", "err", err)

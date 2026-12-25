@@ -70,8 +70,14 @@ func TestDropBoxReadPermissions(t *testing.T) {
 			tr := NewTransaction(tc.kind, cc.ID, tc.fields...)
 			reply := tc.handler(cc, &tr)
 			require.Len(t, reply, 1)
-			require.NotZero(t, reply[0].ErrorCode)
-			require.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply[0].Field(hotline.FieldError).Data))
+			if tc.kind == hotline.TranGetFileNameList {
+				// It looks empty, so that it can still be opened and uploaded to.
+				require.Zero(t, reply[0].ErrorCode)
+				require.Empty(t, reply[0].Fields)
+			} else {
+				require.NotZero(t, reply[0].ErrorCode)
+				require.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(reply[0].Field(hotline.FieldError).Data))
+			}
 			require.Empty(t, reply[0].Field(hotline.FieldRefNum).Data)
 			require.Empty(t, cc.ClientFileTransferMgr.Get(FileDownload))
 			require.Empty(t, cc.ClientFileTransferMgr.Get(FolderDownload))

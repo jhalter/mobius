@@ -3,6 +3,7 @@ package mobius
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"maps"
 	"slices"
 	"sync"
 
@@ -19,7 +20,8 @@ type ChatManager interface {
 	GetSubject(id hotline.ChatID) string
 	Join(id hotline.ChatID, cc *ClientConn) bool // Reports false if there is no such chat
 	Leave(id hotline.ChatID, clientID hotline.ClientID)
-	LeaveAll(clientID hotline.ClientID)
+	// LeaveAll removes the client from every chat it is in, and returns the members left in each.
+	LeaveAll(clientID hotline.ClientID) map[hotline.ChatID][]*ClientConn
 	SetSubject(id hotline.ChatID, subject string)
 	Members(id hotline.ChatID) []*ClientConn
 }
@@ -73,14 +75,23 @@ func (cm *MemChatManager) Leave(id hotline.ChatID, clientID hotline.ClientID) {
 	cm.leaveLocked(id, clientID)
 }
 
-// LeaveAll removes a client that has disconnected from every chat it was in.
-func (cm *MemChatManager) LeaveAll(clientID hotline.ClientID) {
+// LeaveAll removes a client that has disconnected from every chat it was in. It returns the
+// members left in each of them, for telling them of it. A chat that closed is not included.
+func (cm *MemChatManager) LeaveAll(clientID hotline.ClientID) map[hotline.ChatID][]*ClientConn {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 
-	for id := range cm.chats {
+	left := make(map[hotline.ChatID][]*ClientConn)
+	for id, chat := range cm.chats {
+		if _, ok := chat.ClientConn[clientID]; !ok {
+			continue
+		}
 		cm.leaveLocked(id, clientID)
+		if len(chat.ClientConn) > 0 {
+			left[id] = slices.Collect(maps.Values(chat.ClientConn))
+		}
 	}
+	return left
 }
 
 func (cm *MemChatManager) leaveLocked(id hotline.ChatID, clientID hotline.ClientID) {

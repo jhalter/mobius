@@ -80,6 +80,17 @@ func (f *File) markIncomplete() {
 	f.Ffo.Info.TypeSignature, f.Ffo.Info.CreatorSignature = ft.TypeCode, ft.CreatorCode
 }
 
+// unmarkIncomplete gives a file whose upload has not finished the type that its name suggests, if
+// it has no type of its own yet. It is for saving the file's information, which outlives the upload.
+func (f *File) unmarkIncomplete() {
+	partial := hotline.FileTypeFromFilename(IncompleteFileSuffix)
+	if f.Ffo.Info.TypeSignature != partial.TypeCode {
+		return
+	}
+	ft := hotline.FileTypeFromFilename(f.Name)
+	f.Ffo.Info.TypeSignature, f.Ffo.Info.CreatorSignature = ft.TypeCode, ft.CreatorCode
+}
+
 func NewFile(fs FileStore, path string, dataOffset int64) (*File, error) {
 	return newFile(fs, path, dataOffset, 0)
 }
@@ -212,14 +223,15 @@ func (f *File) DataFile() (os.FileInfo, error) {
 // * Resource fork starting with .rsrc_
 // * Info fork starting with .info
 // During Move of the meta files, os.ErrNotExist is ignored as these files may legitimately not exist.
+// A file whose upload has not finished has the partially uploaded file alone.
 func (f *File) Move(newPath string) error {
-	err := f.fs.Rename(f.dataPath, filepath.Join(newPath, f.Name))
-	if err != nil {
-		return err
+	dataErr := f.fs.Rename(f.dataPath, filepath.Join(newPath, f.Name))
+	if dataErr != nil && !errors.Is(dataErr, os.ErrNotExist) {
+		return dataErr
 	}
 
-	err = f.fs.Rename(f.incompletePath, filepath.Join(newPath, f.incompleteDataName()))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	err := f.fs.Rename(f.incompletePath, filepath.Join(newPath, f.incompleteDataName()))
+	if err != nil && (dataErr != nil || !errors.Is(err, os.ErrNotExist)) {
 		return err
 	}
 

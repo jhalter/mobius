@@ -76,6 +76,9 @@ type Server struct {
 	ThreadedNewsMgr ThreadedNewsMgr
 	BanList         BanMgr
 
+	// uploads keeps a file from being changed or moved while it is still arriving.
+	uploads activeUploads
+
 	MessageBoard io.ReadWriteSeeker
 
 	// Presence optionally records user session lifecycle events for an external online-user
@@ -1241,6 +1244,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		defer func() {
 			s.Stats.Decrement(StatUploadsInProgress)
 		}()
+		defer s.uploads.begin(fullPath)()
 
 		err = UploadHandler(rwc, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
@@ -1263,6 +1267,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		defer func() {
 			s.Stats.Decrement(StatUploadsInProgress)
 		}()
+		defer s.uploads.begin(fullPath)()
 
 		var transferSizeValue uint32
 		switch len(fileTransfer.TransferSize) {

@@ -740,13 +740,7 @@ func TestHandleGetFileNameList(t *testing.T) {
 				),
 			},
 			wantRes: []Transaction{
-				{
-					IsReply:   true,
-					ErrorCode: 1,
-					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to view drop boxes.")),
-					},
-				},
+				{IsReply: true}, // it looks empty
 			},
 		},
 		{
