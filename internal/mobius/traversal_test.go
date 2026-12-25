@@ -310,3 +310,31 @@ func TestDownloadsCarryTheNameTheyAreListedBy(t *testing.T) {
 		}
 	}
 }
+
+// An alias leads to the item it was made for, also when the file root is a relative path. The
+// system reads a relative alias from the folder that it is in, so one that held the root as given
+// would lead to another place, which can be outside the library if the root starts with "..".
+func TestAliasUnderRelativeRootLeadsToItsItem(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "run", "deep"), 0o755))
+	t.Chdir(filepath.Join(base, "run", "deep"))
+	root := filepath.Join("..", "..", "config", "Files")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("A"), 0o644))
+	cc := newRenameTestClient(t, root, "utf8")
+	cc.Account.Access.Set(hotline.AccessMakeAlias)
+	req := NewTransaction(hotline.TranMakeFileAlias, cc.ID,
+		hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
+		hotline.NewField(hotline.FieldFileNewPath, rawFilePath("sub")))
+
+	replies := HandleMakeAlias(cc, &req)
+
+	require.Len(t, replies, 1)
+	require.Zero(t, replies[0].ErrorCode)
+	data, err := os.ReadFile(filepath.Join(root, "sub", "a.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "A", string(data))
+	target, err := os.Readlink(filepath.Join(root, "sub", "a.txt"))
+	require.NoError(t, err)
+	assert.True(t, filepath.IsAbs(target), "alias target %q", target)
+}

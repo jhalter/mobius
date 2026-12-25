@@ -78,8 +78,15 @@ func (*OSFileStore) Walk(root string, fn filepath.WalkFunc) error {
 	return filepath.Walk(root, fn)
 }
 
+// Symlink makes newname an alias of oldname. The alias holds the absolute path of oldname: the
+// system reads a relative one from the folder that the alias is in, where it would lead somewhere
+// other than to oldname.
 func (*OSFileStore) Symlink(oldname, newname string) error {
-	return os.Symlink(oldname, newname)
+	target, err := filepath.Abs(oldname)
+	if err != nil {
+		return err
+	}
+	return os.Symlink(target, newname)
 }
 
 func (*OSFileStore) RemoveAll(name string) error {
