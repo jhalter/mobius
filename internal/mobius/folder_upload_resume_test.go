@@ -36,7 +36,7 @@ func resumeFolderUploadWithForks(t *testing.T, store FileStore, root string, pay
 func TestUploadFolderResumePreservesInterruptedFile(t *testing.T) {
 	for _, backend := range []string{"os", "memory"} {
 		t.Run(backend, func(t *testing.T) {
-			var store FileStore = &OSFileStore{}
+			var store FileStore = tempStore()
 			if backend == "memory" {
 				store = NewMemFileStore()
 			}

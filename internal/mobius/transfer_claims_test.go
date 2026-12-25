@@ -139,7 +139,7 @@ func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 		Server: &Server{
 			TextDecoder: charmap.Macintosh.NewDecoder(),
 			TextEncoder: charmap.Macintosh.NewEncoder(),
-			FS:          &OSFileStore{},
+			FS:          tempStore(),
 			FileTransferMgr: inspectingTransferMgr{
 				FileTransferMgr: NewMemFileTransferMgr(),
 				inspect: func(ft *FileTransfer) {

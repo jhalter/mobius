@@ -209,7 +209,7 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 					}
 				}
 				store := &moveDestinationTestStore{
-					FileStore: &OSFileStore{}, destination: destination,
+					FileStore: tempStore(), destination: destination,
 					lookupPath: lookupPath, lookupErr: tt.lookupErr, readLinkErr: tt.readLinkErr,
 				}
 				cc := newRenameTestClient(t, root, encoding)
@@ -276,7 +276,7 @@ func TestHandleSetFileInfoUnchangedName(t *testing.T) {
 		for _, isDir := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/folder=%t", backend, isDir), func(t *testing.T) {
 				root := t.TempDir()
-				var store FileStore = &OSFileStore{}
+				var store FileStore = tempStore()
 				if backend == "memory" {
 					store = NewMemFileStore()
 				}

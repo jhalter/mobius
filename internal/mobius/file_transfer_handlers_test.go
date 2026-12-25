@@ -100,7 +100,7 @@ func TestUploadHandler(t *testing.T) {
 
 	t.Run("uploads a new file with data and resource forks", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 		dst := filepath.Join(dir, "greeting.txt")
 
 		data := []byte("the quick brown fox")
@@ -132,7 +132,7 @@ func TestUploadHandler(t *testing.T) {
 
 	t.Run("uploads without preserving forks", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 		dst := filepath.Join(dir, "plain.txt")
 		data := []byte("plain data")
 
@@ -179,7 +179,7 @@ func TestUploadHandler(t *testing.T) {
 
 	t.Run("refuses to overwrite an existing file", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 		dst := filepath.Join(dir, "exists.txt")
 		require.NoError(t, os.WriteFile(dst, []byte("original"), 0644))
 
@@ -310,7 +310,7 @@ func TestFolderDownloadAliases(t *testing.T) {
 		{"linked library and absolute folder link", library, "absolute", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}, Config: Config{FileRoot: tc.root}}}
+			cc := &ClientConn{Account: &Account{}, Server: &Server{FS: tempStore(), Config: Config{FileRoot: tc.root}}}
 			cc.Account.Access.Set(hotline.AccessDownloadFolder)
 			if tc.canView {
 				cc.Account.Access.Set(hotline.AccessViewDropBoxes)
@@ -348,7 +348,7 @@ func TestDownloadFolderHandler(t *testing.T) {
 
 	t.Run("streams a folder tree including a subdir and a resource fork", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 
 		root := filepath.Join(dir, "share")
 		require.NoError(t, os.Mkdir(root, 0755))
@@ -504,7 +504,7 @@ func TestUploadFolderHandler(t *testing.T) {
 
 	t.Run("receives a folder tree with a nested file and resource fork", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 		dst := filepath.Join(dir, "incoming")
 
 		items := []folderUploadItem{
@@ -549,7 +549,7 @@ func TestUploadFolderHandler(t *testing.T) {
 
 	t.Run("skips a file that already exists", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 		dst := filepath.Join(dir, "incoming")
 		require.NoError(t, os.Mkdir(dst, 0755))
 		require.NoError(t, os.WriteFile(filepath.Join(dst, "dup.txt"), []byte("keep me"), 0644))
@@ -583,7 +583,7 @@ func TestUploadFolderHandler(t *testing.T) {
 
 	t.Run("resumes a partially uploaded file", func(t *testing.T) {
 		dir := t.TempDir()
-		fileStore := &OSFileStore{}
+		fileStore := tempStore()
 		dst := filepath.Join(dir, "incoming")
 		require.NoError(t, os.Mkdir(dst, 0755))
 		// A prior, interrupted upload left a partial .incomplete file.

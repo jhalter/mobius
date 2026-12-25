@@ -33,7 +33,7 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		Server: &Server{
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
-			FS:              &OSFileStore{},
+			FS:              tempStore(),
 			FileTransferMgr: NewMemFileTransferMgr(),
 			Config:          Config{FileRoot: root},
 		},
@@ -171,7 +171,7 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("data"), 0o644))
 	require.NoError(t, os.WriteFile(rsrcPath(root, "a.txt"), []byte("rsrc"), 0o644))
-	store := bigRsrcStore{FileStore: &OSFileStore{}, rsrc: rsrcPath(root, "a.txt")}
+	store := bigRsrcStore{FileStore: tempStore(), rsrc: rsrcPath(root, "a.txt")}
 
 	var access hotline.AccessBitmap
 	access.Set(hotline.AccessDownloadFile)
@@ -226,7 +226,7 @@ func TestFileListSkipsADataForkOf4GiB(t *testing.T) {
 		require.NoError(t, f.Close())
 	}
 
-	fields, err := GetFileNameList(&OSFileStore{}, root, nil, charmap.Macintosh.NewEncoder(), slog.New(slog.DiscardHandler))
+	fields, err := GetFileNameList(tempStore(), root, nil, charmap.Macintosh.NewEncoder(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	var names []string
 	for _, field := range fields {
@@ -253,7 +253,7 @@ func TestDownloadStopsWhenTheFileChangedSinceTheRequest(t *testing.T) {
 		Server: &Server{
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
-			FS:              &OSFileStore{},
+			FS:              tempStore(),
 			FileTransferMgr: NewMemFileTransferMgr(),
 			Config:          Config{FileRoot: root},
 		},
@@ -295,7 +295,7 @@ func TestQueuedPreviewStopsWhenItsDataForkChanged(t *testing.T) {
 		Server: &Server{
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
-			FS:              &OSFileStore{},
+			FS:              tempStore(),
 			FileTransferMgr: NewMemFileTransferMgr(),
 			Config:          Config{FileRoot: root},
 		},

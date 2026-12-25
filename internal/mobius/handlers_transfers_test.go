@@ -28,7 +28,7 @@ func TestHandleUploadFile(t *testing.T) {
 					Server: &Server{
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
 						TextEncoder:     charmap.Macintosh.NewEncoder(),
-						FS:              &OSFileStore{},
+						FS:              tempStore(),
 						FileTransferMgr: NewMemFileTransferMgr(),
 						Config: Config{
 							FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
@@ -108,7 +108,7 @@ func TestHandleUploadFile_resumeFallbackWhenNoPartialFile(t *testing.T) {
 		Server: &Server{
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
-			FS:              &OSFileStore{},
+			FS:              tempStore(),
 			FileTransferMgr: NewMemFileTransferMgr(),
 			Config: Config{
 				FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
@@ -196,7 +196,7 @@ func TestHandleDownloadFile(t *testing.T) {
 					Server: &Server{
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
 						TextEncoder:     charmap.Macintosh.NewEncoder(),
-						FS:              &OSFileStore{},
+						FS:              tempStore(),
 						FileTransferMgr: NewMemFileTransferMgr(),
 						Config: Config{
 							FileRoot: func() string { path, _ := os.Getwd(); return path + "/test/config/Files" }(),
@@ -238,7 +238,7 @@ func TestHandleDownloadFile(t *testing.T) {
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						FS:          &OSFileStore{},
+						FS:          tempStore(),
 
 						// FS: func() *MockFileStore {
 						// 	path, _ := os.Getwd()
@@ -428,7 +428,7 @@ func TestHandleUploadFolder(t *testing.T) {
 					},
 					Server: &Server{
 						FileTransferMgr: NewMemFileTransferMgr(),
-						FS:              &OSFileStore{},
+						FS:              tempStore(),
 						Config:          Config{FileRoot: "test/config"},
 						TextDecoder:     charmap.Macintosh.NewDecoder(),
 						TextEncoder:     charmap.Macintosh.NewEncoder(),
@@ -532,7 +532,7 @@ func TestHandleDownloadFolder_withAccess(t *testing.T) {
 			}(),
 		},
 		Server: &Server{
-			FS:              &OSFileStore{},
+			FS:              tempStore(),
 			TextDecoder:     charmap.Macintosh.NewDecoder(),
 			TextEncoder:     charmap.Macintosh.NewEncoder(),
 			FileTransferMgr: NewMemFileTransferMgr(),

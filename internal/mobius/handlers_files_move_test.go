@@ -110,7 +110,7 @@ func TestHandleMoveFileDestination(t *testing.T) {
 			}
 
 			store := &moveDestinationTestStore{
-				FileStore:   &OSFileStore{},
+				FileStore:   tempStore(),
 				destination: filepath.Join(destinationDir, fileName),
 				lookupErr:   tt.lookupErr,
 				readLinkErr: tt.readLinkErr,

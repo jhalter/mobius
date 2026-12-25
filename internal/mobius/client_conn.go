@@ -388,11 +388,16 @@ func (cc *ClientConn) clearIdleAndAway() bool {
 }
 
 func (cc *ClientConn) FileRoot() string {
+	root := cc.Server.Config.FileRoot
 	if account := cc.GetAccount(); account != nil && account.FileRoot != "" {
-		return cc.Server.resolveAccountFileRoot(account.FileRoot)
+		root = cc.Server.resolveAccountFileRoot(account.FileRoot)
 	}
-
-	return cc.Server.Config.FileRoot
+	// A store that serves only the folders it is told of learns of an account's own root here.
+	// Both roots are the operator's choice: no request can set either.
+	if store, ok := cc.Server.FS.(rootedStore); ok {
+		store.AllowRoot(root)
+	}
+	return root
 }
 
 // IP returns the IP address portion of the client's remote address.

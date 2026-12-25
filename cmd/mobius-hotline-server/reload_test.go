@@ -198,6 +198,7 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	// A folder transfer waits for client acknowledgements between files. This keeps a real
 	// transfer active across each reload without relying on socket buffering or sleeps.
 	fileRoot := t.TempDir()
+	srv.FS.(*mobius.OSFileStore).AllowRoot(fileRoot)
 	require.NoError(t, os.Mkdir(filepath.Join(fileRoot, "batch"), 0700))
 	for i := range 5 {
 		require.NoError(t, srv.FS.WriteFile(filepath.Join(fileRoot, "batch", fmt.Sprintf("%d.txt", i)), []byte(fmt.Sprintf("reload payload %d", i)), 0600))

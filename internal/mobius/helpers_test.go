@@ -99,3 +99,9 @@ func TranAssertEqual(t *testing.T, tran1, tran2 []Transaction) bool {
 
 	return assert.Equal(t, newT1, newT2)
 }
+
+// tempStore returns a store that serves everything under the system's temporary folder, where
+// tests keep their files, and under the folder of this package, which holds the fixtures.
+func tempStore() *OSFileStore {
+	return NewOSFileStore(os.TempDir(), ".")
+}

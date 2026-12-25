@@ -428,7 +428,7 @@ func startQueuedTransfer(t *testing.T, srv *Server, ctx context.Context, ft *Fil
 func TestHandleFileTransfer_QueuedDownloadWaitsForSlot(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "file.txt"), []byte("hello"), 0o644))
-	srv, err := NewServer(WithConfig(Config{MaxDownloads: 1}), WithLogger(NewTestLogger()))
+	srv, err := NewServer(WithConfig(Config{MaxDownloads: 1, FileRoot: root}), WithLogger(NewTestLogger()))
 	require.NoError(t, err)
 	a, b := newQueueTestClient(srv), newQueueTestClient(srv)
 

@@ -293,7 +293,7 @@ func TestCalcTotalSize_SidecarFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), make([]byte, size), 0644))
 	}
 
-	got, err := CalcTotalSize(&OSFileStore{}, dir)
+	got, err := CalcTotalSize(tempStore(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, uint32(8+5+13), binary.BigEndian.Uint32(got))
 }
@@ -460,18 +460,18 @@ func TestIncompleteUploadIsDescribedAsPartial(t *testing.T) {
 	write("part.txt"+IncompleteFileSuffix, []byte("half"))
 	file := filepath.Join(dir, "part.txt")
 
-	partial, err := newDownloadFile(&OSFileStore{}, file, nil, encoding.Nop.NewEncoder())
+	partial, err := newDownloadFile(tempStore(), file, nil, encoding.Nop.NewEncoder())
 	require.NoError(t, err)
 	assert.EqualValues(t, "HTft", partial.Ffo.Info.TypeSignature)
 	assert.EqualValues(t, "HTLC", partial.Ffo.Info.CreatorSignature)
 
 	// The type that the uploader gave the file is kept for when the upload is complete.
-	kept, err := NewFile(&OSFileStore{}, file, 0)
+	kept, err := NewFile(tempStore(), file, 0)
 	require.NoError(t, err)
 	assert.EqualValues(t, "TEXT", kept.Ffo.Info.TypeSignature)
 
 	write("part.txt", []byte("whole"))
-	whole, err := newDownloadFile(&OSFileStore{}, file, nil, encoding.Nop.NewEncoder())
+	whole, err := newDownloadFile(tempStore(), file, nil, encoding.Nop.NewEncoder())
 	require.NoError(t, err)
 	assert.EqualValues(t, "TEXT", whole.Ffo.Info.TypeSignature)
 }
@@ -527,7 +527,7 @@ func getInfo(cc *ClientConn, name string) *Transaction {
 }
 
 func TestRenamedFolderKeepsItsComment(t *testing.T) {
-	for _, store := range []FileStore{&OSFileStore{}, NewMemFileStore()} {
+	for _, store := range []FileStore{tempStore(), NewMemFileStore()} {
 		root := t.TempDir()
 		require.NoError(t, store.Mkdir(filepath.Join(root, "old"), 0755))
 		cc := newRenameTestClient(t, root, "macintosh")
@@ -546,7 +546,7 @@ func TestRenamedFolderKeepsItsComment(t *testing.T) {
 }
 
 func TestUnfinishedUploadCanBeRenamedAndMoved(t *testing.T) {
-	for _, store := range []FileStore{&OSFileStore{}, NewMemFileStore()} {
+	for _, store := range []FileStore{tempStore(), NewMemFileStore()} {
 		root := t.TempDir()
 		require.NoError(t, store.Mkdir(filepath.Join(root, "dest"), 0755))
 		require.NoError(t, store.WriteFile(filepath.Join(root, "part.jpg"+IncompleteFileSuffix), []byte("half"), 0644))
@@ -624,7 +624,7 @@ func TestListingWhileAnUploadFinishes(t *testing.T) {
 	root := t.TempDir()
 	name := filepath.Join(root, "new.txt")
 	require.NoError(t, os.WriteFile(name+IncompleteFileSuffix, []byte("data"), 0644))
-	store := &finishingUploadStore{FileStore: &OSFileStore{}, finish: sync.OnceFunc(func() {
+	store := &finishingUploadStore{FileStore: tempStore(), finish: sync.OnceFunc(func() {
 		require.NoError(t, os.Rename(name+IncompleteFileSuffix, name))
 	})}
 

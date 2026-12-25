@@ -39,6 +39,30 @@ backend:
 
 Restart the server after changing `FileRoot`.
 
+## Aliases that lead outside the file library
+
+With the default `os` backend, the server reads and changes files only inside the file library:
+the `FileRoot` in `config.yaml` and the `FileRoot` of each account. The operating system holds
+it to those folders, so no request can reach a file outside them.
+
+An alias (symbolic link) that you place in the library is followed only if it leads to somewhere
+inside the library, or into a folder that you have named in `LinkedFolders` in `config.yaml`:
+
+```yaml
+LinkedFolders:
+  - /Volumes/Archive/Hotline
+  - shared
+```
+
+A relative path starts at the configuration directory. To link a single file, name the folder
+that holds it. Everything in a linked folder can then be reached through an alias to it, with the
+permissions of the account that follows the alias, so name the smallest folder that will do.
+
+An alias that leads anywhere else is not listed, and requests that go through it fail. The server
+log names each such alias once, with the folder to add. Items cannot be moved between the library
+and a linked folder; upload or download them instead. Restart the server after changing
+`LinkedFolders`.
+
 ## Drop Boxes
 
 A Drop Box is a folder that users can upload to without seeing what others have uploaded. Any
@@ -88,6 +112,6 @@ news each load independently and keep their last working data on failure. The ag
 message board, file-based ban list and [TLS certificate](tls.md) reload independently of
 `config.yaml`. Check the API results or the server log for failures.
 
-Restart to change `FileRoot`, `Encoding`, `PreserveResourceForks`, Bonjour settings or the name
+Restart to change `FileRoot`, `LinkedFolders`, `Encoding`, `PreserveResourceForks`, Bonjour settings or the name
 advertised by Bonjour. Listener addresses, storage backends, TLS paths and other command-line
 options also require a restart. Reload does not reread account files.

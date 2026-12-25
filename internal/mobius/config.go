@@ -139,6 +139,7 @@ type Config struct {
 	BannerDirectory           string           `yaml:"BannerDirectory"`                                    // Optional local directory of banners, selected per session
 	BannerURL                 string           `yaml:"BannerURL"`                                          // Optional web page that clicking the banner opens
 	FileRoot                  string           `yaml:"FileRoot" validate:"required"`                       // Path to Files
+	LinkedFolders             []string         `yaml:"LinkedFolders"`                                      // Folders outside FileRoot that aliases in the file library may lead to
 	EnableTrackerRegistration bool             `yaml:"EnableTrackerRegistration"`                          // Toggle Tracker Registration
 	Trackers                  []string         `yaml:"Trackers"`                                           // List of trackers that the server should register with
 	NewsDelimiter             string           `yaml:"NewsDelimiter"`                                      // Format string for message board posts

@@ -1,5 +1,5 @@
 # Send SIGHUP or POST /api/v1/reload to apply changes without disconnecting clients.
-# FileRoot, Encoding, PreserveResourceForks and Bonjour require a restart.
+# FileRoot, LinkedFolders, Encoding, PreserveResourceForks and Bonjour require a restart.
 # A name change updates logins and trackers. Bonjour keeps its startup name.
 
 # Name of the server as it appears on the Tracker
@@ -32,6 +32,12 @@ BannerURL: "https://morphing.cloud/mobius"
 
 # Path to the Files directory, by default in a subdirectory of the config root named Files
 FileRoot: Files
+
+# Folders outside FileRoot that aliases (symbolic links) placed in the file library may lead to.
+# The server follows no alias that leads anywhere else. A relative path starts at the config root.
+# LinkedFolders:
+#   - /Volumes/Archive/Hotline
+LinkedFolders: []
 
 # Enable tracker registration.  Must be "true" or "false".
 EnableTrackerRegistration: false

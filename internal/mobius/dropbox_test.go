@@ -284,7 +284,7 @@ func TestDropBoxAliases(t *testing.T) {
 	}
 	require.NoError(t, os.Symlink(filepath.Join("dir-link", "doc"), file))
 
-	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}}}
+	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: tempStore()}}
 	store := cc.ReadFileStore()
 	_, err := store.ReadDir(dir)
 	require.ErrorIs(t, err, ErrDropBoxAccess)
@@ -332,7 +332,7 @@ func TestDropBoxChecksStartAtLibraryRoot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := &ClientConn{
 				Account: &Account{FileRoot: tc.accountRoot},
-				Server:  &Server{FS: &OSFileStore{}, Config: Config{FileRoot: tc.serverRoot}},
+				Server:  &Server{FS: tempStore(), Config: Config{FileRoot: tc.serverRoot}},
 			}
 			cc.Account.Access.Set(hotline.AccessDownloadFile)
 			if cc.FileRoot() != root {
@@ -376,7 +376,7 @@ func TestDropBoxAliasListing(t *testing.T) {
 	require.NoError(t, os.Symlink(relay, filepath.Join(root, "incoming")))
 	require.NoError(t, os.Symlink(filepath.Join(box, "private"), filepath.Join(root, "file-link")))
 
-	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}, Config: Config{FileRoot: root}}}
+	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: tempStore(), Config: Config{FileRoot: root}}}
 	cc.Account.Access.Set(hotline.AccessUploadFile)
 	cc.Account.Access.Set(hotline.AccessDownloadFolder)
 	store := cc.ReadFileStore()

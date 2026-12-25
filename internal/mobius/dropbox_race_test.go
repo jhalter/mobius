@@ -58,7 +58,7 @@ func newAliasSwap(t *testing.T) *aliasSwap {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	a := &aliasSwap{root: root, store: &hookedStore{OSFileStore: &OSFileStore{}}, done: make(chan struct{})}
+	a := &aliasSwap{root: root, store: &hookedStore{OSFileStore: tempStore()}, done: make(chan struct{})}
 	account := &Account{Login: "guest"}
 	for _, bit := range []hotline.Access{hotline.AccessMoveFile, hotline.AccessMoveFolder, hotline.AccessDownloadFile} {
 		account.Access.Set(bit)
@@ -221,7 +221,7 @@ func TestDropBoxWalkMatchesFilepathWalk(t *testing.T) {
 		return visits
 	}
 
-	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: &OSFileStore{}, Config: Config{FileRoot: root}}}
+	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: tempStore(), Config: Config{FileRoot: root}}}
 	store := cc.ReadFileStore()
 	for _, tc := range []struct{ name, start, skip string }{
 		{"whole tree", root, ""},
@@ -282,7 +282,7 @@ func TestDropBoxChangesSeeTheStoredName(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(box, "secret.txt"), []byte("secret"), 0644))
 
 			cc := dropBoxManager(t)
-			cc.Server.FS = shortNameStore{&OSFileStore{}}
+			cc.Server.FS = shortNameStore{tempStore()}
 			cc.Server.Config.FileRoot = root
 			tr := NewTransaction(tc.kind, cc.ID, short, tc.field)
 			reply := tc.handler(cc, &tr)

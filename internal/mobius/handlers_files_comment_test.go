@@ -17,7 +17,7 @@ func TestHandleSetFileInfoPersistsComments(t *testing.T) {
 		for _, kind := range []string{"file", "folder"} {
 			t.Run(backend+"/"+kind, func(t *testing.T) {
 				root := t.TempDir()
-				var store FileStore = &OSFileStore{}
+				var store FileStore = tempStore()
 				if backend == "memory" {
 					store = NewMemFileStore()
 				}

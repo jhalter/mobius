@@ -65,7 +65,8 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			switch {
 			case errors.Is(err, errDropBoxDirectory):
 				fnwi.Type = fileTypeFLDR
-			case errors.Is(err, os.ErrNotExist), errors.Is(err, ErrDropBoxAccess):
+			case errors.Is(err, os.ErrNotExist), errors.Is(err, ErrDropBoxAccess), errors.Is(err, ErrOutsideFileRoot):
+				// An alias that leads nowhere, or where this client or the server may not go.
 				continue
 			case err != nil:
 				return fields, err

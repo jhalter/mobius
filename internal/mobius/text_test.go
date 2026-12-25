@@ -49,7 +49,7 @@ func TestFolderUploadDecodesNames(t *testing.T) {
 			}
 			root := t.TempDir()
 			require.NoError(t, UploadFolderHandler(readWriter{r: bytes.NewReader(wire)}, root, folderTransfer(3, tc.utf8),
-				&OSFileStore{}, slog.New(slog.DiscardHandler), false))
+				tempStore(), slog.New(slog.DiscardHandler), false))
 			for _, file := range []string{"café.txt", localNames.Replace(`a/b\c.txt`), "after.txt"} {
 				data, err := os.ReadFile(filepath.Join(root, file))
 				require.NoError(t, err)

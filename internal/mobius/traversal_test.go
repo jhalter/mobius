@@ -252,7 +252,7 @@ func TestFolderUploadCannotLeaveItsFolder(t *testing.T) {
 					wire = append(append(wire, fileSize[:]...), payload...)
 
 					err := UploadFolderHandler(readWriter{r: bytes.NewReader(wire)}, root, folderTransfer(1, utf8),
-						&OSFileStore{}, slog.New(slog.DiscardHandler), true)
+						tempStore(), slog.New(slog.DiscardHandler), true)
 
 					assert.ErrorIs(t, err, ErrInvalidPath, "%q", segments)
 					assert.Equal(t, before, snapshot(t, base), "%q changed files", segments)
@@ -268,7 +268,7 @@ func TestHostileNamesOnDiskAreDefused(t *testing.T) {
 	for _, name := range []string{"..:..:secret.txt", ":etc:passwd", `..\secret.txt`, `\\host\share`, "a:..:b", "...incomplete", `a\...incomplete`, "ok:file", "...", "x:.ssh"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, localNames.Replace(name)), nil, 0o644))
 	}
-	fields, err := readFileNameList(&OSFileStore{}, root, nil, encoding.Nop.NewEncoder(), slog.New(slog.DiscardHandler))
+	fields, err := readFileNameList(tempStore(), root, nil, encoding.Nop.NewEncoder(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.Len(t, fields, 10)
 	for _, field := range fields {
@@ -285,7 +285,7 @@ func TestFolderUploadFileNeedsAName(t *testing.T) {
 	require.NoError(t, os.WriteFile(root+IncompleteFileSuffix, []byte("partial"), 0o644))
 	before := snapshot(t, base)
 	wire := bytes.NewReader([]byte{0, 4, 0, 0, 0, 0})
-	err := UploadFolderHandler(readWriter{r: wire}, root, folderTransfer(1, true), &OSFileStore{}, slog.New(slog.DiscardHandler), true)
+	err := UploadFolderHandler(readWriter{r: wire}, root, folderTransfer(1, true), tempStore(), slog.New(slog.DiscardHandler), true)
 	assert.ErrorIs(t, err, ErrInvalidPath)
 	assert.Equal(t, before, snapshot(t, base))
 }
@@ -304,7 +304,7 @@ func TestDownloadsCarryTheNameTheyAreListedBy(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, os.WriteFile(filepath.Join(root, ".info_"+onDisk), data, 0o644))
 			}
-			sent, err := newDownloadFile(&OSFileStore{}, file, nil, charmap.Macintosh.NewEncoder())
+			sent, err := newDownloadFile(tempStore(), file, nil, charmap.Macintosh.NewEncoder())
 			require.NoError(t, err)
 			assert.Equal(t, want, string(sent.Ffo.Info.Name), "stored name %q", stored)
 		}

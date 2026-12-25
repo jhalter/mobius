@@ -109,7 +109,7 @@ func TestServer_handleFileTransfer(t *testing.T) {
 		{
 			name: "file download",
 			fields: fields{
-				FS:     &OSFileStore{},
+				FS:     tempStore(),
 				Logger: NewTestLogger(),
 				Stats:  NewStats(),
 				FileTransferMgr: &MemFileTransferMgr{

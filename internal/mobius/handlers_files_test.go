@@ -33,7 +33,7 @@ func TestHandleGetFileInfo(t *testing.T) {
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						FS:          &OSFileStore{},
+						FS:          tempStore(),
 						Config: Config{
 							FileRoot: func() string {
 								path, _ := os.Getwd()
@@ -75,7 +75,7 @@ func TestHandleGetFileInfo(t *testing.T) {
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						FS:          &OSFileStore{},
+						FS:          tempStore(),
 						Config: Config{
 							FileRoot: func() string {
 								path, _ := os.Getwd()
@@ -753,7 +753,7 @@ func TestHandleGetFileNameList(t *testing.T) {
 							return filepath.Join(path, "/test/config/Files/getFileNameListTestDir")
 						}(),
 					},
-					Server: &Server{FS: &OSFileStore{}, TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
+					Server: &Server{FS: tempStore(), TextDecoder: charmap.Macintosh.NewDecoder(), TextEncoder: charmap.Macintosh.NewEncoder()},
 				},
 				t: NewTransaction(
 					hotline.TranGetFileNameList, 1,

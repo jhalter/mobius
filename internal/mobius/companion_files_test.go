@@ -85,7 +85,7 @@ func TestFolderUploadCannotStoreCompanionFiles(t *testing.T) {
 		fileSize := u32b(len(payload))
 		wire = append(append(wire, fileSize[:]...), payload...)
 
-		err := UploadFolderHandler(readWriter{r: bytes.NewReader(wire)}, root, folderTransfer(1, true), &OSFileStore{}, slog.New(slog.DiscardHandler), true)
+		err := UploadFolderHandler(readWriter{r: bytes.NewReader(wire)}, root, folderTransfer(1, true), tempStore(), slog.New(slog.DiscardHandler), true)
 
 		assert.ErrorIs(t, err, ErrInvalidPath, bad)
 		assert.Equal(t, before, snapshot(t, root), bad)
@@ -109,7 +109,7 @@ func TestDamagedCompanionFiles(t *testing.T) {
 			damage(t, filepath.Join(root, ".info_victim.txt"))
 			var log bytes.Buffer
 
-			fields, err := readFileNameList(&OSFileStore{}, root, []string{`^\.`}, encoding.Nop.NewEncoder(), slog.New(slog.NewTextHandler(&log, nil)))
+			fields, err := readFileNameList(tempStore(), root, []string{`^\.`}, encoding.Nop.NewEncoder(), slog.New(slog.NewTextHandler(&log, nil)))
 
 			require.NoError(t, err)
 			require.Len(t, fields, 3)
@@ -136,7 +136,7 @@ func TestCommentRepairsADamagedCompanionFile(t *testing.T) {
 		hotline.NewField(hotline.FieldFileComment, []byte("hello")))
 	require.Zero(t, HandleSetFileInfo(cc, &req)[0].ErrorCode)
 
-	file, err := NewFile(&OSFileStore{}, filepath.Join(root, "victim.txt"), 0)
+	file, err := NewFile(tempStore(), filepath.Join(root, "victim.txt"), 0)
 	require.NoError(t, err)
 	assert.Equal(t, "hello", string(file.Ffo.Info.Comment))
 	assert.NoError(t, file.infoErr)
@@ -164,6 +164,7 @@ func TestListIsReadAgainWhenACompanionFileVanishes(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("data"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".info_a.txt"), data, 0o644))
 	store := &vanishingStore{}
+	store.AllowRoot(root)
 
 	fields, err := GetFileNameList(store, root, []string{`^\.`}, encoding.Nop.NewEncoder(), slog.New(slog.DiscardHandler))
 
