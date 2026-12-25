@@ -15,9 +15,10 @@ import (
 
 const (
 	IncompleteFileSuffix = ".incomplete"
-	InfoForkNameTemplate = ".info_%s"                // template string for info fork filenames
+	InfoForkNameTemplate = infoForkNamePrefix + "%s" // template string for info fork filenames
 	RsrcForkNameTemplate = rsrcForkNamePrefix + "%s" // template string for resource fork filenames
 
+	infoForkNamePrefix = ".info_"
 	rsrcForkNamePrefix = ".rsrc_"
 )
 
@@ -33,6 +34,7 @@ type File struct {
 	infoPath       string // path to the file information fork
 	incompletePath string // path to partially transferred temp file
 	Ffo            *hotline.FlattenedFileObject
+	infoErr        error // why the stored information fork was not used, if it is damaged
 }
 
 // newDownloadFile opens the file at path to send it to a client. It fails if there is no such file,
@@ -335,11 +337,12 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 	}
 	if len(infoFork) > 0 {
-		err = f.Ffo.Info.UnmarshalBinary(infoFork)
-		if err != nil {
-			return nil, fmt.Errorf("error copying information fork: %w", err)
+		if err := f.Ffo.Info.UnmarshalBinary(infoFork); err != nil {
+			f.infoErr = fmt.Errorf("read information fork: %w", err)
 		}
-	} else {
+	}
+	// A damaged info fork counts as none too. The file itself is fine.
+	if len(infoFork) == 0 || f.infoErr != nil {
 		f.Ffo.Info = hotline.InfoFork{
 			Platform:         hotline.PlatformAMAC, // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
 			TypeSignature:    ft.TypeCode,

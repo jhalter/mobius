@@ -52,6 +52,25 @@ func isBlank(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r) || r == unicode.ReplacementChar
 }
 
+// foldName returns name in lower case and without invisible characters. Some filesystems ignore
+// either when they look up a name: letter case on macOS and Windows, and invisible characters on
+// HFS+.
+func foldName(name string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+			return -1
+		}
+		return r
+	}, name))
+}
+
+// isCompanion reports whether name is one that Mobius gives the hidden files beside a file that
+// hold its resource fork and information fork.
+func isCompanion(name string) bool {
+	name = foldName(name)
+	return strings.HasPrefix(name, infoForkNamePrefix) || strings.HasPrefix(name, rsrcForkNamePrefix)
+}
+
 // Names on a classic Mac can contain slashes and backslashes, but not colons.
 var (
 	localNames  = newLocalNameReplacer(runtime.GOOS)
@@ -94,7 +113,8 @@ func newClientNameReplacer(goos string) *strings.Replacer {
 // its parent folder.
 //
 // A name that looks like a path out of that folder would be harmless on disk, but is refused all
-// the same: other clients that it is listed to might follow it.
+// the same: other clients that it is listed to might follow it. The name of a companion file is
+// refused because it would change the details of another file.
 func decodeName(decoder *encoding.Decoder, name []byte) (string, error) {
 	decoded, err := decoder.String(string(name))
 	if err != nil {
@@ -105,6 +125,9 @@ func decodeName(decoder *encoding.Decoder, name []byte) (string, error) {
 	listed := strings.TrimSuffix(decoded, IncompleteFileSuffix)
 	if leavesFolder(decoded) || leavesFolder(listed) || !validLocalName(runtime.GOOS, local) || !filepath.IsLocal(local) {
 		return "", fmt.Errorf("%w: name %q", ErrInvalidPath, decoded)
+	}
+	if isCompanion(local) {
+		return "", fmt.Errorf("%w: name %q is reserved", ErrInvalidPath, decoded)
 	}
 	return local, nil
 }

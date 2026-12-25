@@ -99,14 +99,23 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 				continue
 			}
 
+			// One bad file must not hide the others, so list what is known about it.
 			hlFile, err := NewFile(fileStore, path+"/"+file.Name(), 0)
-			if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDropBoxAccess) {
 				return nil, fmt.Errorf("NewFile: %w", err)
 			}
-
-			fnwi.Size = hlFile.TotalSize()
-			fnwi.Type = hlFile.Ffo.Info.TypeSignature
-			fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
+			if err != nil {
+				ft, _ := fileTypeFromInfo(fileInfo)
+				fnwi.Size, fnwi.Type, fnwi.Creator = uint32(fileInfo.Size()), ft.TypeCode, ft.CreatorCode
+			} else {
+				fnwi.Size = hlFile.TotalSize()
+				fnwi.Type = hlFile.Ffo.Info.TypeSignature
+				fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
+				err = hlFile.infoErr
+			}
+			if err != nil {
+				logger.Warn("listing file without its stored details", "path", path, "name", file.Name(), "err", err)
+			}
 		}
 
 		strippedName := strings.TrimSuffix(file.Name(), IncompleteFileSuffix)
