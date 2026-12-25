@@ -14,6 +14,7 @@ import (
 
 	"github.com/jhalter/hotline"
 	"golang.org/x/text/encoding"
+	"golang.org/x/text/unicode/norm"
 )
 
 func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType, err error) {
@@ -109,13 +110,21 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 		}
 
 		strippedName := strings.ReplaceAll(file.Name(), ".incomplete", "")
-		strippedName, err = encoder.String(strippedName)
+		encodedName, err := encoder.String(strippedName)
+		if err != nil {
+			// Clients can only ask for the composed form of the name, which does not find the file
+			// on every filesystem.
+			encodedName, err = encodeName(encoder, strippedName)
+			if _, statErr := fileStore.Stat(filepath.Join(path, norm.NFC.String(file.Name()))); errors.Is(statErr, os.ErrNotExist) {
+				err = errors.Join(err, statErr)
+			}
+		}
 		if err != nil {
 			logger.Warn("skipping file with unencodable name", "name", file.Name(), "err", err)
 			continue
 		}
 
-		fnwi.Name = []byte(strippedName)
+		fnwi.Name = []byte(encodedName)
 
 		b, err := fnwi.MarshalBinary()
 		if err != nil {

@@ -50,7 +50,7 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgFileNotFound)
 	}
 
-	encodedName, err := cc.TextEncoder().String(fw.Name)
+	encodedName, err := encodeName(cc.TextEncoder(), fw.Name)
 	if err != nil {
 		cc.Logger.Error("get file info: encode name", "err", err)
 		return cc.NewErrReply(t, ErrMsgGetFileInfo)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/text/encoding"
 )
 
 func TestFileTransfer_String(t *testing.T) {
@@ -249,7 +250,7 @@ func Test_folderUpload_FormattedPath(t *testing.T) {
 				PathItemCount: tt.pathItemCount,
 				FileNamePath:  tt.fileNamePath,
 			}
-			got, err := fu.FormattedPath()
+			got, err := fu.FormattedPath(encoding.Nop.NewDecoder())
 			if tt.wantErr {
 				assert.ErrorIs(t, err, ErrInvalidPath)
 				return

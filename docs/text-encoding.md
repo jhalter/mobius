@@ -62,11 +62,15 @@ The server's configured file root path (the directory that holds your shared fil
 
 ### Characters outside Mac Roman
 
-Mac Roman supports 256 characters, covering most Western European languages. If a file on disk has a name containing characters outside the Mac Roman set (e.g., Chinese, Japanese, Cyrillic, or certain symbols), those characters cannot be represented when sent to clients. They will be replaced with a fallback character.
+Mac Roman supports 256 characters, covering most Western European languages. If a file on disk has a name containing characters outside the Mac Roman set (e.g., Chinese, Japanese, Cyrillic, or certain symbols), clients have no way to ask for it by name. It is left out of file lists, and the log has a warning that names it. When a client downloads the folder that such a file is in, the file is included, with an underscore in place of each of those characters.
+
+### Accents stored as separate characters
+
+Files copied from a Mac can have names in which an accented letter is stored as two characters, the letter and its accent. Mobius sends clients the single accented letter. Linux treats the two forms as different names, so a client could not open the file, and Mobius leaves it out of file lists there and logs a warning. Rename such files, for example with `convmv -f utf8 -t utf8 --nfc`, to list them.
 
 ### Mixing client types
 
-Modern Hotline clients that send UTF-8 for file operations may produce unexpected file names on disk, since the server assumes all clients send Mac Roman. If you primarily serve modern clients, consider setting `Encoding: utf8` in your config to disable the Mac Roman conversion.
+The [Mobius client](https://github.com/jhalter/mobius-hotline-client) sends Mac Roman unless a bookmark's Text Encoding is set to UTF-8. Other modern Hotline clients that send UTF-8 for file operations may produce unexpected file names on disk, since the server assumes all clients send Mac Roman. If you primarily serve modern clients, consider setting `Encoding: utf8` in your config to disable the Mac Roman conversion.
 
 ## Summary
 

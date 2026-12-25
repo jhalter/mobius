@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jhalter/hotline"
+	"golang.org/x/text/encoding"
 )
 
 type FileTransferID [4]byte
@@ -281,6 +282,22 @@ type FileTransfer struct {
 	cancel context.CancelFunc
 }
 
+// textDecoder and textEncoder convert the names in a folder transfer from and to the client's text
+// encoding. A FileTransfer that was not made by newFileTransfer leaves them as they are.
+func (ft *FileTransfer) textDecoder() *encoding.Decoder {
+	if ft.ClientConn == nil || ft.ClientConn.TextDecoder() == nil {
+		return encoding.Nop.NewDecoder()
+	}
+	return ft.ClientConn.TextDecoder()
+}
+
+func (ft *FileTransfer) textEncoder() *encoding.Encoder {
+	if ft.ClientConn == nil || ft.ClientConn.TextEncoder() == nil {
+		return encoding.Nop.NewEncoder()
+	}
+	return ft.ClientConn.TextEncoder()
+}
+
 // cancelled returns a channel that is closed when the client cancels the transfer.
 func (ft *FileTransfer) cancelled() <-chan struct{} {
 	if ft.ctx == nil {
@@ -415,9 +432,10 @@ func pathSegmentScanner(data []byte, _ bool) (advance int, token []byte, err err
 	return totalLen, data[0:totalLen], nil
 }
 
-// FormattedPath returns the item's path relative to the folder being uploaded. Every
-// segment must be a single path component, so the item cannot leave that folder.
-func (fu *folderUpload) FormattedPath() (string, error) {
+// FormattedPath returns the item's path relative to the folder being uploaded, decoded from the
+// client's text encoding. Every segment must be a single path component, so the item cannot leave
+// that folder.
+func (fu *folderUpload) FormattedPath(decoder *encoding.Decoder) (string, error) {
 	pathItemLen := binary.BigEndian.Uint16(fu.PathItemCount[:])
 
 	if pathItemLen == 0 {
@@ -433,7 +451,10 @@ func (fu *folderUpload) FormattedPath() (string, error) {
 		if len(segmentData) >= 3 {
 			segLen := int(segmentData[2])
 			if len(segmentData) >= 3+segLen {
-				segment := string(segmentData[3 : 3+segLen])
+				segment, err := decoder.String(string(segmentData[3 : 3+segLen]))
+				if err != nil {
+					return "", fmt.Errorf("invalid folder upload item encoding: %w", err)
+				}
 				if !ValidPathComponent(segment) {
 					return "", fmt.Errorf("%w: folder upload item %q", ErrInvalidPath, segment)
 				}
@@ -681,9 +702,9 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return nil
 		}
 
-		fileHeader := hotline.FolderItemHeader{
-			Path:     strings.Split(filepath.ToSlash(subPath), "/"),
-			IsFolder: info.IsDir(),
+		fileHeader := hotline.FolderItemHeader{IsFolder: info.IsDir()}
+		for _, name := range strings.Split(filepath.ToSlash(subPath), "/") {
+			fileHeader.Path = append(fileHeader.Path, encodeNameLossy(fileTransfer.textEncoder(), name))
 		}
 		if _, err := writeBinary(rwc, fileHeader); err != nil {
 			return fmt.Errorf("error sending file header: %w", err)
@@ -815,7 +836,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 		}
 
 		// Resolve the item path once. FormattedPath only returns paths within fullPath.
-		itemRelPath, err := fu.FormattedPath()
+		itemRelPath, err := fu.FormattedPath(fileTransfer.textDecoder())
 		if err != nil {
 			return err
 		}
