@@ -118,6 +118,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("set file info: read path", "err", err)
 		return notFound()
 	}
+	defer cc.Server.lockMoves()()
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		if fileNewName != nil && isDropBox(string(fileName)) {
 			return cc.NewErrReply(t, ErrMsgNotAllowedRenameDropBoxes)
@@ -242,6 +243,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("delete file: read path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
 	}
+	defer cc.Server.holdMoves()()
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
@@ -293,6 +295,7 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("move file: read source path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgMoveNotFoundTemplate, fileName))
 	}
+	defer cc.Server.lockMoves()()
 	if err := cc.CheckDropBoxChange(filePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
@@ -492,6 +495,7 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("make alias: read source path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgAliasNotFoundTemplate, string(fileName)))
 	}
+	defer cc.Server.lockMoves()()
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}

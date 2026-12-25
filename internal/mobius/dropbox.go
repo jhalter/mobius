@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/jhalter/hotline"
 )
@@ -31,12 +32,46 @@ func (cc *ClientConn) storeForReads(store FileStore, root string) FileStore {
 	if cc != nil && cc.Authorize(hotline.AccessViewDropBoxes) {
 		return store
 	}
+	return cc.dropBoxRules(store, root)
+}
+
+// dropBoxRules returns the Drop Box rules for the library of store under root.
+func (cc *ClientConn) dropBoxRules(store FileStore, root string) restrictedStore {
 	s := restrictedStore{FileStore: store, root: root}
-	if resolver, ok := store.(pathResolver); ok && root != "" {
-		// If the root cannot be resolved, retain full checks on alias targets.
-		s.resolvedRoot, _ = resolver.resolvePath(root)
+	if aliases, ok := store.(pathResolver); ok {
+		s.aliases = aliases
+		if root != "" {
+			// If the root cannot be resolved, retain full checks on alias targets.
+			s.resolvedRoot, _ = aliases.resolvePath(root)
+		}
+		if cc != nil && cc.Server != nil {
+			s.moves = &cc.Server.moves
+		}
 	}
 	return s
+}
+
+// lockMoves is for a request that moves, renames or aliases an item. Such a change can make a
+// path lead somewhere else: an alias moved to where a folder was makes the folder's path lead
+// into the alias's target. A request that checks a path and then uses it must not have one happen
+// in between, so the caller holds this from its own Drop Box check until its change is made.
+// Only stores with aliases need it. It returns the function that unlocks.
+func (s *Server) lockMoves() (unlock func()) {
+	if _, ok := s.FS.(pathResolver); !ok {
+		return func() {}
+	}
+	s.moves.Lock()
+	return s.moves.Unlock
+}
+
+// holdMoves keeps the requests that lockMoves is for from running until the returned function is
+// called. It is for a request that checks a path and then uses it without moving anything.
+func (s *Server) holdMoves() (release func()) {
+	if _, ok := s.FS.(pathResolver); !ok {
+		return func() {}
+	}
+	s.moves.RLock()
+	return s.moves.RUnlock
 }
 
 // CheckDropBoxChange returns ErrDropBoxAccess when a client without View Drop Boxes asks to
@@ -44,61 +79,96 @@ func (cc *ClientConn) storeForReads(store FileStore, root string) FileStore {
 // Reads alone are not enough to protect a Drop Box: renaming the folder removes "drop box" from
 // its name, and moving a file out puts it in a readable folder. Depositing into a Drop Box stays
 // allowed, so only the item being changed is checked, never a destination.
+//
+// The caller holds lockMoves or holdMoves from this check until it has made the change.
 func (cc *ClientConn) CheckDropBoxChange(name string) error {
 	if cc.Authorize(hotline.AccessViewDropBoxes) {
 		return nil
 	}
-	s := restrictedStore{FileStore: cc.Server.FS, root: cc.FileRoot()}
-	if resolver, ok := s.FileStore.(pathResolver); ok && s.root != "" {
-		s.resolvedRoot, _ = resolver.resolvePath(s.root)
-	}
-	return s.checkChange(filepath.Clean(name))
+	return cc.dropBoxRules(cc.Server.FS, cc.FileRoot()).checkChange(filepath.Clean(name))
 }
 
 // checkChange applies the Drop Box rule to the item at name. A directory is protected by its
-// own name as well as its parents'; a file only by its parents', so a public file named
+// own name as well as its parents', a file only by its parents', so a public file named
 // "Drop Box instructions" can still be managed.
 //
-// An alias among the parent folders can place the item inside a Drop Box under a harmless path,
-// so the path with its parents resolved is checked too. The item itself is not resolved: changing
-// an alias does not move its target, whose reads stay protected. If the parents cannot be
-// resolved the item cannot exist there, and the change fails on its own.
+// The path is checked as the client gave it, with its parent folders resolved, and in full as
+// the filesystem has it:
+//   - An alias among the parent folders can place the item inside a Drop Box under a harmless
+//     path. If the parents cannot be resolved the item cannot exist there, and the change fails
+//     on its own.
+//   - The filesystem can know the item by another name than the one it shows, such as the short
+//     name "DROPBO~1" that Windows gives a folder called "Drop Box".
+//
+// An item that is an alias is not resolved itself: changing an alias does not change its target,
+// whose reads stay protected.
 func (s restrictedStore) checkChange(name string) error {
-	candidates := []string{name}
-	if resolver, ok := s.FileStore.(pathResolver); ok {
-		if parent, err := resolver.resolvePath(filepath.Dir(name)); err == nil {
-			candidates = append(candidates, filepath.Join(parent, filepath.Base(name)))
+	paths := []string{name}
+	if s.aliases != nil {
+		if parent, err := s.aliases.resolvePath(filepath.Dir(name)); err == nil {
+			paths = append(paths, filepath.Join(parent, filepath.Base(name)))
+		}
+		if _, err := s.ReadLink(name); err != nil {
+			if stored, err := s.aliases.resolvePath(name); err == nil {
+				paths = append(paths, stored)
+			}
 		}
 	}
-	for _, candidate := range candidates {
+	for _, path := range paths {
 		// The directory rule matches every path the file rule does, so a path it clears needs no
 		// Stat. When the type cannot be determined, the stricter directory rule applies.
-		if !s.protected(candidate, true) {
+		if !s.protected(path, true) {
 			continue
 		}
 		directory := true
 		if info, err := s.FileStore.Stat(name); err == nil {
 			directory = info.IsDir()
 		}
-		if s.protected(candidate, directory) {
+		if s.protected(path, directory) {
 			return ErrDropBoxAccess
 		}
 	}
 	return nil
 }
 
+// A pathResolver is a store with aliases. resolvePath returns the path that name leads to once
+// every alias in it is followed, with each name as the filesystem has it where the system can
+// tell.
 type pathResolver interface {
 	resolvePath(string) (string, error)
 }
 
+// restrictedStore is a file store as a client without View Drop Boxes may read it.
+//
+// A Drop Box is a folder of the library with "drop box" in its name. What is protected is decided
+// from paths alone, by protected, and a read is safe if these hold:
+//   - Every read goes through readPath, which checks the path that the client gave and the path
+//     that it leads to once aliases are followed, then reads from the latter.
+//   - No path leads somewhere else between that check and the read. The requests that could make
+//     it do so are kept out meanwhile: see Server.lockMoves.
+//   - foldName folds together every spelling that a filesystem takes for the same name.
 type restrictedStore struct {
 	FileStore
 	root, resolvedRoot string
+	aliases            pathResolver  // nil for a store without aliases
+	moves              *sync.RWMutex // Server.moves, nil for a store without aliases
 }
 
-// Only the library hierarchy defines Drop Boxes. A walk can use either the
-// configured root or its alias target. Keep checking the full path for targets
-// outside both roots.
+// hold keeps paths leading where they do until the returned function is called. The methods that
+// call it must not call each other while they hold it.
+func (s restrictedStore) hold() (release func()) {
+	if s.moves == nil {
+		return func() {}
+	}
+	s.moves.RLock()
+	return s.moves.RUnlock
+}
+
+// protected reports whether the item at name is a Drop Box or inside one. Only directories
+// confer protection: a public file named "Drop Box instructions" remains readable.
+//
+// Only the library hierarchy defines Drop Boxes. A path can be under either the configured root
+// or its alias target. Keep checking the full path for targets outside both roots.
 func (s restrictedStore) protected(name string, directory bool) bool {
 	if !isDropBox(name) {
 		return false
@@ -118,44 +188,54 @@ func (s restrictedStore) protected(name string, directory bool) bool {
 	return isDropBox(name)
 }
 
-// Only directories confer protection. A public file named "Drop Box instructions"
-// remains readable. Check both the requested path and the target of any aliases.
+// readPath returns the path to read the item at name from, or ErrDropBoxAccess if the client
+// may not read it. Both the requested path and the target of any aliases are checked.
 func (s restrictedStore) readPath(name string, directory bool) (string, error) {
-	if s.protected(filepath.Clean(name), directory) {
+	name = filepath.Clean(name)
+	if s.protected(name, directory) {
 		return "", ErrDropBoxAccess
 	}
-	// Only the OS backend supports aliases. Use the checked target for reads.
-	if resolver, ok := s.FileStore.(pathResolver); ok {
-		target, err := resolver.resolvePath(name)
-		if err != nil {
-			return "", err
-		}
-		if s.protected(target, directory) {
+	if s.aliases == nil {
+		return name, nil
+	}
+	// Use the checked target for reads.
+	target, err := s.aliases.resolvePath(name)
+	if err != nil {
+		// Whether an item exists in a Drop Box is not for this client to know, also when an
+		// alias leads there.
+		parent, parentErr := s.aliases.resolvePath(filepath.Dir(name))
+		if parentErr == nil && s.protected(filepath.Join(parent, filepath.Base(name)), false) {
 			return "", ErrDropBoxAccess
 		}
-		return target, nil
+		return "", err
 	}
-	return name, nil
+	if s.protected(target, directory) {
+		return "", ErrDropBoxAccess
+	}
+	return target, nil
 }
 
+// Stat describes a file or folder outside any Drop Box. For a Drop Box itself, or an alias to a
+// folder in one, the error is errDropBoxDirectory.
 func (s restrictedStore) Stat(name string) (fs.FileInfo, error) {
-	if s.protected(name, false) {
-		return nil, ErrDropBoxAccess
+	defer s.hold()()
+	target, err := s.readPath(name, false)
+	if err != nil {
+		return nil, err
 	}
+	// The item is described under the name it was asked for by, which an alias has too.
 	info, err := s.FileStore.Stat(name)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.readPath(name, info.IsDir()); err != nil {
-		if info.IsDir() && errors.Is(err, ErrDropBoxAccess) {
-			return nil, errDropBoxDirectory
-		}
-		return nil, err
+	if info.IsDir() && (s.protected(filepath.Clean(name), true) || s.protected(target, true)) {
+		return nil, errDropBoxDirectory
 	}
 	return info, nil
 }
 
 func (s restrictedStore) Open(name string) (io.ReadCloser, error) {
+	defer s.hold()()
 	target, err := s.readPath(name, false)
 	if err != nil {
 		return nil, err
@@ -164,6 +244,7 @@ func (s restrictedStore) Open(name string) (io.ReadCloser, error) {
 }
 
 func (s restrictedStore) ReadFile(name string) ([]byte, error) {
+	defer s.hold()()
 	target, err := s.readPath(name, false)
 	if err != nil {
 		return nil, err
@@ -172,6 +253,7 @@ func (s restrictedStore) ReadFile(name string) ([]byte, error) {
 }
 
 func (s restrictedStore) ReadDir(name string) ([]fs.DirEntry, error) {
+	defer s.hold()()
 	target, err := s.readPath(name, true)
 	if err != nil {
 		return nil, err
@@ -179,22 +261,73 @@ func (s restrictedStore) ReadDir(name string) ([]fs.DirEntry, error) {
 	return s.FileStore.ReadDir(target)
 }
 
-// Filter the same tree for transfer size, item count and the actual stream.
+// Walk visits what the client may read under root, in the order of filepath.Walk and without
+// following aliases below root. The same tree gives a folder download its size, its item count
+// and its stream.
 func (s restrictedStore) Walk(root string, fn filepath.WalkFunc) error {
-	if _, err := s.readPath(root, true); err != nil {
+	if s.aliases == nil {
+		if _, err := s.readPath(root, true); err != nil {
+			return err
+		}
+		return s.FileStore.Walk(root, func(name string, info fs.FileInfo, err error) error {
+			if info != nil && info.IsDir() && isDropBox(info.Name()) && filepath.Clean(name) != filepath.Clean(root) {
+				return filepath.SkipDir
+			}
+			return fn(name, info, err)
+		})
+	}
+	// The store's own walk would list each folder by its path some time after that path was
+	// checked. Listing through ReadDir checks every folder as it is read.
+	info, err := s.Stat(root)
+	if errors.Is(err, ErrDropBoxAccess) {
 		return err
 	}
-	return s.FileStore.Walk(root, func(name string, info fs.FileInfo, err error) error {
-		if info != nil && info.IsDir() && isDropBox(info.Name()) && filepath.Clean(name) != filepath.Clean(root) {
-			return filepath.SkipDir
+	if err != nil {
+		return fn(root, nil, err)
+	}
+	if err := s.walk(root, info, fn); !errors.Is(err, filepath.SkipDir) && !errors.Is(err, filepath.SkipAll) {
+		return err
+	}
+	return nil
+}
+
+// walk visits the item at name and, if it is a folder, what is in it. Like filepath.Walk, it
+// returns filepath.SkipDir to skip what is left of the folder that the item is in.
+func (s restrictedStore) walk(name string, info fs.FileInfo, fn filepath.WalkFunc) error {
+	if !info.IsDir() {
+		return fn(name, info, nil)
+	}
+	err := fn(name, info, nil)
+	var entries []fs.DirEntry
+	if err == nil {
+		if entries, err = s.ReadDir(name); err != nil {
+			err = fn(name, info, err)
 		}
-		if info != nil && info.Mode()&fs.ModeSymlink != 0 {
-			if _, err := s.Stat(name); errors.Is(err, ErrDropBoxAccess) {
-				return nil
+	}
+	for _, entry := range entries {
+		child := filepath.Join(name, entry.Name())
+		childInfo, infoErr := entry.Info()
+		switch {
+		case infoErr != nil:
+			err = fn(child, nil, infoErr)
+		case childInfo.IsDir() && isDropBox(entry.Name()):
+			continue
+		case childInfo.Mode()&fs.ModeSymlink != 0:
+			if _, statErr := s.Stat(child); errors.Is(statErr, ErrDropBoxAccess) {
+				continue
 			}
+			err = fn(child, childInfo, nil) // an alias is listed, not followed
+		default:
+			err = s.walk(child, childInfo, fn)
 		}
-		return fn(name, info, err)
-	})
+		if err != nil {
+			break
+		}
+	}
+	if errors.Is(err, filepath.SkipDir) {
+		return nil // skips this folder, or what is left of it
+	}
+	return err
 }
 
 // IsDropBoxPath reports whether the last item of fp names a Drop Box folder.
