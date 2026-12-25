@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/jhalter/hotline"
 )
@@ -18,7 +19,14 @@ var ErrDropBoxAccess = errors.New("not allowed to view drop boxes")
 var errDropBoxDirectory = fmt.Errorf("restricted directory: %w", ErrDropBoxAccess)
 
 func isDropBox(name string) bool {
-	return strings.Contains(strings.ToLower(name), "drop box")
+	// Some filesystems, such as HFS+, ignore invisible characters when they look up a name.
+	visible := strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+			return -1
+		}
+		return r
+	}, name)
+	return strings.Contains(strings.ToLower(visible), "drop box")
 }
 
 // ReadFileStore applies the client's Drop Box permission to library reads.
