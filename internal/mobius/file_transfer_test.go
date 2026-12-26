@@ -36,7 +36,7 @@ func TestFileTransfer_String(t *testing.T) {
 					Total: 103809024,
 				},
 			},
-			want: "MasterOfOrionII1.4.0. 50%  198.0M\n",
+			want: "MasterOfOrionII1.4.0. 50% 198.0M\n",
 		},
 		{
 			name: "25% complete 512KB file",
@@ -47,7 +47,7 @@ func TestFileTransfer_String(t *testing.T) {
 					Total: 131072,
 				},
 			},
-			want: "ExampleFile.txt       25%    512K\n",
+			want: "ExampleFile.txt       25% 512K\n",
 		},
 		{
 			name: "100% complete 2GB file",
@@ -58,7 +58,7 @@ func TestFileTransfer_String(t *testing.T) {
 					Total: 2147483648,
 				},
 			},
-			want: "LargeFile.dat         100%  2048.0M\n",
+			want: "LargeFile.dat         100% 2048.0M\n",
 		},
 		{
 			name: "0% complete 1MB file",
@@ -69,7 +69,7 @@ func TestFileTransfer_String(t *testing.T) {
 					Total: 0,
 				},
 			},
-			want: "NewDocument.docx      0%    1.0M\n",
+			want: "NewDocument.docx      0% 1.0M\n",
 		},
 	}
 	for _, tt := range tests {

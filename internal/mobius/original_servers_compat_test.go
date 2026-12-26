@@ -1,6 +1,12 @@
 package mobius
 
 import (
+	"bytes"
+	"encoding/binary"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,4 +54,31 @@ func TestE2E_SecondAgreedIsRefused(t *testing.T) {
 	requireError(t, ErrMsgUnknownTransaction, waiting.roundTrip(newReq(hotline.TranAgreed, hotline.NewField(hotline.FieldUserName, []byte("mallory")))))
 	assert.Equal(t, []string{"alice", "bob"}, userNames(t, alice))
 	assert.Equal(t, before, alice.received(), "nobody is told of a user who was already there")
+}
+
+// kick › get-client-info-while-the-guest-downloads: 1.9.1 lists a download whose bytes have all
+// been sent, at 100%, until the client closes the transfer's connection. Mobius dropped it from
+// the list as soon as the last byte was written.
+func TestE2E_SentDownloadIsListedUntilItsConnectionCloses(t *testing.T) {
+	s := startE2EServer(t)
+	c := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	id := findUserID(t, c.roundTrip(newReq(hotline.TranGetUserNameList)), "bob")
+	require.NoError(t, os.WriteFile(filepath.Join(s.cfgDir, "Files", "small.txt"), bytes.Repeat([]byte("x"), 64<<10), 0o644))
+
+	reply := c.roundTrip(newReq(hotline.TranDownloadFile, hotline.NewField(hotline.FieldFileName, []byte("small.txt"))))
+	require.False(t, isError(reply))
+	conn, err := net.Dial("tcp", s.xferAddr)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	_, err = conn.Write(htxfHeader([4]byte(reply.Field(hotline.FieldRefNum).Data), 0))
+	require.NoError(t, err)
+	size := binary.BigEndian.Uint32(reply.Field(hotline.FieldTransferSize).Data)
+	_, err = io.ReadFull(conn, make([]byte, size)) // the whole file has arrived
+	require.NoError(t, err)
+
+	info := c.roundTrip(newReq(hotline.TranGetClientInfoText, hotline.NewField(hotline.FieldUserID, id.Bytes())))
+	text := string(info.Field(hotline.FieldData).Data)
+	assert.Contains(t, text, "File Downloads ---------\r\rsmall.txt             100% 64K\r")
+	assert.True(t, strings.HasSuffix(text, "Waiting Downloads -------\r\rNone.\r"), "the text ends with one return")
+	assert.False(t, strings.HasSuffix(text, "\r\r"))
 }

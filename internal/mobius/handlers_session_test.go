@@ -413,7 +413,6 @@ None.
 ------- Waiting Downloads -------
 
 None.
-
 `, "\n", "\r")),
 						),
 						hotline.NewField(hotline.FieldUserName, []byte("Testy McTest")),

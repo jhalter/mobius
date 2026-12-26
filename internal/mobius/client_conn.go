@@ -675,8 +675,7 @@ Address:    %s
 %s
 ------- Waiting Downloads -------
 
-%s
-`
+%s`
 
 func formatDownloadList(fts []FileTransfer) (s string) {
 	if len(fts) == 0 {

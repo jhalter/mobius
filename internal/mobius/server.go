@@ -1187,7 +1187,9 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 	}
 
 	defer func() {
-		s.FileTransferMgr.Done(fileTransfer)
+		// The transfer stays in the user's info until its connection closes, as on the original
+		// servers, where a download that has been sent is listed at 100% while the client reads.
+		defer s.FileTransferMgr.Done(fileTransfer)
 		// Free the download slot now rather than after the close delay below.
 		s.downloadQueue().Release(fileTransfer)
 

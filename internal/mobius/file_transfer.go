@@ -376,7 +376,8 @@ func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot st
 // MasterOfOrionII1.4.0. 0%   197.9M
 func (ft *FileTransfer) String() string {
 	trunc := fmt.Sprintf("%.21s", ft.FileName)
-	return fmt.Sprintf("%-21s %.3s%%  %6s\n", trunc, ft.percentComplete(), ft.formattedTransferSize())
+	// As 1.9.1 writes a line: "Big File              100% 600K".
+	return fmt.Sprintf("%-21s %.3s%% %s\n", trunc, ft.percentComplete(), ft.formattedTransferSize())
 }
 
 func (ft *FileTransfer) percentComplete() string {
