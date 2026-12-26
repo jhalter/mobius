@@ -380,3 +380,257 @@ func TestSetUserWithoutAccessFieldClearsTheRights(t *testing.T) {
 	assert.Equal(t, "New Name", account.Name)
 	assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(account.Password), []byte("secret")))
 }
+
+// messages › message without options, carrying options 2, 3 and 256, with two user ID fields,
+// with empty text: what Hotline Server 1.9.1 delivers.
+func TestE2E_PrivateMessageKinds(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	carol := connectE2ENamed(t, s.addr, "carol", e2eAdminLogin, e2eAdminPass)
+	require.False(t, isError(carol.roundTrip(newReq(hotline.TranGetUserNameList))))
+	list := alice.roundTrip(newReq(hotline.TranGetUserNameList))
+	toBob := hotline.NewField(hotline.FieldUserID, findUserID(t, list, "bob").Bytes())
+	toCarol := hotline.NewField(hotline.FieldUserID, findUserID(t, list, "carol").Bytes())
+	aliceID := findUserID(t, list, "alice")
+	text := func(s string) hotline.Field { return hotline.NewField(hotline.FieldData, []byte(s)) }
+	options := func(b ...byte) hotline.Field { return hotline.NewField(hotline.FieldOptions, b) }
+
+	for _, tc := range []struct {
+		name     string
+		fields   []hotline.Field
+		wantText string
+		wantKind []byte
+	}{
+		{"options 1", []hotline.Field{toBob, text("psst"), options(0, 1)}, "psst", []byte{0, 1}},
+		{"no options", []hotline.Field{toBob, text("bare")}, "bare", []byte{0, 0}},
+		{"options 1 in four bytes", []hotline.Field{toBob, text("wide"), options(0, 0, 0, 1)}, "wide", []byte{0, 1}},
+		{"options 256", []hotline.Field{toBob, text("odd"), options(1, 0)}, "odd", []byte{1, 0}},
+		{"options 4", []hotline.Field{toBob, text("my answer"), options(0, 4)}, "my answer", []byte{0, 4}},
+		{"options 2", []hotline.Field{toBob, text("ignored"), options(0, 2)}, "alice does not accept private messages.", []byte{0, 2}},
+		{"options 3 and no text", []hotline.Field{toBob, options(0, 3)}, "alice does not accept private chats.", []byte{0, 3}},
+		{"the last of two user IDs", []hotline.Field{toCarol, toBob, text("to two"), options(0, 1)}, "to two", []byte{0, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.False(t, isError(alice.roundTrip(newReq(hotline.TranSendInstantMsg, tc.fields...))))
+			msg := bob.waitFor(hotline.TranServerMsg)
+			// The fields come in the order 1.9.1 sends them.
+			assert.Equal(t, []hotline.Field{
+				hotline.NewField(hotline.FieldUserID, aliceID.Bytes()),
+				hotline.NewField(hotline.FieldUserName, []byte("alice")),
+				hotline.NewField(hotline.FieldOptions, tc.wantKind),
+				hotline.NewField(hotline.FieldData, []byte(tc.wantText)),
+			}, msg.Fields)
+		})
+	}
+
+	// Nothing is delivered of a message without text.
+	for _, fields := range [][]hotline.Field{
+		{toBob, text(""), options(0, 1)}, {toBob, options(0, 1)}, {toBob},
+		{toBob, options(0, 1), hotline.NewField(hotline.FieldQuotingMsg, []byte("only a quote"))},
+	} {
+		reply := alice.roundTrip(newReq(hotline.TranSendInstantMsg, fields...))
+		require.False(t, isError(reply))
+	}
+	assert.NotContains(t, bob.received(), hotline.TranServerMsg.String())
+	assert.NotContains(t, carol.received(), hotline.TranServerMsg.String())
+}
+
+// messages › message from a refuser to a refuser, to one whose automatic answer is empty, and
+// after info without the options field.
+func TestE2E_RefusalsAndAutomaticAnswers(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	require.False(t, isError(bob.roundTrip(newReq(hotline.TranGetUserNameList))))
+	toBob := hotline.NewField(hotline.FieldUserID, findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "bob").Bytes())
+	info := func(c *e2eClient, fields ...hotline.Field) {
+		require.NoError(t, c.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo, fields...)))
+		c.roundTrip(newReq(hotline.TranKeepAlive))
+	}
+	say := func(fields ...hotline.Field) {
+		fields = append(fields, toBob, hotline.NewField(hotline.FieldData, []byte("hello")))
+		require.False(t, isError(alice.roundTrip(newReq(hotline.TranSendInstantMsg, fields...))))
+	}
+	user := hotline.NewField(hotline.FieldOptions, []byte{0, 1})
+
+	// The automatic answer is on and has no text: 1.9.1 answers with its own.
+	info(bob, hotline.NewField(hotline.FieldOptions, []byte{0, 4}))
+	say(user)
+	answer := alice.waitFor(hotline.TranServerMsg)
+	assert.Equal(t, "I'm not able to respond right now. Please try later!", string(answer.Field(hotline.FieldData).Data))
+	assert.Equal(t, []byte{0, 4}, answer.Field(hotline.FieldOptions).Data)
+	bob.waitFor(hotline.TranServerMsg)
+
+	// A message that is no user's message (no options) is delivered and not answered.
+	say()
+	bob.waitFor(hotline.TranServerMsg)
+	assert.NotContains(t, alice.received(), hotline.TranServerMsg.String())
+
+	// A text without the option is no automatic answer.
+	info(bob, hotline.NewField(hotline.FieldOptions, []byte{0, 0}), hotline.NewField(hotline.FieldAutomaticResponse, []byte("away")))
+	say(user)
+	bob.waitFor(hotline.TranServerMsg)
+	assert.NotContains(t, alice.received(), hotline.TranServerMsg.String())
+
+	// Bob refuses. One who refuses messages himself is told nothing, and nothing is delivered.
+	info(bob, hotline.NewField(hotline.FieldOptions, []byte{0, 1}))
+	info(alice, hotline.NewField(hotline.FieldOptions, []byte{0, 1}))
+	say(user)
+	assert.NotContains(t, alice.received(), hotline.TranServerMsg.String())
+	assert.NotContains(t, bob.received(), hotline.TranServerMsg.String())
+
+	// Info without the options field turns the refusal off again.
+	info(bob)
+	say(user)
+	bob.waitFor(hotline.TranServerMsg)
+}
+
+// access-chat › say a line without SendChat; chat › lines of a private chat, options in one and
+// four bytes, an empty chat ID field.
+func TestE2E_ChatAsTheOriginalServers(t *testing.T) {
+	s := startE2EServer(t)
+	var listener, mute hotline.AccessBitmap
+	listener.Set(hotline.AccessSendChat) // may write chat, may not read it
+	mute.Set(hotline.AccessReadChat)
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("writer", "Writer", "", listener)))
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("mute", "Mute", "", mute)))
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	writer := connectE2ENamed(t, s.addr, "writer", "writer", "")
+	muted := connectE2ENamed(t, s.addr, "mute", "mute", "")
+	require.False(t, isError(muted.roundTrip(newReq(hotline.TranGetUserNameList))))
+	line := func(s string) hotline.Field { return hotline.NewField(hotline.FieldData, []byte(s)) }
+
+	// Without SendChat: a server message with chat options 1, and no reply.
+	require.NoError(t, muted.client.Send(t.Context(), newReq(hotline.TranChatSend, line("may I"))))
+	refusal := muted.waitFor(hotline.TranServerMsg)
+	assert.Equal(t, []hotline.Field{
+		hotline.NewField(hotline.FieldChatOptions, []byte{0, 1}),
+		hotline.NewField(hotline.FieldData, []byte("You are not allowed to participate in chat.")),
+	}, refusal.Fields)
+
+	// An emote, whatever the width of the option; public chat for an empty chat ID field.
+	for _, option := range [][]byte{{1}, {0, 1}, {0, 0, 0, 1}} {
+		require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranChatSend, line("waves"),
+			hotline.NewField(hotline.FieldChatOptions, option), hotline.NewField(hotline.FieldChatID, []byte{}))))
+		emote := muted.waitFor(hotline.TranChatMsg)
+		assert.Equal(t, "\r *** alice waves", string(emote.Field(hotline.FieldData).Data))
+		alice.waitFor(hotline.TranChatMsg)
+	}
+
+	// A private chat's lines do not reach a member who may not read chat.
+	invite := alice.roundTrip(newReq(hotline.TranInviteNewChat))
+	chat := hotline.NewField(hotline.FieldChatID, invite.Field(hotline.FieldChatID).Data)
+	require.False(t, isError(writer.roundTrip(newReq(hotline.TranJoinChat, chat))))
+	require.False(t, isError(muted.roundTrip(newReq(hotline.TranJoinChat, chat))))
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranChatSend, chat, line("in private"))))
+	private := muted.waitFor(hotline.TranChatMsg)
+	assert.Contains(t, string(private.Field(hotline.FieldData).Data), "in private")
+	alice.waitFor(hotline.TranChatMsg)
+	assert.NotContains(t, writer.received(), hotline.TranChatMsg.String())
+
+	// The members are listed in the order they joined, not by user ID.
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	second := bob.roundTrip(newReq(hotline.TranInviteNewChat))
+	join := alice.roundTrip(newReq(hotline.TranJoinChat, hotline.NewField(hotline.FieldChatID, second.Field(hotline.FieldChatID).Data)))
+	require.False(t, isError(join))
+	var names []string
+	for _, f := range join.Fields {
+		if f.Type == hotline.FieldUsernameWithInfo {
+			var u hotline.User
+			require.NoError(t, u.UnmarshalBinary(f.Data))
+			names = append(names, u.Name)
+		}
+	}
+	assert.Equal(t, []string{"bob", "alice"}, names)
+}
+
+// chat › invite to the chat: several user ID fields, a member, a chat that does not exist.
+func TestE2E_InvitationsAsTheOriginalServers(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	carol := connectE2ENamed(t, s.addr, "carol", e2eAdminLogin, e2eAdminPass)
+	require.False(t, isError(carol.roundTrip(newReq(hotline.TranGetUserNameList))))
+	list := alice.roundTrip(newReq(hotline.TranGetUserNameList))
+	user := func(name string) hotline.Field {
+		return hotline.NewField(hotline.FieldUserID, findUserID(t, list, name).Bytes())
+	}
+
+	// Every user named is invited, one named twice is invited twice.
+	invite := alice.roundTrip(newReq(hotline.TranInviteNewChat, user("bob"), user("carol"), user("carol")))
+	require.False(t, isError(invite))
+	chat := hotline.NewField(hotline.FieldChatID, invite.Field(hotline.FieldChatID).Data)
+	bob.waitFor(hotline.TranInviteToChat)
+	carol.waitFor(hotline.TranInviteToChat)
+	carol.waitFor(hotline.TranInviteToChat)
+
+	// Nobody is invited to a chat they are in, to a chat that is not there, or without a chat.
+	require.False(t, isError(bob.roundTrip(newReq(hotline.TranJoinChat, chat))))
+	for _, fields := range [][]hotline.Field{
+		{user("bob"), chat},
+		{user("alice"), chat},
+		{user("carol"), hotline.NewField(hotline.FieldChatID, []byte{0, 0, 0x77, 0x77})},
+		{user("carol")},
+	} {
+		require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranInviteToChat, fields...)))
+	}
+	for _, c := range []*e2eClient{alice, bob, carol} {
+		assert.NotContains(t, c.received(), hotline.TranInviteToChat.String())
+	}
+
+	// Of several users, those who are not members are invited.
+	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranInviteToChat, user("bob"), user("carol"), chat)))
+	carol.waitFor(hotline.TranInviteToChat)
+	assert.NotContains(t, bob.received(), hotline.TranInviteToChat.String())
+}
+
+// kick › broadcast: 1.9.1 passes it on as 355 with the sender's ID and name to everyone else,
+// and sends nothing for an empty text.
+func TestE2E_BroadcastIsPassedOnAs355(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	require.False(t, isError(bob.roundTrip(newReq(hotline.TranGetUserNameList))))
+	aliceID := findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "alice")
+
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast, hotline.NewField(hotline.FieldData, []byte("hello all"))))))
+	got := bob.waitFor(hotline.TranUserBroadcast)
+	assert.Equal(t, []hotline.Field{
+		hotline.NewField(hotline.FieldUserID, aliceID.Bytes()),
+		hotline.NewField(hotline.FieldUserName, []byte("alice")),
+		hotline.NewField(hotline.FieldData, []byte("hello all")),
+	}, got.Fields)
+
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast, hotline.NewField(hotline.FieldData, []byte{})))))
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast))))
+	for _, c := range []*e2eClient{alice, bob} {
+		got := c.received()
+		assert.NotContains(t, got, hotline.TranUserBroadcast.String())
+		assert.NotContains(t, got, hotline.TranServerMsg.String())
+	}
+}
+
+// A client that logged in without a version is of the 1.2.3 kind, whose own server knows no 355:
+// it is sent the broadcast as the server message it can show.
+func TestBroadcastToAClientWithoutAVersion(t *testing.T) {
+	cc := fieldValidationClient(t)
+	cc.Account.Access.Set(hotline.AccessBroadcast)
+	cc.Version = []byte{0, 190}
+	cc.arrive()
+	old := cc.Server.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:2")
+	old.Account = &Account{}
+	old.arrive()
+	cc.Server.ClientMgr.Add(old)
+
+	req := NewTransaction(hotline.TranUserBroadcast, cc.ID, hotline.NewField(hotline.FieldData, []byte("hello all")))
+	var toOld []Transaction
+	for _, tr := range HandleUserBroadcast(cc, &req) {
+		if tr.ClientID == old.ID && !tr.IsReply {
+			toOld = append(toOld, tr)
+		}
+	}
+	require.Len(t, toOld, 1)
+	assert.Equal(t, hotline.TranServerMsg, toOld[0].Type)
+	assert.Equal(t, "hello all", string(toOld[0].Field(hotline.FieldData).Data))
+}

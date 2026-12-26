@@ -824,7 +824,8 @@ func TestE2E_AutomaticResponse(t *testing.T) {
 		send          func()
 	}{
 		{"message", "bob does not accept private messages.", hotline.TranServerMsg, func() {
-			require.False(t, isError(alice.roundTrip(newReq(hotline.TranSendInstantMsg, toBob, hotline.NewField(hotline.FieldData, []byte("hi"))))))
+			require.False(t, isError(alice.roundTrip(newReq(hotline.TranSendInstantMsg, toBob,
+				hotline.NewField(hotline.FieldData, []byte("hi")), hotline.NewField(hotline.FieldOptions, []byte{0, 1})))))
 		}},
 		{"new chat", "bob does not accept private chats.", hotline.TranInviteToChat, func() {
 			reply := alice.roundTrip(newReq(hotline.TranInviteNewChat, toBob))
@@ -845,7 +846,17 @@ func TestE2E_AutomaticResponse(t *testing.T) {
 			assert.Equal(t, []byte{0, 4}, option)
 		})
 	}
+	// One who refuses and answers automatically: the answer alone, as on Hotline Server 1.9.1.
 	setOptions(7)
+	for _, r := range requests {
+		t.Run(r.name+", refused and answered", func(t *testing.T) {
+			r.send()
+			text, option := next()
+			assert.Equal(t, "away", text)
+			assert.Equal(t, []byte{0, 4}, option)
+		})
+	}
+	setOptions(3)
 	for _, r := range requests {
 		t.Run(r.name+", refused", func(t *testing.T) {
 			r.send()
@@ -856,11 +867,9 @@ func TestE2E_AutomaticResponse(t *testing.T) {
 				refused = []byte{0, 3} // a chat
 			}
 			assert.Equal(t, refused, option)
-			text, option = next()
-			assert.Equal(t, "away", text)
-			assert.Equal(t, []byte{0, 4}, option)
 		})
 	}
+	assert.NotContains(t, alice.received(), hotline.TranServerMsg.String(), "one answer to each request")
 }
 
 func TestE2E_AccountNameChangesAtOnce(t *testing.T) {

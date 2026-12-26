@@ -359,10 +359,10 @@ func TestHandleChatSend(t *testing.T) {
 			},
 			want: []Transaction{
 				{
-					IsReply:   true,
-					ErrorCode: 1,
+					Type: hotline.TranServerMsg,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("You are not allowed to participate in chat.")),
+						hotline.NewField(hotline.FieldChatOptions, []byte{0, 1}),
+						hotline.NewField(hotline.FieldData, []byte("You are not allowed to participate in chat.")),
 					},
 				},
 			},
@@ -560,12 +560,15 @@ func TestHandleChatSend(t *testing.T) {
 						TextEncoder: charmap.Macintosh.NewEncoder(),
 						ChatMgr: func() *MockChatManager {
 							m := MockChatManager{}
+							mayRead := &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}}
 							m.On("Members", hotline.ChatID(1)).Return([]*ClientConn{
 								{
-									ID: 1,
+									ID:      1,
+									Account: mayRead,
 								},
 								{
-									ID: 2,
+									ID:      2,
+									Account: mayRead,
 								},
 							})
 							m.On("GetSubject").Return("unset")
@@ -669,166 +672,6 @@ func TestHandleSendInstantMsg(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "when client 1 sends a message to client 2",
-			args: args{
-				cc: &ClientConn{
-					Account: &Account{
-						Access: func() hotline.AccessBitmap {
-							var bits hotline.AccessBitmap
-							bits.Set(hotline.AccessSendPrivMsg)
-							return bits
-						}(),
-					},
-					ID:       1,
-					UserName: []byte("User1"),
-					Server: &Server{
-						TextDecoder: charmap.Macintosh.NewDecoder(),
-						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *MockClientMgr {
-							m := MockClientMgr{}
-							m.On("Get", hotline.ClientID(2)).Return(&ClientConn{
-								AutoReply: []byte(nil),
-								Flags:     0,
-							},
-							)
-							return &m
-						}(),
-					},
-				},
-				t: NewTransaction(
-					hotline.TranSendInstantMsg,
-					1,
-					hotline.NewField(hotline.FieldData, []byte("hai")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-				),
-			},
-			wantRes: []Transaction{
-				NewTransaction(
-					hotline.TranServerMsg,
-					2,
-					hotline.NewField(hotline.FieldData, []byte("hai")),
-					hotline.NewField(hotline.FieldUserName, []byte("User1")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-					hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
-				),
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Fields:   []hotline.Field(nil),
-				},
-			},
-		},
-		{
-			name: "when client 2 has autoreply enabled",
-			args: args{
-				cc: &ClientConn{
-					Account: &Account{
-						Access: func() hotline.AccessBitmap {
-							var bits hotline.AccessBitmap
-							bits.Set(hotline.AccessSendPrivMsg)
-							return bits
-						}(),
-					},
-					ID:       1,
-					UserName: []byte("User1"),
-					Server: &Server{
-						TextDecoder: charmap.Macintosh.NewDecoder(),
-						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *MockClientMgr {
-							m := MockClientMgr{}
-							m.On("Get", hotline.ClientID(2)).Return(&ClientConn{
-								Flags:     0,
-								ID:        2,
-								UserName:  []byte("User2"),
-								AutoReply: []byte("autohai"),
-							})
-							return &m
-						}(),
-					},
-				},
-				t: NewTransaction(
-					hotline.TranSendInstantMsg,
-					1,
-					hotline.NewField(hotline.FieldData, []byte("hai")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-				),
-			},
-			wantRes: []Transaction{
-				NewTransaction(
-					hotline.TranServerMsg,
-					2,
-					hotline.NewField(hotline.FieldData, []byte("hai")),
-					hotline.NewField(hotline.FieldUserName, []byte("User1")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-					hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
-				),
-				NewTransaction(
-					hotline.TranServerMsg,
-					1,
-					hotline.NewField(hotline.FieldData, []byte("autohai")),
-					hotline.NewField(hotline.FieldUserName, []byte("User2")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-					hotline.NewField(hotline.FieldOptions, []byte{0, 4}),
-				),
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Fields:   []hotline.Field(nil),
-				},
-			},
-		},
-		{
-			name: "when client 2 has refuse private messages enabled",
-			args: args{
-				cc: &ClientConn{
-					Account: &Account{
-						Access: func() hotline.AccessBitmap {
-							var bits hotline.AccessBitmap
-							bits.Set(hotline.AccessSendPrivMsg)
-							return bits
-						}(),
-					},
-					ID:       1,
-					UserName: []byte("User1"),
-					Server: &Server{
-						TextDecoder: charmap.Macintosh.NewDecoder(),
-						TextEncoder: charmap.Macintosh.NewEncoder(),
-						ClientMgr: func() *MockClientMgr {
-							m := MockClientMgr{}
-							m.On("Get", hotline.ClientID(2)).Return(&ClientConn{
-								Flags:    65535,
-								ID:       2,
-								UserName: []byte("User2"),
-							},
-							)
-							return &m
-						}(),
-					},
-				},
-				t: NewTransaction(
-					hotline.TranSendInstantMsg,
-					1,
-					hotline.NewField(hotline.FieldData, []byte("hai")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-				),
-			},
-			wantRes: []Transaction{
-				NewTransaction(
-					hotline.TranServerMsg,
-					1,
-					hotline.NewField(hotline.FieldData, []byte("User2 does not accept private messages.")),
-					hotline.NewField(hotline.FieldUserName, []byte("User2")),
-					hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
-					hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
-				),
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Fields:   []hotline.Field(nil),
-				},
-			},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -900,6 +743,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						ChatMgr: func() *MockChatManager {
 							m := MockChatManager{}
 							m.On("New", mock.AnythingOfType("*mobius.ClientConn")).Return(hotline.ChatID(1392376839))
+							m.On("Members", hotline.ChatID(1392376839)).Return([]*ClientConn(nil))
 							return &m
 						}(),
 					},
@@ -963,6 +807,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						ChatMgr: func() *MockChatManager {
 							m := MockChatManager{}
 							m.On("New", mock.AnythingOfType("*mobius.ClientConn")).Return(hotline.ChatID(1392376839))
+							m.On("Members", hotline.ChatID(1392376839)).Return([]*ClientConn(nil))
 							return &m
 						}(),
 					},
@@ -977,10 +822,10 @@ func TestHandleInviteNewChat(t *testing.T) {
 					ClientID: 1,
 					Type:     104,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("UserB does not accept private chats.")),
-						hotline.NewField(hotline.FieldUserName, []byte("UserB")),
 						hotline.NewField(hotline.FieldUserID, []byte{0, 2}),
+						hotline.NewField(hotline.FieldUserName, []byte("UserB")),
 						hotline.NewField(hotline.FieldOptions, []byte{0, 3}),
+						hotline.NewField(hotline.FieldData, []byte("UserB does not accept private chats.")),
 					},
 				},
 				{
@@ -1205,6 +1050,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("RejectUser"),
 					ID:       3,
+					Account:  &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}},
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -1215,10 +1061,12 @@ func TestHandleRejectChatInvite(t *testing.T) {
 								{
 									UserName: []byte("Member1"),
 									ID:       1,
+									Account:  &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}},
 								},
 								{
 									UserName: []byte("Member2"),
 									ID:       2,
+									Account:  &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}},
 								},
 							})
 							return &m
@@ -1258,6 +1106,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("LoneRejecter"),
 					ID:       1,
+					Account:  &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}},
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -1287,6 +1136,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("Shy"),
 					ID:       2,
+					Account:  &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}},
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -1297,6 +1147,7 @@ func TestHandleRejectChatInvite(t *testing.T) {
 								{
 									UserName: []byte("OnlyMember"),
 									ID:       1,
+									Account:  &Account{Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}},
 								},
 							})
 							return &m
@@ -1359,6 +1210,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
+						ChatMgr: openChat(),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(5)).Return(&ClientConn{ID: 5, UserName: []byte("Invitee")})
@@ -1404,6 +1256,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
+						ChatMgr: openChat(),
 						ClientMgr: func() *MockClientMgr {
 							target := &ClientConn{ID: 5, UserName: []byte("Invitee")}
 							target.SetFlag(hotline.UserFlagRefusePChat, true)
@@ -1427,10 +1280,10 @@ func TestHandleInviteToChat(t *testing.T) {
 					ClientID: 1,
 					Type:     104, // TranServerMsg
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldData, []byte("Invitee does not accept private chats.")),
-						hotline.NewField(hotline.FieldUserName, []byte("Invitee")),
 						hotline.NewField(hotline.FieldUserID, []byte{0, 5}),
+						hotline.NewField(hotline.FieldUserName, []byte("Invitee")),
 						hotline.NewField(hotline.FieldOptions, []byte{0, 3}),
+						hotline.NewField(hotline.FieldData, []byte("Invitee does not accept private chats.")),
 					},
 				},
 			},
@@ -1449,6 +1302,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
+						ChatMgr: openChat(),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(5)).Return((*ClientConn)(nil))
@@ -1515,6 +1369,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
+						ChatMgr: openChat(),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(99)).Return(&ClientConn{ID: 99})
@@ -1592,4 +1447,11 @@ func TestHandleChatSendReadsA2ByteChatID(t *testing.T) {
 	require.Len(t, private, 1, "only the private chat's member")
 	assert.Equal(t, sender.ID, private[0].ClientID)
 	assert.Equal(t, chatID.Bytes(), private[0].Field(hotline.FieldChatID).Data)
+}
+
+// openChat returns a chat manager in which every chat has one member, user 99.
+func openChat() *MockChatManager {
+	m := MockChatManager{}
+	m.On("Members", mock.Anything).Return([]*ClientConn{{ID: 99}})
+	return &m
 }

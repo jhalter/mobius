@@ -275,7 +275,7 @@ var pushedTypes = []hotline.TranType{
 	hotline.TranDisconnectMsg, hotline.TranDownloadInfo, hotline.TranUserAccess,
 	hotline.TranNotifyChangeUser, hotline.TranNotifyDeleteUser,
 	hotline.TranInviteToChat, hotline.TranNotifyChatChangeUser, hotline.TranNotifyChatDeleteUser,
-	hotline.TranNotifyChatSubject,
+	hotline.TranNotifyChatSubject, hotline.TranUserBroadcast,
 }
 
 func (ec *e2eClient) dispatch(_ context.Context, _ *hotline.Client, t *hotline.Transaction) ([]hotline.Transaction, error) {

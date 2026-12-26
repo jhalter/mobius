@@ -47,7 +47,8 @@ func TestSetClientUserInfoShortOptions(t *testing.T) {
 		data       []byte
 		wantRefuse bool
 	}{
-		{"absent", nil, true}, {"empty", []byte{}, false}, {"one byte", []byte{1}, false},
+		// As on Hotline Server 1.9.1: no field is no option, and a number counts at any width.
+		{"absent", nil, false}, {"empty", []byte{}, false}, {"one byte", []byte{1}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := fieldValidationClient(t)
@@ -62,11 +63,7 @@ func TestSetClientUserInfoShortOptions(t *testing.T) {
 			require.Len(t, replies, 1)
 			assert.Equal(t, hotline.TranNotifyChangeUser, replies[0].Type)
 			assert.Equal(t, tc.wantRefuse, cc.IsFlagSet(hotline.UserFlagRefusePM))
-			if tc.data == nil {
-				assert.Equal(t, []byte("away"), cc.GetAutoReply())
-			} else {
-				assert.Empty(t, cc.GetAutoReply())
-			}
+			assert.Empty(t, cc.GetAutoReply())
 		})
 	}
 }

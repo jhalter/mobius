@@ -1,7 +1,7 @@
 package mobius
 
 import (
-	"bytes"
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"strings"
@@ -47,7 +47,12 @@ func formatChat(prefix, message string) []byte {
 // Reply is not expected.
 func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !cc.Authorize(hotline.AccessSendChat) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedParticipateChat)
+		// As the original servers do: a message from the server, and no reply, since a client
+		// expects none to a line of chat.
+		return []Transaction{NewTransaction(hotline.TranServerMsg, cc.ID,
+			hotline.NewField(hotline.FieldChatOptions, []byte{0, 1}),
+			hotline.NewField(hotline.FieldData, []byte(ErrMsgNotAllowedParticipateChat)),
+		)}
 	}
 
 	// Truncate long usernames
@@ -59,7 +64,8 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// *** Halcyon does stuff
 	// This is indicated by the presence of the optional field FieldChatOptions set to a value of 1.
 	// Most clients do not send this option for normal chat messages.
-	if t.Field(hotline.FieldChatOptions).Data != nil && bytes.Equal(t.Field(hotline.FieldChatOptions).Data, []byte{0, 1}) {
+	// The option counts in one, two or four bytes, as on the original servers.
+	if fieldNumber(t.Field(hotline.FieldChatOptions).Data) == 1 {
 		prefix = fmt.Sprintf(" *** %s ", chatUserName(cc))
 	}
 
@@ -68,15 +74,19 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// The ChatID field is used to identify messages as belonging to a private chat.
 	// All clients *except* Frogblast omit this field for public chat, but Frogblast sends a value of 00 00 00 00.
 	var privChatID hotline.ChatID
-	if chatID := t.Field(hotline.FieldChatID).Data; chatID != nil {
+	// An empty field is public chat too, as on the original servers.
+	if chatID := t.Field(hotline.FieldChatID).Data; len(chatID) > 0 {
 		var ok bool
 		if privChatID, ok = hotline.ChatIDFromBytes(chatID); !ok {
 			return cc.NewErrReply(t, ErrMsgInvalidChatID)
 		}
 	}
 	if privChatID != 0 {
-		// send the message to all connected clients of the private chat
+		// Send the message to the members of the private chat who may read chat.
 		for _, c := range cc.Server.ChatMgr.Members(privChatID) {
+			if !c.Authorize(hotline.AccessReadChat) {
+				continue
+			}
 			res = append(res, NewTransaction(
 				hotline.TranChatMsg,
 				c.ID,
@@ -116,96 +126,147 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedSendPrivateMsg)
 	}
 
-	msg := t.Field(hotline.FieldData)
-	userID := t.Field(hotline.FieldUserID)
-
-	targetID, ok := hotline.ClientIDFromBytes(userID.Data)
-	if !ok {
+	// Of several user IDs the original servers take the last.
+	var targetID hotline.ClientID
+	found := false
+	for _, f := range t.Fields {
+		if f.Type == hotline.FieldUserID {
+			targetID, found = hotline.ClientIDFromBytes(f.Data)
+		}
+	}
+	if !found {
+		return cc.NewErrReply(t, ErrMsgMessageNotSent)
+	}
+	other := cc.Server.presentClient(targetID)
+	if other == nil {
 		return cc.NewErrReply(t, ErrMsgMessageNotSent)
 	}
 
-	reply := NewTransaction(
+	// 113 Options says what kind of message this is, and goes to the other user as it came: 1 for
+	// a user's message, 2 and 3 for a client's own "does not accept" notices, whose text the
+	// server writes, and 4 for a client's automatic answer.
+	kind := fieldNumber(t.Field(hotline.FieldOptions).Data)
+	text := cutText(t.Field(hotline.FieldData).Data, maxPrivateMessageLen)
+	switch kind {
+	case optRefuseMessage:
+		text = fmt.Appendf(nil, ErrMsgDoesNotAcceptTemplate, cc.GetUserName(), "private messages")
+	case optRefuseChat:
+		text = fmt.Appendf(nil, ErrMsgDoesNotAcceptTemplate, cc.GetUserName(), "private chats")
+	}
+
+	// The reply goes first, then what the message caused.
+	res = append(res, cc.NewReply(t))
+	if len(text) == 0 {
+		return res // nothing to deliver
+	}
+
+	refuses := other.IsFlagSet(hotline.UserFlagRefusePM)
+	if kind == optUserMessage {
+		res = append(res, cc.answerFrom(other, refuses, optRefuseMessage, "private messages")...)
+	}
+	if refuses {
+		return res
+	}
+
+	message := NewTransaction(
 		hotline.TranServerMsg,
-		targetID,
-		hotline.NewField(hotline.FieldData, cutText(msg.Data, maxPrivateMessageLen)),
-		hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+		other.ID,
 		hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-		hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
+		hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+		hotline.NewField(hotline.FieldOptions, binary.BigEndian.AppendUint16(nil, uint16(kind))),
+		hotline.NewField(hotline.FieldData, text),
 	)
-
 	// Later versions of Hotline include the original message in the FieldQuotingMsg field so
-	//  the receiving client can display both the received message and what it is in reply to
-	if len(t.Field(hotline.FieldQuotingMsg).Data) > 0 {
-		reply.Fields = append(reply.Fields, hotline.NewField(hotline.FieldQuotingMsg, t.Field(hotline.FieldQuotingMsg).Data))
+	// the receiving client can display both the received message and what it is in reply to.
+	if quote := t.Field(hotline.FieldQuotingMsg).Data; len(quote) > 0 {
+		message.Fields = append(message.Fields, hotline.NewField(hotline.FieldQuotingMsg, quote))
 	}
-
-	otherClient := cc.Server.presentClient(targetID)
-	if otherClient == nil {
-		return cc.NewErrReply(t, ErrMsgMessageNotSent)
-	}
-
-	// Check if target user has "Refuse private messages" flag
-	if otherClient.IsFlagSet(hotline.UserFlagRefusePM) {
-		res = append(res,
-			NewTransaction(
-				hotline.TranServerMsg,
-				cc.ID,
-				hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(otherClient.GetUserName()), "private messages"))),
-				hotline.NewField(hotline.FieldUserName, otherClient.GetUserName()),
-				hotline.NewField(hotline.FieldUserID, otherClient.ID.Bytes()),
-				hotline.NewField(hotline.FieldOptions, []byte{0, 2}),
-			),
-		)
-	} else {
-		res = append(res, reply)
-	}
-
-	return append(append(res, cc.autoReplyFrom(otherClient)...), cc.NewReply(t))
+	return append(res, message)
 }
 
-// autoReplyFrom returns the message that tells cc of the other user's automatic response, if they
-// have one. Original servers send it for private messages and for invitations to a chat.
-func (cc *ClientConn) autoReplyFrom(other *ClientConn) []Transaction {
-	text := other.GetAutoReply()
-	if len(text) == 0 {
+// The values of 113 Options in a private message.
+const (
+	optUserMessage       = 1
+	optRefuseMessage     = 2
+	optRefuseChat        = 3
+	optAutomaticResponse = 4
+)
+
+// defaultAutoReply is what the original servers answer for a user who has turned the automatic
+// response on and given no text for it.
+const defaultAutoReply = "I'm not able to respond right now. Please try later!"
+
+// fieldNumber reads a number a client sent in one, two or four bytes, as the original servers
+// do. An empty or missing field, or one of another size, is 0.
+func fieldNumber(data []byte) uint32 {
+	switch len(data) {
+	case 1:
+		return uint32(data[0])
+	case 2:
+		return uint32(binary.BigEndian.Uint16(data))
+	case 4:
+		return binary.BigEndian.Uint32(data)
+	}
+	return 0
+}
+
+// answerFrom returns the one message that tells cc how the other user takes a private message or
+// an invitation to a chat: the other's automatic response if they have one, otherwise, if they
+// refuse it, that they do. As on the original servers, a user who refuses private messages
+// himself is told nothing.
+func (cc *ClientConn) answerFrom(other *ClientConn, refuses bool, refusal uint16, what string) []Transaction {
+	if cc.IsFlagSet(hotline.UserFlagRefusePM) {
 		return nil
+	}
+	text, kind := other.GetAutoReply(), uint16(optAutomaticResponse)
+	if len(text) == 0 {
+		if !refuses {
+			return nil
+		}
+		text, kind = fmt.Appendf(nil, ErrMsgDoesNotAcceptTemplate, other.GetUserName(), what), refusal
 	}
 	return []Transaction{NewTransaction(
 		hotline.TranServerMsg,
 		cc.ID,
-		hotline.NewField(hotline.FieldData, text),
-		hotline.NewField(hotline.FieldUserName, other.GetUserName()),
 		hotline.NewField(hotline.FieldUserID, other.ID.Bytes()),
-		hotline.NewField(hotline.FieldOptions, []byte{0, 4}), // myOpt_AutomaticResponse
+		hotline.NewField(hotline.FieldUserName, other.GetUserName()),
+		hotline.NewField(hotline.FieldOptions, binary.BigEndian.AppendUint16(nil, kind)),
+		hotline.NewField(hotline.FieldData, text),
 	)}
 }
 
-// inviteToChat returns the invitation to a private chat for target or, if target refuses private
-// chats, the message that tells cc so. Without a target, it returns nothing: as in the original
-// server, an invitation to a user who is gone is no error.
-func (cc *ClientConn) inviteToChat(target *ClientConn, chatID []byte) []Transaction {
-	if target == nil {
-		return nil
+// inviteToChat returns the invitation to a private chat for each user named in the request's 103
+// fields, the same user twice if named twice, and what cc is told of those who refuse private
+// chats or answer automatically. As on the original servers, a user who is gone, or is in the
+// chat already, is passed over without an error.
+func (cc *ClientConn) inviteToChat(t *Transaction, chatID hotline.ChatID) (res []Transaction) {
+	members := cc.Server.ChatMgr.Members(chatID)
+	for _, f := range t.Fields {
+		if f.Type != hotline.FieldUserID {
+			continue
+		}
+		targetID, ok := hotline.ClientIDFromBytes(f.Data)
+		if !ok {
+			continue
+		}
+		target := cc.Server.presentClient(targetID)
+		if target == nil || slices.Contains(members, target) {
+			continue
+		}
+		refuses := target.IsFlagSet(hotline.UserFlagRefusePChat)
+		res = append(res, cc.answerFrom(target, refuses, optRefuseChat, "private chats")...)
+		if refuses {
+			continue
+		}
+		res = append(res, NewTransaction(
+			hotline.TranInviteToChat,
+			target.ID,
+			hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
+			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
+		))
 	}
-
-	invitation := NewTransaction(
-		hotline.TranInviteToChat,
-		target.ID,
-		hotline.NewField(hotline.FieldChatID, chatID),
-		hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-		hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-	)
-	if target.IsFlagSet(hotline.UserFlagRefusePChat) {
-		invitation = NewTransaction(
-			hotline.TranServerMsg,
-			cc.ID,
-			hotline.NewField(hotline.FieldData, []byte(fmt.Sprintf(ErrMsgDoesNotAcceptTemplate, string(target.GetUserName()), "private chats"))),
-			hotline.NewField(hotline.FieldUserName, target.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, target.ID.Bytes()),
-			hotline.NewField(hotline.FieldOptions, []byte{0, 3}), // a refused chat, as opposed to 2 for a refused message
-		)
-	}
-	return append([]Transaction{invitation}, cc.autoReplyFrom(target)...)
+	return res
 }
 
 // HandleInviteNewChat invites users to a new chat.
@@ -224,14 +285,11 @@ func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateChat)
 	}
 
-	targetID, _ := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
-	targetClient := cc.Server.presentClient(targetID)
-
 	// Create a new chat with self as initial member.
 	newChatID := cc.Server.ChatMgr.New(cc)
 
 	return append(
-		cc.inviteToChat(targetClient, newChatID.Bytes()),
+		cc.inviteToChat(t, newChatID),
 		cc.NewReply(t,
 			hotline.NewField(hotline.FieldChatID, newChatID.Bytes()),
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
@@ -254,10 +312,14 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateChat)
 	}
 
-	targetID, _ := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
-	chatID := t.Field(hotline.FieldChatID).Data
+	// Nobody is invited to a chat that is not there, which includes one that closed when its last
+	// member left.
+	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
+	if !ok || len(cc.Server.ChatMgr.Members(chatID)) == 0 {
+		return nil
+	}
 
-	return cc.inviteToChat(cc.Server.presentClient(targetID), chatID)
+	return cc.inviteToChat(t, chatID)
 }
 
 // HandleRejectChatInvite rejects an invitation to join a chat.
@@ -274,6 +336,9 @@ func HandleRejectChatInvite(cc *ClientConn, t *Transaction) (res []Transaction) 
 	}
 
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
+		if !c.Authorize(hotline.AccessReadChat) {
+			continue // as with any line of the chat
+		}
 		res = append(res,
 			NewTransaction(
 				hotline.TranChatMsg,

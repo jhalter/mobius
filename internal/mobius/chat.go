@@ -3,7 +3,6 @@ package mobius
 import (
 	"crypto/rand"
 	"encoding/binary"
-	"maps"
 	"slices"
 	"sync"
 
@@ -13,6 +12,8 @@ import (
 type PrivateChat struct {
 	Subject    string
 	ClientConn map[hotline.ClientID]*ClientConn
+
+	joined []hotline.ClientID // the members in the order they joined
 }
 
 type ChatManager interface {
@@ -49,6 +50,7 @@ func (cm *MemChatManager) New(cc *ClientConn) hotline.ChatID {
 	cm.chats[randID] = &PrivateChat{ClientConn: make(map[hotline.ClientID]*ClientConn)}
 
 	cm.chats[randID].ClientConn[cc.ID] = cc
+	cm.chats[randID].joined = []hotline.ClientID{cc.ID}
 
 	return randID
 }
@@ -62,6 +64,9 @@ func (cm *MemChatManager) Join(id hotline.ChatID, cc *ClientConn) bool {
 	chat, ok := cm.chats[id]
 	if !ok {
 		return false
+	}
+	if _, member := chat.ClientConn[cc.ID]; !member {
+		chat.joined = append(chat.joined, cc.ID)
 	}
 	chat.ClientConn[cc.ID] = cc
 	return true
@@ -88,10 +93,31 @@ func (cm *MemChatManager) LeaveAll(clientID hotline.ClientID) map[hotline.ChatID
 		}
 		cm.leaveLocked(id, clientID)
 		if len(chat.ClientConn) > 0 {
-			left[id] = slices.Collect(maps.Values(chat.ClientConn))
+			left[id] = chat.members()
 		}
 	}
 	return left
+}
+
+// members returns the chat's members in the order they joined, as the original servers list
+// them. Members whose joining was not recorded follow, by user ID.
+func (chat *PrivateChat) members() []*ClientConn {
+	members := make([]*ClientConn, 0, len(chat.ClientConn))
+	listed := make(map[hotline.ClientID]bool, len(chat.joined))
+	for _, id := range chat.joined {
+		if cc, ok := chat.ClientConn[id]; ok && !listed[id] {
+			members = append(members, cc)
+			listed[id] = true
+		}
+	}
+	var rest []*ClientConn
+	for id, cc := range chat.ClientConn {
+		if !listed[id] {
+			rest = append(rest, cc)
+		}
+	}
+	slices.SortFunc(rest, clientConnSortFunc)
+	return append(members, rest...)
 }
 
 func (cm *MemChatManager) leaveLocked(id hotline.ChatID, clientID hotline.ClientID) {
@@ -101,6 +127,7 @@ func (cm *MemChatManager) leaveLocked(id hotline.ChatID, clientID hotline.Client
 	}
 
 	delete(chat.ClientConn, clientID)
+	chat.joined = slices.DeleteFunc(chat.joined, func(id hotline.ClientID) bool { return id == clientID })
 	if len(chat.ClientConn) == 0 {
 		delete(cm.chats, id)
 	}
@@ -126,14 +153,7 @@ func (cm *MemChatManager) Members(id hotline.ChatID) []*ClientConn {
 		return nil
 	}
 
-	var members []*ClientConn
-	for _, cc := range chat.ClientConn {
-		members = append(members, cc)
-	}
-
-	slices.SortFunc(members, clientConnSortFunc)
-
-	return members
+	return chat.members()
 }
 
 func (cm *MemChatManager) SetSubject(id hotline.ChatID, subject string) {

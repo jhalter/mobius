@@ -20,13 +20,34 @@ func HandleUserBroadcast(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedBroadcast)
 	}
 
-	cc.SendAll(
-		hotline.TranServerMsg,
-		hotline.NewField(hotline.FieldData, t.Field(hotline.FieldData).Data),
-		hotline.NewField(hotline.FieldChatOptions, []byte{0}),
-	)
+	res = append(res, cc.NewReply(t))
+	// As on Hotline Server 1.9.1, the text is cut as a private message's is, and nothing is sent
+	// for no text.
+	text := cutText(t.Field(hotline.FieldData).Data, maxPrivateMessageLen)
+	if len(text) == 0 {
+		return res
+	}
 
-	return append(res, cc.NewReply(t))
+	// 1.9.1 passes the broadcast on as 355, with the sender's ID and name, to everyone but the
+	// sender. A client that logged in without a version is of the 1.2.3 kind, whose own server
+	// has no 355: it is sent the server message that it can show.
+	for _, c := range cc.Server.presentClients() {
+		switch {
+		case c == cc:
+		case c.Version == nil:
+			res = append(res, NewTransaction(hotline.TranServerMsg, c.ID,
+				hotline.NewField(hotline.FieldData, text),
+				hotline.NewField(hotline.FieldChatOptions, []byte{0}),
+			))
+		default:
+			res = append(res, NewTransaction(hotline.TranUserBroadcast, c.ID,
+				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
+				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+				hotline.NewField(hotline.FieldData, text),
+			))
+		}
+	}
+	return res
 }
 
 // HandleGetClientInfoText requests user information for a specific user.
@@ -145,9 +166,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.SetFlag(hotline.UserFlagRefusePChat, opts.IsSet(hotline.UserOptRefuseChat))
 
 	// Check auto response
-	if opts.IsSet(hotline.UserOptAutoResponse) {
-		cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
-	}
+	cc.SetAutoReply(autoReplyText(opts, t.Field(hotline.FieldAutomaticResponse).Data))
 
 	cc.arrive()
 	trans := cc.NotifyOthers(
@@ -249,6 +268,18 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	return append(res, cc.NewReply(t))
 }
 
+// autoReplyText returns the automatic response a client asks for with its options: none unless
+// the option is set, and the original servers' own text if the client gave none.
+func autoReplyText(opts hotline.UserOptions, text []byte) []byte {
+	if !opts.IsSet(hotline.UserOptAutoResponse) {
+		return nil
+	}
+	if len(text) == 0 {
+		return []byte(defaultAutoReply)
+	}
+	return text
+}
+
 // HandleSetClientUserInfo sets user preferences on the server.
 //
 // Fields used in the request:
@@ -287,24 +318,12 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 		}
 	}
 
-	// the options field is only passed by the client versions > 1.2.3.
-	options := t.Field(hotline.FieldOptions).Data
-	if options != nil {
-		var opts hotline.UserOptions
-		if len(options) >= 2 {
-			opts = hotline.UserOptions(binary.BigEndian.Uint16(options))
-		}
-
-		cc.SetFlag(hotline.UserFlagRefusePM, opts.IsSet(hotline.UserOptRefusePM))
-		cc.SetFlag(hotline.UserFlagRefusePChat, opts.IsSet(hotline.UserOptRefuseChat))
-
-		// Check auto response
-		if opts.IsSet(hotline.UserOptAutoResponse) {
-			cc.SetAutoReply(t.Field(hotline.FieldAutomaticResponse).Data)
-		} else {
-			cc.SetAutoReply([]byte{})
-		}
-	}
+	// The options field is only passed by client versions > 1.2.3. As on the original servers, a
+	// request without it turns the refusals and the automatic response off.
+	opts := hotline.UserOptions(fieldNumber(t.Field(hotline.FieldOptions).Data))
+	cc.SetFlag(hotline.UserFlagRefusePM, opts.IsSet(hotline.UserOptRefusePM))
+	cc.SetFlag(hotline.UserFlagRefusePChat, opts.IsSet(hotline.UserOptRefuseChat))
+	cc.SetAutoReply(autoReplyText(opts, t.Field(hotline.FieldAutomaticResponse).Data))
 
 	for _, c := range cc.Server.presentClients() {
 		res = append(res, NewTransaction(
