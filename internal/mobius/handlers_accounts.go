@@ -34,8 +34,13 @@ func HandleSetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !holdsAll(cc, account.Access) {
 		return cc.NewErrReply(t, ErrMsgAccountMorePriv)
 	}
-	newAccess := account.Access
-	copy(newAccess[:], newAccessLvl)
+	// As on Hotline Server 1.9.1, a request without the access field leaves the account with no
+	// rights: the original clients send the field with every save.
+	var newAccess hotline.AccessBitmap
+	if len(newAccessLvl) > 0 {
+		newAccess = account.Access
+		copy(newAccess[:], newAccessLvl)
+	}
 	if !holdsAll(cc, newAccess) {
 		return cc.NewErrReply(t, ErrMsgGrantMoreAccess)
 	}
@@ -340,6 +345,8 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 				acc.Password = HashAndSalt([]byte(""))
 			}
 
+			// As on Hotline Server 1.9.1, a record without the access field clears the rights.
+			acc.Access = hotline.AccessBitmap{}
 			if accessField != nil {
 				copy(acc.Access[:], accessField.Data)
 			}

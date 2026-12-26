@@ -15,6 +15,7 @@ import (
 	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // Behaviour measured on Hotline Server 1.9.1 and 1.2.3 on 2026-12-26 with hlcheck
@@ -352,4 +353,30 @@ func TestEmptyAccountNameIsLeftOut(t *testing.T) {
 	record, err = io.ReadAll(NewAccount("named", "Name", "", hotline.AccessBitmap{}))
 	require.NoError(t, err)
 	assert.Equal(t, []byte{0, 3}, record[:2])
+}
+
+// accounts › modify: without an access field: 1.9.1 saves the account with no rights. Mobius kept
+// the rights it had.
+func TestSetUserWithoutAccessFieldClearsTheRights(t *testing.T) {
+	cc := fieldValidationClient(t)
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessDownloadFile)
+	require.NoError(t, cc.Server.AccountManager.Create(*NewAccount("newbie", "Old Name", "secret", access)))
+	login := hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("newbie")))
+	keep := hotline.NewField(hotline.FieldUserPassword, []byte{0})
+
+	req := NewTransaction(hotline.TranSetUser, cc.ID, login, keep,
+		hotline.NewField(hotline.FieldUserName, []byte("New Name")),
+		hotline.NewField(hotline.FieldUserAccess, access[:]))
+	replies := HandleSetUser(cc, &req)
+	require.NotEmpty(t, replies)
+	assert.Equal(t, access, cc.Server.AccountManager.Get("newbie").Access, "the field sent, the rights are as sent")
+
+	req = NewTransaction(hotline.TranSetUser, cc.ID, login, keep, hotline.NewField(hotline.FieldUserName, []byte("New Name")))
+	replies = HandleSetUser(cc, &req)
+	require.NotEmpty(t, replies)
+	account := cc.Server.AccountManager.Get("newbie")
+	assert.Equal(t, hotline.AccessBitmap{}, account.Access)
+	assert.Equal(t, "New Name", account.Name)
+	assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(account.Password), []byte("secret")))
 }

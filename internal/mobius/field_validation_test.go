@@ -138,7 +138,8 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 			account := cc.Server.AccountManager.Get("existing")
 			require.NotNil(t, account)
 			assert.Equal(t, "Keep this name", account.Name)
-			assert.Equal(t, access, account.Access)
+			// As on Hotline Server 1.9.1, a record without the access field clears the rights.
+			assert.Equal(t, hotline.AccessBitmap{}, account.Access)
 			assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(account.Password), []byte(tc.password)))
 		})
 	}
