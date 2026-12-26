@@ -117,7 +117,8 @@ func newClientNameReplacer(goos string) *strings.Replacer {
 //
 // A name that looks like a path out of that folder would be harmless on disk, but is refused all
 // the same: other clients that it is listed to might follow it. The name of a companion file is
-// refused because it would change the details of another file.
+// refused because it would change the details of another file, and a name that ends as a partial
+// upload's does because it would be listed as another file's name.
 func decodeName(decoder *encoding.Decoder, name []byte) (string, error) {
 	decoded, err := decoder.String(string(name))
 	if err != nil {
@@ -129,7 +130,9 @@ func decodeName(decoder *encoding.Decoder, name []byte) (string, error) {
 	if leavesFolder(decoded) || leavesFolder(listed) || !validLocalName(runtime.GOOS, local) || !filepath.IsLocal(local) {
 		return "", fmt.Errorf("%w: name %q", ErrInvalidPath, decoded)
 	}
-	if isCompanion(local) {
+	if isCompanion(local) || endsAsPartial(decoded) {
+		// The suffix of a partial upload is the server's own too: file lists leave it out, so a
+		// finished "a.incomplete" would be listed as a second "a" that no client could reach.
 		return "", fmt.Errorf("%w: name %q is reserved", ErrInvalidPath, decoded)
 	}
 	return local, nil
@@ -200,4 +203,11 @@ func IsUploadDir(fp hotline.FilePath) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(fp[len(fp)-1]), "upload")
+}
+
+// endsAsPartial reports whether a name ends as the server's partial uploads do, in any letter
+// case: a filesystem that ignores case would take the two for one file.
+func endsAsPartial(name string) bool {
+	n := len(name) - len(IncompleteFileSuffix)
+	return n >= 0 && strings.EqualFold(name[n:], IncompleteFileSuffix)
 }

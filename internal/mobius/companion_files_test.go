@@ -46,7 +46,10 @@ func TestClientsCannotNameCompanionFiles(t *testing.T) {
 		}},
 	} {
 		t.Run(request, func(t *testing.T) {
-			for _, bad := range companionNames {
+			// The name of a partial upload is the server's own as well: a list would show a
+			// finished "victim.txt.incomplete" as a second victim.txt.
+			reserved := append([]string{"victim.txt.incomplete", "victim.txt.INCOMPLETE", ".incomplete"}, companionNames...)
+			for _, bad := range reserved {
 				root := t.TempDir()
 				require.NoError(t, os.Mkdir(filepath.Join(root, "sub"), 0o755))
 				for _, file := range []string{"victim.txt", "junk", "sub/" + bad} {
@@ -68,7 +71,7 @@ func TestClientsCannotNameCompanionFiles(t *testing.T) {
 		})
 	}
 	// Names that only look similar are fine.
-	for _, good := range []string{"info_x", ".information", "a.info_b", ".rsrc"} {
+	for _, good := range []string{"info_x", ".information", "a.info_b", ".rsrc", "incomplete", "a.incomplete.txt", "incomplete.txt"} {
 		_, err := decodeName(encoding.Nop.NewDecoder(), []byte(good))
 		assert.NoError(t, err, good)
 	}
