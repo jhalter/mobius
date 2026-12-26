@@ -129,7 +129,7 @@ func relIn(dir, name string) (string, bool) {
 		return "", false
 	}
 	head, rest := name[:len(dir)], name[len(dir):]
-	if head != dir && !(foldsCase && strings.EqualFold(head, dir)) {
+	if head != dir && (!foldsCase || !strings.EqualFold(head, dir)) {
 		return "", false
 	}
 	sep := string(filepath.Separator)
