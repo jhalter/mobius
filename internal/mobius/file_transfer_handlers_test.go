@@ -454,7 +454,7 @@ func runFolderUploadClient(t *testing.T, conn net.Conn, items []folderUploadItem
 	_, err := io.ReadFull(conn, action)
 	require.NoError(t, err)
 
-	for _, item := range items {
+	for i, item := range items {
 		pathCount, encPath := encodeFolderUploadPath(item.relPath)
 
 		dataSize := len(encPath) + 4
@@ -490,7 +490,11 @@ func runFolderUploadClient(t *testing.T, conn net.Conn, items []folderUploadItem
 			_, err = conn.Write(flatFileBytes(base, item.data, item.rsrc))
 			require.NoError(t, err)
 
-			// Server tells us to advance to the next item.
+			// Server tells us to advance to the next item. As Hotline Server 1.9.1, it says
+			// nothing after the last one.
+			if i == len(items)-1 {
+				break
+			}
 			_, err = io.ReadFull(conn, action)
 			require.NoError(t, err)
 		default:
@@ -635,10 +639,7 @@ func TestUploadFolderHandler(t *testing.T) {
 		_, err = clientConn.Write(flatFileBytes("resume.txt", []byte("345"), nil))
 		require.NoError(t, err)
 
-		// Server tells us to advance, completing the run.
-		_, err = io.ReadFull(clientConn, action)
-		require.NoError(t, err)
-
+		// The file was the last item: the server says nothing more, completing the run.
 		require.NoError(t, <-errCh)
 
 		got, err := os.ReadFile(filepath.Join(dst, "resume.txt"))

@@ -176,9 +176,9 @@ func TestUploadFolderValidatesItemCount(t *testing.T) {
 		want  int
 		valid bool
 	}{
-		{"missing", nil, 0, false}, {"empty", []byte{}, 0, false}, {"one byte", []byte{1}, 0, false},
+		{"empty", []byte{}, 0, false}, {"one byte", []byte{1}, 1, true},
 		{"three bytes", []byte{0, 0, 1}, 0, false}, {"two bytes", []byte{0, 5}, 5, true},
-		{"four bytes", []byte{0, 0, 0, 5}, 5, true}, {"zero", []byte{0, 0}, 0, true},
+		{"four bytes", []byte{0, 0, 0, 5}, 5, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := fieldValidationClient(t)
@@ -210,7 +210,7 @@ func TestUploadsValidateTransferSize(t *testing.T) {
 			data  []byte
 			valid bool
 		}{
-			{"absent", nil, !folder}, {"empty", []byte{}, false}, {"one byte", []byte{1}, false},
+			{"absent", nil, true}, {"empty", []byte{}, false}, {"one byte", []byte{1}, false},
 			{"three bytes", []byte{0, 0, 1}, false}, {"two bytes", []byte{0, 42}, true}, {"four bytes", []byte{0, 0, 0, 42}, true},
 		} {
 			kind, transferType, handler := hotline.TranUploadFile, FileUpload, HandleUploadFile
@@ -252,7 +252,7 @@ func TestResumeUploadKeepsOmittedSizeUnknown(t *testing.T) {
 	cc := fieldValidationClient(t)
 	require.NoError(t, os.WriteFile(filepath.Join(cc.FileRoot(), "incoming"+IncompleteFileSuffix), []byte("partial"), 0600))
 	req := NewTransaction(hotline.TranUploadFile, cc.ID,
-		hotline.NewField(hotline.FieldFileName, []byte("incoming")), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))
+		hotline.NewField(hotline.FieldFileName, []byte("incoming")), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 1}))
 	replies := HandleUploadFile(cc, &req)
 	require.Len(t, replies, 1)
 	require.Equal(t, uint32(0), replies[0].ErrorCode)

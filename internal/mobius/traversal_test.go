@@ -206,7 +206,7 @@ func TestRequestsCannotLeaveTheLibrary(t *testing.T) {
 		for request, tc := range requests {
 			t.Run(encodingName+"/"+request, func(t *testing.T) {
 				for _, bad := range hostileNames {
-					if bad == "" && (request == "rename to" || strings.HasPrefix(request, "move") || strings.HasPrefix(request, "alias")) {
+					if bad == "" && (request == "rename to" || request == "rename folder" || strings.HasPrefix(request, "move") || strings.HasPrefix(request, "alias")) {
 						continue // an empty name is covered by TestItemRequestsRequireAName
 					}
 					base := t.TempDir()

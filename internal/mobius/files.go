@@ -53,6 +53,31 @@ func isDeadAlias(store FileStore, name string) bool {
 	return errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrDropBoxAccess) && !errors.Is(err, ErrOutsideFileRoot)
 }
 
+// aliasTarget returns the item that the alias at name leads to, by the path store reads it from.
+// ok is false if name is no alias, or one that leads nowhere or where the reader of store may
+// not go.
+func aliasTarget(store FileStore, name string) (target string, ok bool) {
+	if _, err := store.ReadLink(name); err != nil {
+		return "", false
+	}
+	info, err := store.Stat(name)
+	if err != nil {
+		return "", false
+	}
+	switch s := store.(type) {
+	case restrictedStore:
+		target, err = s.readPath(name, info.IsDir())
+	case pathResolver:
+		target, err = s.resolvePath(name)
+	default:
+		return "", false
+	}
+	if err != nil || target == filepath.Clean(name) {
+		return "", false
+	}
+	return target, true
+}
+
 func readFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	files, err := fileStore.ReadDir(path)
 	if err != nil {
@@ -93,6 +118,14 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 				fnwi.Size = uint32(target.Size())
 				ft := hotline.FileTypeFromFilename(target.Name())
 				fnwi.Type, fnwi.Creator = ft.TypeCode, ft.CreatorCode
+				// As on the original servers, an alias of a file has its original's type, creator
+				// and size.
+				if original, ok := aliasTarget(fileStore, filepath.Join(path, file.Name())); ok {
+					if hlFile, err := NewFile(fileStore, original, 0); err == nil && hlFile.infoErr == nil {
+						fnwi.Size = hlFile.TotalSize()
+						fnwi.Type, fnwi.Creator = hlFile.Ffo.Info.TypeSignature, hlFile.Ffo.Info.CreatorSignature
+					}
+				}
 			}
 		}
 		if fileInfo.IsDir() {

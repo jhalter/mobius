@@ -177,8 +177,17 @@ func (f *File) infoForkName() string {
 	return fmt.Sprintf(InfoForkNameTemplate, f.Name)
 }
 
-func (f *File) rsrcForkWriter() (io.WriteCloser, error) {
-	file, err := f.fs.OpenFile(f.rsrcPath, os.O_CREATE|os.O_WRONLY, 0644)
+// rsrcForkWriter opens the resource fork for an upload that goes on from offset: to add to it if
+// the client was told that offset bytes of it are here, and to write it anew otherwise.
+func (f *File) rsrcForkWriter(offset int64) (io.WriteCloser, error) {
+	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if offset > 0 {
+		if size := f.rsrcForkSize(); size != offset {
+			return nil, fmt.Errorf("resource fork is %d bytes, but the upload goes on at %d: %s", size, offset, f.rsrcPath)
+		}
+		flags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	}
+	file, err := f.fs.OpenFile(f.rsrcPath, flags, 0644)
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +300,14 @@ var ErrFileChanged = errors.New("file changed since the download was requested")
 
 // dataLeft returns how many bytes of a data fork of size bytes are left to send after f's data
 // offset.
+//
+// As on the original servers, a client that says it has more of the fork than there is gets
+// none of it: the offset is taken to be the fork's end.
 func (f *File) dataLeft(size int64) (int64, error) {
-	if f.dataOffset < 0 || f.dataOffset > size {
+	if f.dataOffset < 0 {
 		return 0, fmt.Errorf("%w: offset %d, data fork %d bytes", ErrResumeOffset, f.dataOffset, size)
 	}
+	f.dataOffset = min(f.dataOffset, size)
 	return size - f.dataOffset, nil
 }
 
@@ -364,9 +377,10 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		DataSize: clamp32(dataSize),
 	}
 	rsrcSize := f.rsrcForkSize()
-	if f.rsrcOffset > rsrcSize {
+	if f.rsrcOffset < 0 {
 		return nil, fmt.Errorf("%w: offset %d, resource fork %d bytes", ErrResumeOffset, f.rsrcOffset, rsrcSize)
 	}
+	f.rsrcOffset = min(f.rsrcOffset, rsrcSize) // none of a fork that the client has more of
 	f.Ffo.ResourceHeader = hotline.ForkHeader{
 		ForkType: hotline.ForkTypeMACR,
 		DataSize: clamp32(rsrcSize - f.rsrcOffset),

@@ -867,3 +867,262 @@ func TestE2E_KickingOneselfGetsNoReply(t *testing.T) {
 	defer func() { assert.Empty(t, replies) }()
 	require.Eventually(t, func() bool { return s.srv.ClientMgr.Get(id) == nil }, 5*time.Second, 5*time.Millisecond)
 }
+
+// fileReq returns a file request of cc's for the item name in the folder at dir ("" for the root).
+func fileReq(cc *ClientConn, kind hotline.TranType, dir, name string, fields ...hotline.Field) *Transaction {
+	all := []hotline.Field{hotline.NewField(hotline.FieldFileName, []byte(name))}
+	if dir != "" {
+		all = append(all, hotline.NewField(hotline.FieldFilePath, encodeFilePath(dir)))
+	}
+	req := NewTransaction(kind, cc.ID, append(all, fields...)...)
+	return &req
+}
+
+// one returns the only transaction in replies, which must not be an error.
+func one(t *testing.T, replies []Transaction) Transaction {
+	t.Helper()
+	require.Len(t, replies, 1)
+	require.Zero(t, replies[0].ErrorCode, "%s", replies[0].Field(hotline.FieldError).Data)
+	return replies[0]
+}
+
+// An alias is described as the item it leads to, and shares its comment.
+func TestAliasIsDescribedAsItsOriginal(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "orig.zip"), []byte("0123456789"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf(RsrcForkNameTemplate, "orig.zip")), []byte("RSRC"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Folder", "in"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "New"), 0o755))
+	into := hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("New"))
+	one(t, HandleMakeAlias(cc, fileReq(cc, hotline.TranMakeFileAlias, "", "orig.zip", into)))
+	one(t, HandleMakeAlias(cc, fileReq(cc, hotline.TranMakeFileAlias, "", "Folder", into)))
+
+	original := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "", "orig.zip")))
+	alias := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "New", "orig.zip")))
+	assert.Equal(t, string(original.Field(hotline.FieldFileTypeString).Data)+" (alias)", string(alias.Field(hotline.FieldFileTypeString).Data))
+	assert.Equal(t, original.Field(hotline.FieldFileType).Data, alias.Field(hotline.FieldFileType).Data)
+	assert.Equal(t, original.Field(hotline.FieldFileCreatorString).Data, alias.Field(hotline.FieldFileCreatorString).Data)
+	assert.Equal(t, be32(14), alias.Field(hotline.FieldFileSize).Data, "both forks of the original")
+
+	folder := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "New", "Folder")))
+	assert.Equal(t, "Folder Alias", string(folder.Field(hotline.FieldFileTypeString).Data))
+	assert.Equal(t, "fldr", string(folder.Field(hotline.FieldFileType).Data))
+
+	// In a list the alias of a file has its original's type, creator and size.
+	list := one(t, HandleGetFileNameList(cc, fileReq(cc, hotline.TranGetFileNameList, "New", "")))
+	listed := map[string]hotline.FileNameWithInfo{}
+	for _, f := range list.Fields {
+		var item hotline.FileNameWithInfo
+		require.NoError(t, item.UnmarshalBinary(f.Data))
+		listed[string(item.Name)] = item
+	}
+	require.Contains(t, listed, "orig.zip")
+	assert.Equal(t, original.Field(hotline.FieldFileType).Data, []byte(listed["orig.zip"].Type))
+	assert.Equal(t, uint32(14), listed["orig.zip"].Size)
+
+	// A comment set on the alias is the original's, and the alias shows the original's.
+	comment := hotline.NewField(hotline.FieldFileComment, []byte("shared"))
+	one(t, HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "New", "orig.zip", comment)))
+	original = one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "", "orig.zip")))
+	assert.Equal(t, "shared", string(original.Field(hotline.FieldFileComment).Data))
+	alias = one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "New", "orig.zip")))
+	assert.Equal(t, "shared", string(alias.Field(hotline.FieldFileComment).Data))
+	assert.NoFileExists(t, filepath.Join(root, "New", fmt.Sprintf(InfoForkNameTemplate, "orig.zip")))
+}
+
+// A file whose upload has not finished can have an alias.
+func TestAliasOfAPartialFile(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "part.bin"+IncompleteFileSuffix), []byte("012"), 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "New"), 0o755))
+	into := hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("New"))
+	one(t, HandleMakeAlias(cc, fileReq(cc, hotline.TranMakeFileAlias, "", "part.bin", into)))
+	_, err := os.Lstat(filepath.Join(root, "New", "part.bin"))
+	require.NoError(t, err)
+
+	// Of a file that is not there at all there is still none.
+	replies := HandleMakeAlias(cc, fileReq(cc, hotline.TranMakeFileAlias, "", "none.bin", into))
+	require.Len(t, replies, 1)
+	assert.NotZero(t, replies[0].ErrorCode)
+}
+
+func TestMoveIntoTheSameFolderAndRenameToNothing(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Sub", "Inner"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Sub", "a.txt"), []byte("a"), 0o644))
+
+	// Moving an item into the folder it is in changes nothing, and is no error.
+	for _, name := range []string{"a.txt", "Inner"} {
+		one(t, HandleMoveFile(cc, fileReq(cc, hotline.TranMoveFile, "Sub", name, hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("Sub")))))
+	}
+	assert.FileExists(t, filepath.Join(root, "Sub", "a.txt"))
+	assert.DirExists(t, filepath.Join(root, "Sub", "Inner"))
+
+	// An empty new name leaves the name as it is, and the comment that comes with it is set.
+	one(t, HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "Sub", "a.txt",
+		hotline.NewField(hotline.FieldFileNewName, []byte{}),
+		hotline.NewField(hotline.FieldFileComment, []byte("kept")),
+	)))
+	assert.FileExists(t, filepath.Join(root, "Sub", "a.txt"))
+	info := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "Sub", "a.txt")))
+	assert.Equal(t, "kept", string(info.Field(hotline.FieldFileComment).Data))
+}
+
+// The comment is dealt with before the right to rename.
+func TestCommentIsSetBeforeTheRenameIsRefused(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o644))
+	both := []hotline.Field{
+		hotline.NewField(hotline.FieldFileNewName, []byte("b.txt")),
+		hotline.NewField(hotline.FieldFileComment, []byte("noted")),
+	}
+
+	// Someone who may do neither is told about comments.
+	cc.Account.Access = hotline.AccessBitmap{}
+	replies := HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "", "a.txt", both...))
+	require.Len(t, replies, 1)
+	assert.Equal(t, ErrMsgNotAllowedSetCommentsFiles, string(replies[0].Field(hotline.FieldError).Data))
+
+	// Someone who may comment has the comment set and is then refused the rename.
+	cc.Account.Access.Set(hotline.AccessSetFileComment)
+	replies = HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "", "a.txt", both...))
+	require.Len(t, replies, 1)
+	assert.Equal(t, ErrMsgNotAllowedRenameFiles, string(replies[0].Field(hotline.FieldError).Data))
+	assert.FileExists(t, filepath.Join(root, "a.txt"))
+	info := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "", "a.txt")))
+	assert.Equal(t, "noted", string(info.Field(hotline.FieldFileComment).Data))
+}
+
+// Anyone who can see a Drop Box in a list can have the info of the folder itself, and no more.
+func TestInfoOfADropBoxItself(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Drop Box", "Inner Drop Box"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Drop Box", "secret.txt"), []byte("s"), 0o644))
+	cc.Account.Access = hotline.AccessBitmap{}
+
+	info := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "", "Drop Box")))
+	assert.Equal(t, "fldr", string(info.Field(hotline.FieldFileType).Data))
+	assert.Equal(t, "Folder", string(info.Field(hotline.FieldFileTypeString).Data))
+
+	for _, inside := range []string{"secret.txt", "Inner Drop Box"} {
+		replies := HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "Drop Box", inside))
+		require.Len(t, replies, 1)
+		assert.Equal(t, ErrMsgNotAllowedViewDropBoxes, string(replies[0].Field(hotline.FieldError).Data), inside)
+	}
+}
+
+// There is no transfer when there is nothing to send: the reply has no reference number.
+func TestDownloadOfNothingHasNoReference(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "empty.txt"), nil, 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "Empty"), 0o755))
+
+	preview := one(t, HandleDownloadFile(cc, fileReq(cc, hotline.TranDownloadFile, "", "empty.txt", hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))))
+	require.Len(t, preview.Fields, 1)
+	assert.Equal(t, be32(0), preview.Field(hotline.FieldTransferSize).Data)
+
+	folder := one(t, HandleDownloadFolder(cc, fileReq(cc, hotline.TranDownloadFldr, "", "Empty")))
+	assert.Nil(t, folder.Field(hotline.FieldRefNum).Data)
+	assert.Zero(t, fieldNumber(folder.Field(hotline.FieldFolderItemCount).Data))
+	assert.Empty(t, cc.ClientFileTransferMgr.Get(FileDownload))
+	assert.Empty(t, cc.ClientFileTransferMgr.Get(FolderDownload))
+
+	// The file itself is a download like any other: its headers are sent.
+	whole := one(t, HandleDownloadFile(cc, fileReq(cc, hotline.TranDownloadFile, "", "empty.txt")))
+	assert.NotNil(t, whole.Field(hotline.FieldRefNum).Data)
+}
+
+// Only option 1 asks to resume an upload, and the answer names both forks.
+func TestUploadResumeOptionAndForks(t *testing.T) {
+	cc := fieldValidationClient(t)
+	cc.Server.Config.PreserveResourceForks = true
+	root := cc.FileRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "part.bin"+IncompleteFileSuffix), []byte("0123"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf(RsrcForkNameTemplate, "part.bin")), []byte("AB"), 0o644))
+
+	for _, option := range [][]byte{{0, 0}, {0, 2}} {
+		replies := HandleUploadFile(cc, fileReq(cc, hotline.TranUploadFile, "", "part.bin", hotline.NewField(hotline.FieldFileTransferOptions, option)))
+		require.Len(t, replies, 1)
+		assert.Equal(t, macText(ErrMsgFileUploadConflictTemplate, "part.bin"), string(replies[0].Field(hotline.FieldError).Data))
+	}
+
+	reply := one(t, HandleUploadFile(cc, fileReq(cc, hotline.TranUploadFile, "", "part.bin", hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 1}))))
+	var resume hotline.FileResumeData
+	require.NoError(t, resume.UnmarshalBinary(reply.Field(hotline.FieldFileResumeData).Data))
+	assert.Equal(t, []hotline.ForkOffset{
+		{Fork: hotline.ForkTypeDATA, Offset: 4},
+		{Fork: hotline.ForkTypeMACR, Offset: 2},
+	}, resume.Forks)
+}
+
+// A resumed upload adds to the resource fork from the offset the client was given.
+func TestResumedUploadAddsToTheResourceFork(t *testing.T) {
+	root := t.TempDir()
+	store := tempStore()
+	full := filepath.Join(root, "f.bin")
+	require.NoError(t, os.WriteFile(full+IncompleteFileSuffix, []byte("012"), 0o644))
+	rsrcPath := filepath.Join(root, fmt.Sprintf(RsrcForkNameTemplate, "f.bin"))
+	require.NoError(t, os.WriteFile(rsrcPath, []byte("AB"), 0o644))
+
+	ft := &FileTransfer{
+		bytesSentCounter: &WriteCounter{},
+		FileResumeData:   uploadResumeData(store, full, 3, true),
+	}
+	require.Equal(t, uint32(2), ft.FileResumeData.Forks[1].Offset)
+	payload := bytes.NewBuffer(flatFileBytes("f.bin", []byte("345"), []byte("CD")))
+	require.NoError(t, UploadHandler(payload, full, ft, store, NewTestLogger(), true))
+
+	data, err := os.ReadFile(full)
+	require.NoError(t, err)
+	assert.Equal(t, "012345", string(data))
+	rsrc, err := os.ReadFile(rsrcPath)
+	require.NoError(t, err)
+	assert.Equal(t, "ABCD", string(rsrc))
+}
+
+// A folder upload that announces no items makes the folder and is done.
+func TestFolderUploadWithoutItems(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	size := hotline.NewField(hotline.FieldTransferSize, be32(164))
+
+	for name, fields := range map[string][]hotline.Field{
+		"NoCount":   {size},
+		"ZeroCount": {size, hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 0})},
+		"Neither":   nil,
+	} {
+		reply := one(t, HandleUploadFolder(cc, fileReq(cc, hotline.TranUploadFldr, "", name, fields...)))
+		assert.Empty(t, reply.Fields, name)
+		assert.DirExists(t, filepath.Join(root, name))
+	}
+	assert.Empty(t, cc.ClientFileTransferMgr.Get(FolderUpload))
+
+	// Without a transfer size the upload is accepted.
+	reply := one(t, HandleUploadFolder(cc, fileReq(cc, hotline.TranUploadFldr, "", "NoSize", hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 1}))))
+	assert.NotNil(t, reply.Field(hotline.FieldRefNum).Data)
+}
+
+// A transfer connection that says it is for a folder gets nothing of a file download.
+func TestE2E_FolderTransferForAFileDownload(t *testing.T) {
+	s := startE2EServer(t)
+	c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+	reply := c.roundTrip(newReq(hotline.TranDownloadFile, hotline.NewField(hotline.FieldFileName, []byte("testfile.txt"))))
+	header := htxfHeader(refNum(t, reply), 0)
+	binary.BigEndian.PutUint16(header[12:14], uint16(hotline.TransferTypeFolder))
+
+	conn, err := net.DialTimeout("tcp", s.xferAddr, 5*time.Second)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err = conn.Write(header)
+	require.NoError(t, err)
+	got, err := io.ReadAll(conn)
+	require.NoError(t, err, "the server closes the connection")
+	assert.Empty(t, got)
+}

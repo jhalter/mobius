@@ -159,7 +159,6 @@ func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 		hotline.NewField(hotline.FieldFileName, []byte("testfile-1k")),
 		hotline.NewField(hotline.FieldFilePath, []byte{0x00, 0x00}),
 		hotline.NewField(hotline.FieldFileResumeData, resumeData),
-		hotline.NewField(hotline.FieldFileTransferOptions, []byte{0x00, 0x02}),
 	)
 	res := HandleDownloadFile(cc, fromWire(tr))
 	require.Len(t, res, 1)
@@ -168,5 +167,4 @@ func TestHandleDownloadFile_RegistersCompleteTransfer(t *testing.T) {
 	require.Len(t, registered, 1)
 	require.NotNil(t, registered[0].FileResumeData, "resume data is set before registration")
 	assert.Equal(t, frd.Forks, registered[0].FileResumeData.Forks)
-	assert.Equal(t, []byte{0x00, 0x02}, registered[0].Options, "options are set before registration")
 }

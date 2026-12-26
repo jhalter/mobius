@@ -30,14 +30,16 @@ func TestHandleMoveFileDestination(t *testing.T) {
 		lookupEntry string
 		readLinkErr error
 		wantError   string
+		stays       bool // the request succeeds and moves nothing
 	}{
 		{name: "file onto file", destination: "file", wantError: conflict},
 		{name: "folder onto folder", isDir: true, destination: "folder", wantError: conflict},
 		{name: "folder onto empty folder", isDir: true, destination: "empty folder", wantError: conflict},
 		{name: "file onto folder", destination: "folder", wantError: conflict},
 		{name: "folder onto file", isDir: true, destination: "file", wantError: conflict},
-		{name: "file into current folder", destination: "same", wantError: conflict},
-		{name: "folder into current folder", isDir: true, destination: "same", wantError: conflict},
+		// As on the original servers, moving an item into the folder it is in changes nothing.
+		{name: "file into current folder", destination: "same", stays: true},
+		{name: "folder into current folder", isDir: true, destination: "same", stays: true},
 		{name: "successful file move"},
 		{name: "successful folder move", isDir: true},
 		{name: "destination permission error", lookupErr: fs.ErrPermission, wantError: denied},
@@ -183,6 +185,15 @@ func TestHandleMoveFileDestination(t *testing.T) {
 
 			assert.Equal(t, uint32(0), replies[0].ErrorCode)
 			assert.Empty(t, replies[0].Fields)
+			if tt.stays {
+				assert.Zero(t, store.renameCalls)
+				for name, want := range sourceFiles {
+					got, err := os.ReadFile(name)
+					require.NoError(t, err)
+					assert.Equal(t, want, got, "source must be preserved: %s", name)
+				}
+				return
+			}
 			for name, want := range sourceFiles {
 				rel, err := filepath.Rel(sourceDir, name)
 				require.NoError(t, err)

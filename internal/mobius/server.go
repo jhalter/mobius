@@ -1192,6 +1192,14 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		return fmt.Errorf("%w: %w", errFileTransferReference, err)
 	}
 
+	// As on the original servers, a connection that says it is for a folder gets nothing of a
+	// transfer that is not one, and is closed.
+	if header.Type == hotline.TransferTypeFolder && fileTransfer.Type != FolderDownload && fileTransfer.Type != FolderUpload {
+		s.downloadQueue().Release(fileTransfer)
+		s.FileTransferMgr.Done(fileTransfer)
+		return fmt.Errorf("%w: a folder transfer asked for with the number of a %v", errFileTransferRequest, fileTransfer.Type)
+	}
+
 	defer func() {
 		// The transfer stays in the user's info until its connection closes, as on the original
 		// servers, where a download that has been sent is listed at 100% while the client reads.

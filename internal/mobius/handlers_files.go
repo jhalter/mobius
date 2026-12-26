@@ -39,14 +39,21 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 
-	fw, err := NewFile(cc.ReadFileStore(), fullFilePath, 0)
+	store := cc.ReadFileStore()
+	fw, err := NewFile(store, fullFilePath, 0)
 	if errors.Is(err, ErrDropBoxAccess) {
-		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+		// As on the original servers, anyone who can see a Drop Box in a file list can have the
+		// info of the folder itself. What is in it stays out of sight.
+		if !cc.listsDropBox(fullFilePath) {
+			return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
+		}
+		store = cc.Server.FS
+		fw, err = NewFile(store, fullFilePath, 0)
 	}
 	if err == nil {
 		_, err = fw.DataFile()
 	}
-	if err != nil && isDeadAlias(cc.ReadFileStore(), fullFilePath) {
+	if err != nil && isDeadAlias(store, fullFilePath) {
 		// All that the original servers tell of an alias whose item is gone.
 		return append(res, cc.NewReply(t,
 			hotline.NewField(hotline.FieldFileTypeString, []byte("Unattached Alias")),
@@ -66,11 +73,25 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 
+	// As on the original servers, an alias is described as the item it leads to, comment and all,
+	// and its type says that it is an alias.
+	typeNote := ""
+	if target, ok := aliasTarget(store, fullFilePath); ok {
+		if original, err := NewFile(store, target, 0); err == nil {
+			fw, typeNote = original, " (alias)"
+		}
+	}
+
 	fw.markIncomplete()
+
+	typeString := fw.Ffo.Info.FriendlyType() + typeNote
+	if typeNote != "" && fw.Ffo.Info.TypeSignature == fileTypeFLDR {
+		typeString = "Folder Alias"
+	}
 
 	fields := []hotline.Field{
 		hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
-		hotline.NewField(hotline.FieldFileTypeString, []byte(fw.Ffo.Info.FriendlyType())),
+		hotline.NewField(hotline.FieldFileTypeString, []byte(typeString)),
 		hotline.NewField(hotline.FieldFileCreatorString, []byte(creatorName(&fw.Ffo.Info))),
 		hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.Info.TypeSignature)),
 		hotline.NewField(hotline.FieldFileCreateDate, fw.Ffo.Info.CreateDate[:]),
@@ -116,6 +137,10 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	fileName := t.Field(hotline.FieldFileName).Data
 	filePath := t.Field(hotline.FieldFilePath).Data
 	fileNewName := t.Field(hotline.FieldFileNewName).Data
+	// As on the original servers, an empty new name leaves the name as it is.
+	if len(fileNewName) == 0 {
+		fileNewName = nil
+	}
 
 	notFound := func() []Transaction {
 		return cc.NewErrReply(t, cc.errText(ErrMsgSetFileInfoNotFoundTemplate, string(fileName)))
@@ -150,6 +175,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, string(fileName)))
 	}
 
+	// A bad new name is refused before a comment is saved.
 	var decodedNewName, fullNewFilePath string
 	if fileNewName != nil {
 		// File.Move joins this directly to the destination directory, so it must be a single
@@ -164,18 +190,78 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 			cc.Logger.Error("set file info: read new name path", "err", err)
 			return failed(err)
 		}
+	}
+
+	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
+	if err != nil {
+		cc.Logger.Error("set file info: open file", "err", err)
+		return notFound()
+	}
+	// saveComment saves the comment the request has, if it has one. It returns the reply to
+	// refuse the request with if that fails.
+	saveComment := func() []Transaction {
+		if t.Field(hotline.FieldFileComment).Data == nil {
+			return nil
+		}
 		switch mode := fi.Mode(); {
 		case mode.IsDir():
-			if !cc.Authorize(hotline.AccessRenameFolder) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedRenameFolders)
+			if !cc.Authorize(hotline.AccessSetFolderComment) {
+				return cc.NewErrReply(t, ErrMsgNotAllowedSetCommentsFolders)
 			}
 		case mode.IsRegular():
-			if !cc.Authorize(hotline.AccessRenameFile) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedRenameFiles)
+			if !cc.Authorize(hotline.AccessSetFileComment) {
+				return cc.NewErrReply(t, ErrMsgNotAllowedSetCommentsFiles)
 			}
 		}
-		// Reject conflicts before saving a comment or renaming any forks. An
-		// unchanged name is a no-op, including when accompanying a comment edit.
+
+		// As on the original servers, an alias and its original have one comment: the original's.
+		commented := hlFile
+		if target, ok := aliasTarget(cc.ReadFileStore(), fullFilePath); ok && cc.CheckDropBoxChange(target) == nil {
+			if original, err := NewFile(cc.Server.FS, target, 0); err == nil {
+				commented = original
+			}
+		}
+
+		if partial {
+			commented.unmarkIncomplete()
+		}
+		if err := commented.Ffo.Info.SetComment(cutText(t.Field(hotline.FieldFileComment).Data, maxFileCommentLen)); err != nil {
+			cc.Logger.Error("set file info: set comment", "err", err)
+			return failed(err)
+		}
+		w, err := commented.InfoForkWriter()
+		if err != nil {
+			cc.Logger.Error("set file info: open info fork writer", "err", err)
+			return failed(err)
+		}
+		_, err = writeBinary(w, commented.Ffo.Info)
+		// Close commits buffered writes and completes object-store uploads before any rename.
+		if err = errors.Join(err, w.Close()); err != nil {
+			cc.Logger.Error("set file info: write info fork", "err", err)
+			return failed(err)
+		}
+		return nil
+	}
+
+	if fileNewName != nil {
+		// As on the original servers, the comment is dealt with before the right to rename:
+		// someone who may comment but not rename has the comment set and is then refused the
+		// rename, and someone who may do neither is told about comments.
+		refusal := ""
+		switch mode := fi.Mode(); {
+		case mode.IsDir() && !cc.Authorize(hotline.AccessRenameFolder):
+			refusal = ErrMsgNotAllowedRenameFolders
+		case mode.IsRegular() && !cc.Authorize(hotline.AccessRenameFile):
+			refusal = ErrMsgNotAllowedRenameFiles
+		}
+		if refusal != "" {
+			if res := saveComment(); res != nil {
+				return res
+			}
+			return cc.NewErrReply(t, refusal)
+		}
+		// Reject a conflict before saving a comment or renaming any forks. An unchanged name
+		// is a no-op, including when accompanying a comment edit.
 		// A new name that differs only in case is, where the filesystem ignores case, a name the
 		// item itself already has: nothing else is in the way.
 		if fullNewFilePath != fullFilePath && !sameItem(cc.Server.FS, fullFilePath, fullNewFilePath) {
@@ -188,41 +274,8 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 	}
 
-	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
-	if err != nil {
-		cc.Logger.Error("set file info: open file", "err", err)
-		return notFound()
-	}
-	if t.Field(hotline.FieldFileComment).Data != nil {
-		switch mode := fi.Mode(); {
-		case mode.IsDir():
-			if !cc.Authorize(hotline.AccessSetFolderComment) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedSetCommentsFolders)
-			}
-		case mode.IsRegular():
-			if !cc.Authorize(hotline.AccessSetFileComment) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedSetCommentsFiles)
-			}
-		}
-
-		if partial {
-			hlFile.unmarkIncomplete()
-		}
-		if err := hlFile.Ffo.Info.SetComment(cutText(t.Field(hotline.FieldFileComment).Data, maxFileCommentLen)); err != nil {
-			cc.Logger.Error("set file info: set comment", "err", err)
-			return failed(err)
-		}
-		w, err := hlFile.InfoForkWriter()
-		if err != nil {
-			cc.Logger.Error("set file info: open info fork writer", "err", err)
-			return failed(err)
-		}
-		_, err = writeBinary(w, hlFile.Ffo.Info)
-		// Close commits buffered writes and completes object-store uploads before any rename.
-		if err = errors.Join(err, w.Close()); err != nil {
-			cc.Logger.Error("set file info: write info fork", "err", err)
-			return failed(err)
-		}
+	if res := saveComment(); res != nil {
+		return res
 	}
 
 	if fileNewName != nil && fullNewFilePath != fullFilePath {
@@ -354,6 +407,11 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if _, err := cc.Server.FS.Stat(filePath); errors.Is(err, os.ErrNotExist) && cc.Server.uploads.active(filePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, fileName))
+	}
+	// As on the original servers, moving an item into the folder it is in changes nothing, and is
+	// no error.
+	if path.Clean(fileNewPath) == path.Dir(path.Clean(filePath)) {
+		return append(res, cc.NewReply(t))
 	}
 	if fi.IsDir() && (fileNewPath == filePath || strings.HasPrefix(fileNewPath, filePath+"/")) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgMoveIntoItselfTemplate, fileName))
@@ -547,8 +605,12 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	if _, err := cc.Server.FS.Stat(fullFilePath); err != nil {
-		cc.Logger.Error("make alias: stat source", "err", err)
-		return cc.NewErrReply(t, cc.errText(ErrMsgAliasNotFoundTemplate, string(fileName)))
+		// As on the original servers, a file whose upload has not finished can have an alias. It
+		// leads to the file once the upload is done.
+		if _, partialErr := cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix); !errors.Is(err, os.ErrNotExist) || partialErr != nil {
+			cc.Logger.Error("make alias: stat source", "err", err)
+			return cc.NewErrReply(t, cc.errText(ErrMsgAliasNotFoundTemplate, string(fileName)))
+		}
 	}
 
 	fullNewFilePath, err := ReadItemPath(cc.FileRoot(), fileNewPath, fileName, cc.TextDecoder())

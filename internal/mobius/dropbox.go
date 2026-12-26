@@ -22,6 +22,21 @@ func isDropBox(name string) bool {
 	return strings.Contains(foldName(name), "drop box")
 }
 
+// listsDropBox reports whether the item at name is a Drop Box that the client sees in a file
+// list without being let into it: a folder with a Drop Box's name, in a folder the client may
+// read.
+func (cc *ClientConn) listsDropBox(name string) bool {
+	name = filepath.Clean(name)
+	if !isDropBox(filepath.Base(name)) {
+		return false
+	}
+	if _, err := cc.ReadFileStore().Stat(filepath.Dir(name)); err != nil {
+		return false
+	}
+	info, err := cc.Server.FS.Stat(name)
+	return err == nil && info.IsDir()
+}
+
 // ReadFileStore applies the client's Drop Box permission to library reads.
 // Uploads deliberately use the original store, since a Drop Box accepts deposits.
 func (cc *ClientConn) ReadFileStore() FileStore {

@@ -19,7 +19,7 @@ func TestHandleSetFileInfoRejectsInvalidRename(t *testing.T) {
 	for _, newName := range []string{
 		"../outside.txt", "sub/../../outside.txt", "/outside.txt",
 		`..\outside.txt`, `sub\..\..\outside.txt`,
-		"", ".", "..", "bad\x00name",
+		".", "..", "bad\x00name",
 	} {
 		for _, isDir := range []bool{false, true} {
 			kind := "file"
@@ -245,15 +245,25 @@ func TestHandleSetFileInfoRenameDestination(t *testing.T) {
 				if tt.denied {
 					assert.Zero(t, store.destinationChecks)
 				}
+				// As on the original servers, someone who may comment but not rename has the
+				// comment set before the rename is refused. Any other failed rename saves nothing.
+				infoFork := filepath.Join(root, ".info_"+oldName)
 				for _, files := range []map[string][]byte{sourceFiles, destinationFiles} {
 					for name, want := range files {
+						if tt.denied && name == infoFork {
+							continue
+						}
 						got, err := os.ReadFile(name)
 						require.NoError(t, err)
 						assert.Equal(t, want, got, "preserve file and metadata: %s", name)
 					}
 				}
-				if tt.isDir {
-					_, err = os.Stat(filepath.Join(root, ".info_"+oldName))
+				if tt.denied {
+					saved, err := os.ReadFile(infoFork)
+					require.NoError(t, err)
+					assert.Contains(t, string(saved), "updated comment")
+				} else if tt.isDir {
+					_, err = os.Stat(infoFork)
 					assert.ErrorIs(t, err, fs.ErrNotExist, "failed rename must not save a comment")
 				}
 				if tt.destination == "empty folder" {

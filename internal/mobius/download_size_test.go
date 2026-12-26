@@ -101,28 +101,23 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		assert.Equal(t, data, sent)
 	})
 
-	t.Run("a resumed preview sends only the remaining data", func(t *testing.T) {
+	// As on the original servers, a preview is sent whole whatever the resume data says.
+	t.Run("a preview ignores resume data", func(t *testing.T) {
 		size, sent := download(t, resume(rsrc2, data4), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))
 		assert.Equal(t, uint32(len(sent)), size)
-		assert.Equal(t, data[4:], sent)
+		assert.Equal(t, data, sent)
 	})
 
-	for _, invalid := range []hotline.ForkOffset{
-		{Fork: hotline.ForkTypeDATA, Offset: 11},
-		{Fork: hotline.ForkTypeMACR, Offset: 5},
-	} {
-		t.Run("offset past end of "+string(invalid.Fork), func(t *testing.T) {
-			req := NewTransaction(hotline.TranDownloadFile, 1,
-				hotline.NewField(hotline.FieldFileName, []byte("a.txt")),
-				hotline.NewField(hotline.FieldFilePath, []byte{0, 0}),
-				resume(invalid),
-			)
-			res := HandleDownloadFile(cc, &req)
-			require.Len(t, res, 1)
-			assert.NotZero(t, res[0].ErrorCode)
-			assert.Equal(t, ErrMsgFileResumeData, string(res[0].Field(hotline.FieldError).Data))
-		})
-	}
+	// As on the original servers, a client that says it has more of a fork than there is gets
+	// none of that fork, and the rest of the file.
+	t.Run("offset past end of DATA", func(t *testing.T) {
+		size, sent := download(t, resume(hotline.ForkOffset{Fork: hotline.ForkTypeDATA, Offset: 9000}))
+		checkDownloadForks(t, size, sent, []byte{}, rsrc)
+	})
+	t.Run("offset past end of MACR", func(t *testing.T) {
+		size, sent := download(t, resume(hotline.ForkOffset{Fork: hotline.ForkTypeMACR, Offset: 9000}))
+		checkDownloadForks(t, size, sent, data, []byte{})
+	})
 }
 
 // Hotline Server 1.9.1 sends a MACR header even when no resource bytes remain.

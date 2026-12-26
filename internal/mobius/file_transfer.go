@@ -564,11 +564,14 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 	// The client sends the file from the offset it was given when it asked to upload, or from the
 	// start if it was given none. Bytes added to a partial file of another size, such as one that a
 	// second upload of the same file has started since, would corrupt it.
-	var offset int64
+	var offset, rsrcOffset int64
 	if fileTransfer.FileResumeData != nil {
 		for _, fork := range fileTransfer.FileResumeData.Forks {
-			if fork.Fork == hotline.ForkTypeDATA {
+			switch fork.Fork {
+			case hotline.ForkTypeDATA:
 				offset = int64(fork.Offset)
+			case hotline.ForkTypeMACR:
+				rsrcOffset = int64(fork.Offset)
 			}
 		}
 	}
@@ -598,7 +601,7 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 	var rForkWriter, iForkWriter = io.Discard, io.Discard
 	var forkClosers []io.Closer
 	if preserveForks {
-		rFork, err := f.rsrcForkWriter()
+		rFork, err := f.rsrcForkWriter(rsrcOffset)
 		if err != nil {
 			return err
 		}
@@ -884,9 +887,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			case hotline.FolderActionNextFile:
 				continue
 			case hotline.FolderActionResumeFile:
-				fileResumeData := hotline.FileResumeData{
-					Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: uint32(incompleteFile.Size())}},
-				}
+				fileResumeData := uploadResumeData(fileStore, itemPath, incompleteFile.Size(), preserveForks)
 				b, err := fileResumeData.MarshalBinary()
 				if err != nil {
 					return err
@@ -903,7 +904,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					return err
 				}
 
-				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks); err != nil {
+				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks, int64(fileResumeData.Forks[1].Offset)); err != nil {
 					return fmt.Errorf("resumed file: %w", err)
 				}
 
@@ -914,12 +915,16 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 
 				rLogger.Info("Starting file transfer", "path", itemPath, "fileNum", i+1, "fileSize", binary.BigEndian.Uint32(fileSize))
 
-				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks); err != nil {
+				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks, 0); err != nil {
 					return err
 				}
 			}
 
-			// Tell client to send next file
+			// Tell client to send next file. As Hotline Server 1.9.1, say nothing after the
+			// last one: the connection closes.
+			if i == fileTransfer.ItemCount()-1 {
+				break
+			}
 			if _, err := rwc.Write(hotline.FolderActionNextFile.Bytes()); err != nil {
 				return err
 			}
@@ -930,9 +935,9 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 }
 
 // receiveFolderFile receives one file of a folder upload, whole or from where its partial file
-// ends, and gives it its final name. A resumed file comes with its information and resource forks
-// in full, because the client is only given an offset for the data fork.
-func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfer, fileStore FileStore, preserveForks bool) error {
+// ends, and gives it its final name. A resumed file comes with its information fork in full, and
+// with its resource fork from rsrcOffset, the offset the client was given for it.
+func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfer, fileStore FileStore, preserveForks bool, rsrcOffset int64) error {
 	hlFile, err := NewFile(fileStore, itemPath, 0)
 	if err != nil {
 		return err
@@ -961,7 +966,7 @@ func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfe
 		}
 		files, info = append(files, iFork), iFork
 
-		rFork, err := hlFile.rsrcForkWriter()
+		rFork, err := hlFile.rsrcForkWriter(rsrcOffset)
 		if err != nil {
 			return errors.Join(err, closeAll())
 		}

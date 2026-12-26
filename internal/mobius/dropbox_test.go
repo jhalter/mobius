@@ -63,7 +63,7 @@ func TestDropBoxReadPermissions(t *testing.T) {
 		{"nested file", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
 		{"preview", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc, hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2})}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
 		{"resume", HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{nested, doc, hotline.NewField(hotline.FieldFileResumeData, resume)}, macText(ErrMsgDownloadDropBoxTemplate, "doc.txt")},
-		{"folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{parent, hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX"))}, macText(ErrMsgDownloadFldrDropBoxTemplate, "Team DROP BOX")},
+		{"folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{parent, hotline.NewField(hotline.FieldFileName, []byte("Team DROP BOX"))}, macText(ErrMsgDownloadFldrDropBoxTemplate, "team drop box")},
 		{"nested folder", HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{box, hotline.NewField(hotline.FieldFileName, []byte("private"))}, macText(ErrMsgDownloadFldrDropBoxTemplate, "private")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

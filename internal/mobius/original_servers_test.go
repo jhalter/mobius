@@ -70,7 +70,7 @@ func TestE2E_UploadAfterInterruptedUpload(t *testing.T) {
 	assert.Equal(t, kept, after, "a refused upload must leave the partial file alone")
 
 	// Resuming still works.
-	reply := requestUpload(c, "part.txt", len(payload), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))
+	reply := requestUpload(c, "part.txt", len(payload), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 1}))
 	ref := refNum(t, reply)
 	var resume hotline.FileResumeData
 	require.NoError(t, resume.UnmarshalBinary(reply.Field(hotline.FieldFileResumeData).Data))
@@ -1039,7 +1039,7 @@ func TestE2E_OriginalErrorTexts(t *testing.T) {
 		{"download a folder", hotline.TranDownloadFldr, []hotline.Field{file("nope")}, "Cannot download because there is no folder named \xd2nope\xd3."},
 		{"download a file as a folder", hotline.TranDownloadFldr, []hotline.Field{file("doc.txt")}, "Cannot download because there is no folder named \xd2doc.txt\xd3."},
 		{"upload over another", hotline.TranUploadFile, []hotline.Field{file("doc.txt"), size}, "Cannot accept upload because there is already a file named \xd2doc.txt\xd3. Try choosing a different name."},
-		{"resume a whole file", hotline.TranUploadFile, []hotline.Field{file("doc.txt"), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2})}, "Cannot resume upload of the file \xd2doc.txt\xd3 because it is already fully transfered."},
+		{"resume a whole file", hotline.TranUploadFile, []hotline.Field{file("doc.txt"), hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 1})}, "Cannot resume upload of the file \xd2doc.txt\xd3 because it is already fully transfered."},
 		{"upload to a missing folder", hotline.TranUploadFile, []hotline.Field{file("x"), in("nope"), size}, "Cannot accept upload of the file \xd2x\xd3 because the specified folder could not be found."},
 		{"upload a folder to a missing folder", hotline.TranUploadFldr, []hotline.Field{file("x"), in("nope"), size, count}, "Cannot accept upload of the folder \xd2x\xd3 because the specified folder could not be found."},
 		{"open an account", hotline.TranGetUser, []hotline.Field{field(hotline.FieldUserLogin, "nope")}, "No account with login \xd2nope\xd3."},

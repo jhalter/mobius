@@ -32,8 +32,19 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	filePath := t.Field(hotline.FieldFilePath).Data
 	resumeData := t.Field(hotline.FieldFileResumeData).Data
 
+	// Optional field for when a client requests file preview
+	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
+	// The value will always be 2
+	// Any other value is an ordinary download, as on the original servers.
+	options := t.Field(hotline.FieldFileTransferOptions).Data
+	if !bytes.Equal(options, []byte{0, 2}) {
+		options = nil
+	}
+
+	// As on the original servers, a preview is sent whole: resume data that comes with it is
+	// not looked at.
 	var resume *hotline.FileResumeData
-	if resumeData != nil {
+	if resumeData != nil && options == nil {
 		resume = &hotline.FileResumeData{}
 		if err := resume.UnmarshalBinary(resumeData); err != nil {
 			cc.Logger.Error("download file: unmarshal resume data", "err", err)
@@ -67,17 +78,15 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgDownloadFile)
 	}
 
-	// Optional field for when a client requests file preview
-	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
-	// The value will always be 2
-	// Any other value is an ordinary download, as on the original servers.
-	options := t.Field(hotline.FieldFileTransferOptions).Data
-	if !bytes.Equal(options, []byte{0, 2}) {
-		options = nil
-	}
 	if options != nil {
 		// A preview sends the data fork alone.
 		xferSize = hlFile.Ffo.DataHeader.DataSize
+
+		// As on the original servers, there is no transfer when there is nothing to send: the
+		// reply has the size alone, and no reference number.
+		if xferSize == 0 {
+			return append(res, cc.NewReply(t, hotline.NewField(hotline.FieldTransferSize, be32(0))))
+		}
 	}
 
 	// Configure the transfer before it is registered: its reference number is claimable as soon
@@ -140,7 +149,8 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	transferSize, err := CalcTotalSize(store, fullFilePath)
 	if errors.Is(err, ErrDropBoxAccess) {
-		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrDropBoxTemplate, folderName))
+		// The original servers write the folder's name in small letters here.
+		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrDropBoxTemplate, asciiLower(folderName)))
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgDownloadFldrNotFoundTemplate, folderName))
@@ -153,6 +163,15 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if err != nil {
 		cc.Logger.Error("download folder: calc item count", "err", err)
 		return cc.NewErrReply(t, ErrMsgDownloadFolder)
+	}
+
+	// As on the original servers, there is no transfer for a folder with nothing in it: the reply
+	// has no reference number.
+	if fieldNumber(itemCount) == 0 {
+		return append(res, cc.NewReply(t,
+			hotline.NewField(hotline.FieldTransferSize, transferSize),
+			hotline.NewField(hotline.FieldFolderItemCount, itemCount),
+		))
 	}
 
 	fileTransfer := cc.NewFileTransfer(FolderDownload, cc.FileRoot(), t.Field(hotline.FieldFileName).Data, t.Field(hotline.FieldFilePath).Data, transferSize)
@@ -261,12 +280,28 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgResumeFolderMissingTemplate, folderName))
 	}
 
-	itemCount, err := t.Field(hotline.FieldFolderItemCount).DecodeInt()
-	if err != nil {
+	// As on Hotline Server 1.9.1, a folder upload that announces no items, or leaves the count
+	// out, makes the folder and is done: the reply has no reference number. The transfer size
+	// may be left out.
+	// A field that is there has to be a number, though.
+	countField := t.Field(hotline.FieldFolderItemCount).Data
+	if countField != nil && len(countField) != 1 && len(countField) != 2 && len(countField) != 4 {
 		return cc.NewErrReply(t, ErrMsgUploadFolder)
 	}
-	if _, err := t.Field(hotline.FieldTransferSize).DecodeUint32(); err != nil {
-		return cc.NewErrReply(t, ErrMsgUploadFolder)
+	if t.Field(hotline.FieldTransferSize).Data != nil {
+		if _, err := t.Field(hotline.FieldTransferSize).DecodeUint32(); err != nil {
+			return cc.NewErrReply(t, ErrMsgUploadFolder)
+		}
+	}
+	itemCount := int(fieldNumber(countField))
+	if itemCount == 0 {
+		if statErr != nil {
+			if err := cc.Server.FS.Mkdir(fullFolderPath, 0777); err != nil {
+				cc.Logger.Error("upload folder: make folder", "err", err)
+				return cc.NewErrReply(t, cc.errText(ErrMsgUploadTemplate, folderName, failureReason(err)))
+			}
+		}
+		return append(res, cc.NewReply(t))
 	}
 
 	fileTransfer := cc.NewFolderUploadTransfer(
@@ -300,7 +335,12 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	fileName := t.Field(hotline.FieldFileName).Data
 	filePath := t.Field(hotline.FieldFilePath).Data
+	// As on Hotline Server 1.9.1, only option 1 asks to resume an upload. With any other value
+	// the request is an ordinary upload.
 	transferOptions := t.Field(hotline.FieldFileTransferOptions).Data
+	if fieldNumber(transferOptions) != 1 {
+		transferOptions = nil
+	}
 	// Resume requests may omit the total size; the resume offset is not a substitute.
 	transferSize := t.Field(hotline.FieldTransferSize).Data
 	if transferSize != nil {
@@ -357,9 +397,7 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if fileInfo, err := cc.Server.FS.Stat(fullFilePath + IncompleteFileSuffix); err != nil {
 			cc.Logger.Info("upload file: no partial file to resume, starting fresh upload", "err", err)
 		} else {
-			resume = &hotline.FileResumeData{
-				Forks: []hotline.ForkOffset{{Fork: hotline.ForkTypeDATA, Offset: uint32(fileInfo.Size())}},
-			}
+			resume = uploadResumeData(cc.Server.FS, fullFilePath, fileInfo.Size(), cc.Server.Config.PreserveResourceForks)
 			b, err := resume.MarshalBinary()
 			if err != nil {
 				cc.Logger.Error("upload file: encode resume data", "err", err)
@@ -422,4 +460,34 @@ func HandleDownloadBanner(cc *ClientConn, t *Transaction) (res []Transaction) {
 func wholeFileSize(f *File) uint32 {
 	size := int64(f.Ffo.DataHeader.DataSize) + f.dataOffset + int64(f.Ffo.ResourceHeader.DataSize) + f.rsrcOffset
 	return clamp32(size)
+}
+
+// uploadResumeData tells a client where to go on with an upload whose partial data fork is
+// dataSize bytes: as Hotline Server 1.9.1 does, for both forks, each with the bytes that are here,
+// so that the client sends only the rest of the resource fork too.
+func uploadResumeData(store FileStore, fullPath string, dataSize int64, preserveForks bool) *hotline.FileResumeData {
+	var rsrcSize int64
+	if preserveForks {
+		if f, err := NewFile(store, fullPath, 0); err == nil {
+			rsrcSize = f.rsrcForkSize()
+		}
+	}
+	return &hotline.FileResumeData{
+		Forks: []hotline.ForkOffset{
+			{Fork: hotline.ForkTypeDATA, Offset: clamp32(dataSize)},
+			{Fork: hotline.ForkTypeMACR, Offset: clamp32(rsrcSize)},
+		},
+	}
+}
+
+// asciiLower returns s with its capital letters A to Z made small. Other bytes, which are in the
+// client's text encoding, stay as they are.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
