@@ -1007,6 +1007,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		return errors.New("authenticated account no longer exists")
 	}
 	c.SetAccount(account)
+	login = account.Login // as the account is kept, whatever case the client wrote
 
 	if sentName := clientLogin.Field(hotline.FieldUserName).Data; sentName != nil {
 		name := sentName
@@ -1034,6 +1035,11 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	c.updateAccessFlags()
 
 	c.awaitingAgreement = len(c.GetUserName()) == 0
+	// A login with a name and an icon is the 1.2.3 client's, which sends no 121 Agreed. With a
+	// name alone the client may still send one, as it must on the original servers.
+	if icon := c.GetIcon(); !c.awaitingAgreement && len(icon) == 2 && (icon[0] != 0 || icon[1] != 0) {
+		c.agreed = true
+	}
 
 	admitted = true
 	if s.Presence != nil {

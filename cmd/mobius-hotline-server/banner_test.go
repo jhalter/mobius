@@ -142,7 +142,8 @@ func TestBannerSessionReloadAndTransfer(t *testing.T) {
 	newClient := newSession()
 	newReply := requestDownload(newClient) // Download before announcement selects lazily.
 	announce(newClient, "GIFf")
-	announce(oldSession, "JPEG")
+	// A session is told of its banner once, 121 Agreed being taken once; it keeps that banner.
+	assert.Equal(t, jpeg, oldSession.Banner().Data)
 
 	// Reload through the API after transfer registration, before opening sockets.
 	require.NoError(t, os.WriteFile(filepath.Join(banners, "two.gif"), []byte("third image"), 0600))

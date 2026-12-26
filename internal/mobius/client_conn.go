@@ -54,6 +54,10 @@ type ClientConn struct {
 
 	// awaitingAgreement is set from the login until the user is present: see arrive.
 	awaitingAgreement bool
+	// agreed is set once the client's 121 Agreed has been taken, or when its login let it in
+	// with a name and an icon as the 1.2.3 client's does. The original servers do not take the
+	// transaction after that.
+	agreed bool
 
 	ClientFileTransferMgr ClientFileTransferMgr
 
@@ -593,8 +597,9 @@ func (cc *ClientConn) disconnect() {
 		cc.Server.FileTransferMgr.RemovePending(cc)
 	}
 
-	// Nobody was told of a user who never arrived.
-	if cc.isPresent() {
+	// Nobody was told of a user who never arrived, nor of a connection whose login was refused:
+	// that one was never given an ID.
+	if cc.ID != 0 && cc.isPresent() {
 		for _, t := range cc.NotifyOthers(NewTransaction(hotline.TranNotifyDeleteUser, 0, hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()))) {
 			cc.Server.Send(t)
 		}
@@ -722,4 +727,18 @@ func (cc *ClientConn) remoteHost() string {
 		return cc.RemoteAddr
 	}
 	return host
+}
+
+// takeAgreement reports whether a 121 Agreed from the client is to be acted on, and notes that
+// one has been. The original servers answer a second one, or one from a client whose login
+// already let it in, with "Unknown transaction type!" and change nothing.
+func (cc *ClientConn) takeAgreement() bool {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
+	if cc.agreed {
+		return false
+	}
+	cc.agreed = true
+	return true
 }

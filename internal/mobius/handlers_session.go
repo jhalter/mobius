@@ -96,6 +96,10 @@ func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 //
 // Fields used in the reply: None
 func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
+	if !cc.takeAgreement() {
+		return cc.NewErrReply(t, ErrMsgUnknownTransaction)
+	}
+
 	sentName := t.Field(hotline.FieldUserName).Data
 	if sentName != nil {
 		if cc.Authorize(hotline.AccessAnyName) {
