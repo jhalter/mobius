@@ -298,7 +298,8 @@ func HandleRejectChatInvite(cc *ClientConn, t *Transaction) (res []Transaction) 
 func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
 	if !ok {
-		return cc.NewErrReply(t, ErrMsgInvalidChatID)
+		// The original servers say of a missing or empty ID what they say of a chat that is gone.
+		return cc.NewErrReply(t, ErrMsgChatClosed)
 	}
 
 	members := cc.Server.ChatMgr.Members(chatID)

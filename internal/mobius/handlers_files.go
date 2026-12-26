@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/jhalter/hotline"
 )
@@ -166,7 +167,9 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 		// Reject conflicts before saving a comment or renaming any forks. An
 		// unchanged name is a no-op, including when accompanying a comment edit.
-		if fullNewFilePath != fullFilePath {
+		// A new name that differs only in case is, where the filesystem ignores case, a name the
+		// item itself already has: nothing else is in the way.
+		if fullNewFilePath != fullFilePath && !sameItem(cc.Server.FS, fullFilePath, fullNewFilePath) {
 			if err := checkFileDestination(cc.Server.FS, path.Dir(fullNewFilePath), decodedNewName); err != nil {
 				if !errors.Is(err, os.ErrExist) {
 					cc.Logger.Error("set file info: check destination", "err", err)
@@ -339,6 +342,10 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if errors.Is(err, os.ErrExist) {
 			return cc.NewErrReply(t, cc.errText(ErrMsgMoveConflictTemplate, fileName))
 		}
+		if errors.Is(err, syscall.ENOTDIR) {
+			// The destination is a file, which is no folder to move anything into.
+			return cc.NewErrReply(t, cc.errText(ErrMsgMoveFolderNotFoundTemplate, fileName))
+		}
 		cc.Logger.Error("move file: check destination", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgMoveTemplate, fileName, failureReason(err)))
 	}
@@ -383,6 +390,20 @@ func checkFileDestination(store FileStore, directory, name string) error {
 	return nil
 }
 
+// sameItem reports whether two paths that differ only in the case of their last name lead to one
+// and the same item, as they do on a filesystem that ignores case.
+func sameItem(store FileStore, a, b string) bool {
+	if path.Dir(a) != path.Dir(b) || !strings.EqualFold(path.Base(a), path.Base(b)) {
+		return false
+	}
+	infoA, err := store.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := store.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
+}
+
 // HandleNewFolder creates a new folder on the server.
 //
 // Access: Create Folder (5)
@@ -412,6 +433,10 @@ func HandleNewFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// TODO: check path and folder Name lengths
 
 	if _, err := cc.Server.FS.Stat(newFolderPath); !os.IsNotExist(err) {
+		if errors.Is(err, syscall.ENOTDIR) {
+			// The path leads through a file, so there is no folder to make this one in.
+			return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderNotFoundTemplate, folderName))
+		}
 		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderConflictTemplate, folderName))
 	}
 

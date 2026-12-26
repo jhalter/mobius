@@ -82,3 +82,104 @@ func TestE2E_SentDownloadIsListedUntilItsConnectionCloses(t *testing.T) {
 	assert.True(t, strings.HasSuffix(text, "Waiting Downloads -------\r\rNone.\r"), "the text ends with one return")
 	assert.False(t, strings.HasSuffix(text, "\r\r"))
 }
+
+// filerights › rename with only the case changed: 1.9.1 renames "Read Me 2" to "READ ME 2".
+// On a filesystem that ignores case Mobius found the new name taken, by the item itself.
+func TestRenameThatOnlyChangesCase(t *testing.T) {
+	for _, isDir := range []bool{false, true} {
+		root := t.TempDir()
+		if isDir {
+			require.NoError(t, os.Mkdir(filepath.Join(root, "Read Me 2"), 0o755))
+		} else {
+			require.NoError(t, os.WriteFile(filepath.Join(root, "Read Me 2"), []byte("text"), 0o644))
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(root, "other"), []byte("other"), 0o644))
+		cc := newRenameTestClient(t, root, "macintosh")
+
+		req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
+			hotline.NewField(hotline.FieldFileName, []byte("Read Me 2")),
+			hotline.NewField(hotline.FieldFileNewName, []byte("READ ME 2")))
+		replies := HandleSetFileInfo(cc, &req)
+		require.Len(t, replies, 1)
+		assert.Zero(t, replies[0].ErrorCode, string(replies[0].Field(hotline.FieldError).Data))
+		var names []string
+		entries, err := os.ReadDir(root)
+		require.NoError(t, err)
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		assert.Equal(t, []string{"READ ME 2", "other"}, names)
+
+		// A name that another item has is still refused, in any case.
+		req = NewTransaction(hotline.TranSetFileInfo, cc.ID,
+			hotline.NewField(hotline.FieldFileName, []byte("READ ME 2")),
+			hotline.NewField(hotline.FieldFileNewName, []byte("other")))
+		replies = HandleSetFileInfo(cc, &req)
+		require.Len(t, replies, 1)
+		assert.NotZero(t, replies[0].ErrorCode)
+	}
+}
+
+// The texts 1.9.1 answers with where Mobius had its own. The suite and step are beside each.
+func TestOriginalWordingOfRefusals(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "Folder A"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "Uploads"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Read Me"), []byte("text"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Picture"), []byte("pict"), 0o644))
+	cc := newRenameTestClient(t, root, "macintosh")
+	cc.Account.Access = hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}
+	cc.ClientFileTransferMgr = NewClientFileTransferMgr()
+	cc.Server.FileTransferMgr = NewMemFileTransferMgr()
+	name := func(id hotline.FieldType, s string) hotline.Field { return hotline.NewField(id, []byte(s)) }
+	at := func(id hotline.FieldType, items ...string) hotline.Field {
+		return hotline.NewField(id, rawFilePath(items...))
+	}
+	size := hotline.NewField(hotline.FieldTransferSize, []byte{0, 0, 0, 1})
+	one := hotline.NewField(hotline.FieldFolderItemCount, []byte{0, 1})
+	resume := hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 1})
+
+	for step, tc := range map[string]struct {
+		handler HandlerFunc
+		kind    hotline.TranType
+		fields  []hotline.Field
+		want    string
+	}{
+		"filemoves › new folder inside a file": {HandleNewFolder, hotline.TranNewFolder,
+			[]hotline.Field{name(hotline.FieldFileName, "x"), at(hotline.FieldFilePath, "Read Me")},
+			"Cannot create folder \xd2x\xd3 because the enclosing folder could not be found."},
+		"filemoves › move into a file": {HandleMoveFile, hotline.TranMoveFile,
+			[]hotline.Field{name(hotline.FieldFileName, "Read Me"), at(hotline.FieldFileNewPath, "Picture")},
+			"Cannot move \xd2Read Me\xd3 because the destination folder could not be found."},
+		"uploads › upload with an empty name": {HandleUploadFile, hotline.TranUploadFile,
+			[]hotline.Field{name(hotline.FieldFileName, ""), size},
+			"Cannot accept upload because there is already a file named \xd2\xd3. Try choosing a different name."},
+		"folderups › upload a folder with an empty name": {HandleUploadFolder, hotline.TranUploadFldr,
+			[]hotline.Field{name(hotline.FieldFileName, ""), one, size},
+			"Cannot accept upload because there is already a folder named \xd2\xd3. Try choosing a different name."},
+		"uploads › resume an upload of a folder": {HandleUploadFile, hotline.TranUploadFile,
+			[]hotline.Field{name(hotline.FieldFileName, "Folder A"), resume},
+			"Cannot resume upload of the file \xd2Folder A\xd3 because it does not exist."},
+		"uploads › upload into a file": {HandleUploadFile, hotline.TranUploadFile,
+			[]hotline.Field{name(hotline.FieldFileName, "new.txt"), at(hotline.FieldFilePath, "Read Me"), size},
+			"Cannot accept upload of the file \xd2new.txt\xd3 because the specified folder could not be found."},
+		"folderups › resume a folder upload onto a file": {HandleUploadFolder, hotline.TranUploadFldr,
+			[]hotline.Field{name(hotline.FieldFileName, "Read Me"), one, size, resume},
+			"Cannot resume upload of the folder \xd2Read Me\xd3 because it does not exist."},
+		"chat › join with no chat ID": {HandleJoinChat, hotline.TranJoinChat, nil,
+			"Cannot join private chat because it has been closed already."},
+		"news2 › delete an article with no path": {HandleDelNewsArt, hotline.TranDelNewsArt,
+			[]hotline.Field{hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 1})},
+			"Cannot delete article because the specified category could not be found."},
+	} {
+		t.Run(step, func(t *testing.T) {
+			before := snapshot(t, root)
+			req := NewTransaction(tc.kind, cc.ID, tc.fields...)
+			replies := tc.handler(cc, &req)
+			require.Len(t, replies, 1)
+			assert.NotZero(t, replies[0].ErrorCode)
+			assert.Equal(t, tc.want, string(replies[0].Field(hotline.FieldError).Data))
+			assert.Equal(t, before, snapshot(t, root), "a refused request changed files")
+		})
+	}
+}

@@ -101,6 +101,7 @@ const (
 	ErrMsgFileUploadConflictTemplate   = "Cannot accept upload because there is already a file named “%s”. Try choosing a different name."
 	ErrMsgFolderUploadConflictTemplate = "Cannot accept upload because there is already a folder named “%s”. Try choosing a different name."
 	ErrMsgResumeFolderMissingTemplate  = "Cannot resume upload of the folder “%s” because it does not exist."
+	ErrMsgResumeFileMissingTemplate    = "Cannot resume upload of the file “%s” because it does not exist."
 	ErrMsgResumeUploadCompleteTemplate = "Cannot resume upload of the file “%s” because it is already fully transfered."
 	ErrMsgUploadTemplate               = "Cannot accept upload of “%s”:\r%s"
 

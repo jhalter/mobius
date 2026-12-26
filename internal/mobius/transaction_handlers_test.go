@@ -29,7 +29,7 @@ func TestHandlers_malformedIDFieldsReturnErrorReply(t *testing.T) {
 			cc:      &ClientConn{ID: 1, Logger: NewTestLogger()},
 			tran: NewTransaction(hotline.TranJoinChat, 1,
 				hotline.NewField(hotline.FieldChatID, []byte{0x01})),
-			wantMsg: ErrMsgInvalidChatID,
+			wantMsg: ErrMsgChatClosed,
 		},
 		{
 			name:    "HandleSendInstantMsg with a 1-byte user ID",

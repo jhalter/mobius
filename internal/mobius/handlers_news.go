@@ -322,6 +322,9 @@ func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("delete news article: decode news path", "err", err)
 		return cc.NewErrReply(t, ErrMsgDeleteArticleCategoryNotFound)
 	}
+	if len(pathStrs) == 0 {
+		return cc.NewErrReply(t, ErrMsgDeleteArticleCategoryNotFound) // no path names no category
+	}
 
 	articleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
 	if err != nil {

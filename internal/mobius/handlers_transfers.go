@@ -181,7 +181,8 @@ func queueErrReply(cc *ClientConn, t *Transaction, err error) []Transaction {
 }
 
 // uploadFolderExists reports whether the folder that an upload is for is there. The file root always
-// is. An error other than its absence is left for the transfer to run into.
+// is. A file of that name is no folder: the original servers answer that the folder could not be
+// found. An error other than its absence is left for the transfer to run into.
 func (cc *ClientConn) uploadFolderExists(fp hotline.FilePath, filePath []byte) bool {
 	if len(fp) == 0 {
 		return true
@@ -190,7 +191,10 @@ func (cc *ClientConn) uploadFolderExists(fp hotline.FilePath, filePath []byte) b
 	if err != nil {
 		return false
 	}
-	_, err = cc.Server.FS.Stat(folder)
+	info, err := cc.Server.FS.Stat(folder)
+	if err == nil {
+		return info.IsDir()
+	}
 	return !errors.Is(err, os.ErrNotExist)
 }
 
@@ -222,6 +226,11 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 	}
 
+	// As in the original server, an empty name counts as one that is taken.
+	if folderName == "" {
+		return cc.NewErrReply(t, cc.errText(ErrMsgFolderUploadConflictTemplate, ""))
+	}
+
 	// Validate the destination now, so the upload-folder check below sees the folder the
 	// transfer will actually write to.
 	fullFolderPath, err := ReadItemPath(cc.FileRoot(), t.Field(hotline.FieldFilePath).Data, t.Field(hotline.FieldFileName).Data, cc.TextDecoder())
@@ -243,11 +252,12 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// As in Hotline Server 1.9.1, a folder is added to only when the client asks to resume it
 	// (option 1), and can be resumed only if it is there.
 	resume := bytes.Equal(t.Field(hotline.FieldFileTransferOptions).Data, []byte{0, 1})
-	_, statErr := cc.Server.FS.Stat(fullFolderPath)
+	existing, statErr := cc.Server.FS.Stat(fullFolderPath)
 	switch {
 	case statErr == nil && !resume:
 		return cc.NewErrReply(t, cc.errText(ErrMsgFolderUploadConflictTemplate, folderName))
-	case statErr != nil && resume:
+	case resume && (statErr != nil || !existing.IsDir()):
+		// A file of that name is not a folder to add to.
 		return cc.NewErrReply(t, cc.errText(ErrMsgResumeFolderMissingTemplate, folderName))
 	}
 
@@ -313,6 +323,10 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 			return cc.NewErrReply(t, cc.errText(ErrMsgUploadRestrictedTemplate, "file", string(fileName)))
 		}
 	}
+	// As in the original server, an empty name counts as one that is taken.
+	if len(fileName) == 0 {
+		return cc.NewErrReply(t, cc.errText(ErrMsgFileUploadConflictTemplate, ""))
+	}
 	fullFilePath, err := ReadItemPath(cc.FileRoot(), filePath, fileName, cc.TextDecoder())
 	if err != nil {
 		cc.Logger.Error("upload file: read path", "err", err)
@@ -322,8 +336,12 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgUploadFolderNotFoundTemplate, "file", string(fileName)))
 	}
 
-	if _, err := cc.Server.FS.Stat(fullFilePath); err == nil {
+	if existing, err := cc.Server.FS.Stat(fullFilePath); err == nil {
 		if transferOptions != nil {
+			if existing.IsDir() {
+				// A folder of that name is no upload of a file to go on with.
+				return cc.NewErrReply(t, cc.errText(ErrMsgResumeFileMissingTemplate, string(fileName)))
+			}
 			return cc.NewErrReply(t, cc.errText(ErrMsgResumeUploadCompleteTemplate, string(fileName)))
 		}
 		return cc.NewErrReply(t, cc.errText(ErrMsgFileUploadConflictTemplate, string(fileName)))
