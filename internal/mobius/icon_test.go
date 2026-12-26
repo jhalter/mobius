@@ -61,9 +61,18 @@ func TestSetIcon(t *testing.T) {
 	cc.SetIcon([]byte{0x00, 0x00, 0x03, 0x04})
 	assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "a 32-bit value keeps its low 16 bits")
 
-	for _, bad := range [][]byte{nil, {}, {0x05}, {0, 0, 6}, {0, 0x80, 0, 2, 0, 5, 'A'}} {
-		cc.SetIcon(bad)
-		assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "length %d is ignored", len(bad))
+	cc.SetIcon(nil)
+	assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "no field keeps the icon")
+
+	cc.SetIcon([]byte{0x05})
+	assert.Equal(t, []byte{0, 0x05}, cc.GetIcon(), "one byte is a number too")
+
+	// As on the original servers, a field of any other size is the number 0. Its bytes are never
+	// stored as they come.
+	for _, odd := range [][]byte{{}, {0, 0, 6}, {0, 0x80, 0, 2, 0, 5, 'A'}} {
+		cc.SetIcon([]byte{0x03, 0x04})
+		cc.SetIcon(odd)
+		assert.Equal(t, []byte{0, 0}, cc.GetIcon(), "length %d", len(odd))
 	}
 
 	field := []byte{0x07, 0x08}

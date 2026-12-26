@@ -129,13 +129,13 @@ func TestDownloadFileOptionsAndFileSize(t *testing.T) {
 			replies := HandleDownloadFile(cc, &req)
 			require.Len(t, replies, 1)
 			require.Zero(t, replies[0].ErrorCode)
-			size := binary.BigEndian.Uint32(replies[0].Field(hotline.FieldTransferSize).Data)
+			size := fieldNumber(replies[0].Field(hotline.FieldTransferSize).Data)
 			if tc.transfer == 3000 {
 				assert.Equal(t, uint32(3000), size)
 			} else {
 				assert.Greater(t, size, tc.transfer, "a flattened file with both forks")
 			}
-			assert.Equal(t, uint32(3500), binary.BigEndian.Uint32(replies[0].Field(hotline.FieldFileSize).Data))
+			assert.Equal(t, uint32(3500), fieldNumber(replies[0].Field(hotline.FieldFileSize).Data))
 		})
 	}
 }

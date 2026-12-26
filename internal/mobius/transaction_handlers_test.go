@@ -24,20 +24,20 @@ func TestHandlers_malformedIDFieldsReturnErrorReply(t *testing.T) {
 		wantMsg string
 	}{
 		{
-			name:    "HandleJoinChat with a 1-byte chat ID",
+			name:    "HandleJoinChat with a 3-byte chat ID",
 			handler: HandleJoinChat,
 			cc:      &ClientConn{ID: 1, Logger: NewTestLogger()},
 			tran: NewTransaction(hotline.TranJoinChat, 1,
-				hotline.NewField(hotline.FieldChatID, []byte{0x01})),
+				hotline.NewField(hotline.FieldChatID, []byte{0, 0, 0x01})),
 			wantMsg: ErrMsgChatClosed,
 		},
 		{
-			name:    "HandleSendInstantMsg with a 1-byte user ID",
+			name:    "HandleSendInstantMsg with a 3-byte user ID",
 			handler: HandleSendInstantMsg,
 			cc: &ClientConn{ID: 1, Logger: NewTestLogger(),
 				Account: &Account{Access: accessWith(hotline.AccessSendPrivMsg)}},
 			tran: NewTransaction(hotline.TranSendInstantMsg, 1,
-				hotline.NewField(hotline.FieldUserID, []byte{0x01})),
+				hotline.NewField(hotline.FieldUserID, []byte{0, 0, 0x01})),
 			wantMsg: ErrMsgMessageNotSent,
 		},
 	}

@@ -768,10 +768,10 @@ func TestHandleInviteNewChat(t *testing.T) {
 					IsReply:  true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldChatID, []byte{0x52, 0xfd, 0xfc, 0x07}),
-						hotline.NewField(hotline.FieldUserName, []byte("UserA")),
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserFlags, []byte{0, 0}),
+						hotline.NewField(hotline.FieldUserName, []byte("UserA")),
 					},
 				},
 			},
@@ -833,10 +833,10 @@ func TestHandleInviteNewChat(t *testing.T) {
 					IsReply:  true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldChatID, []byte{0x52, 0xfd, 0xfc, 0x07}),
-						hotline.NewField(hotline.FieldUserName, []byte("UserA")),
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserIconID, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserFlags, []byte{0, 0}),
+						hotline.NewField(hotline.FieldUserName, []byte("UserA")),
 					},
 				},
 			},

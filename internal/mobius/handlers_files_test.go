@@ -54,13 +54,13 @@ func TestHandleGetFileInfo(t *testing.T) {
 					IsReply:  true,
 					Type:     0,
 					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
+						hotline.NewField(hotline.FieldFileType, []byte("TEXT")),
 						hotline.NewField(hotline.FieldFileTypeString, []byte("Text File")),
 						hotline.NewField(hotline.FieldFileCreatorString, []byte("SimpleText")),
-						hotline.NewField(hotline.FieldFileType, []byte("TEXT")),
+						hotline.NewField(hotline.FieldFileSize, []byte{0x0, 0x17}),
+						hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
 						hotline.NewField(hotline.FieldFileCreateDate, make([]byte, 8)),
 						hotline.NewField(hotline.FieldFileModifyDate, make([]byte, 8)),
-						hotline.NewField(hotline.FieldFileSize, []byte{0x0, 0x0, 0x0, 0x17}),
 					},
 				},
 			},
@@ -111,8 +111,8 @@ func TestHandleGetFileInfo(t *testing.T) {
 			// Clear the file timestamp fields to work around problems running the tests in multiple timezones
 			// TODO: revisit how to test this by mocking the stat calls
 			if len(gotRes) > 0 && gotRes[0].ErrorCode == 0 {
-				gotRes[0].Fields[4].Data = make([]byte, 8)
 				gotRes[0].Fields[5].Data = make([]byte, 8)
+				gotRes[0].Fields[6].Data = make([]byte, 8)
 			}
 
 			if !TranAssertEqual(t, tt.wantRes, gotRes) {

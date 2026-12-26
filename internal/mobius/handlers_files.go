@@ -89,23 +89,28 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		typeString = "Folder Alias"
 	}
 
-	fields := []hotline.Field{
-		hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
+	// The fields are in the order of the original servers, which differs for a file and a folder.
+	fileType := hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.Info.TypeSignature))
+	names := []hotline.Field{
 		hotline.NewField(hotline.FieldFileTypeString, []byte(typeString)),
 		hotline.NewField(hotline.FieldFileCreatorString, []byte(creatorName(&fw.Ffo.Info))),
-		hotline.NewField(hotline.FieldFileType, []byte(fw.Ffo.Info.TypeSignature)),
+	}
+	var fields []hotline.Field
+	if fw.Ffo.Info.TypeSignature != fileTypeFLDR {
+		// Only a file has a size: in two bytes when it fits in them.
+		fields = append(append([]hotline.Field{fileType}, names...), hotline.NewField(hotline.FieldFileSize, beNum(fw.TotalSize())))
+	} else {
+		fields = append(names, fileType)
+	}
+	fields = append(fields,
+		hotline.NewField(hotline.FieldFileName, []byte(encodedName)),
 		hotline.NewField(hotline.FieldFileCreateDate, fw.Ffo.Info.CreateDate[:]),
 		hotline.NewField(hotline.FieldFileModifyDate, fw.Ffo.Info.ModifyDate[:]),
-	}
+	)
 
 	// Include the optional FileComment field if there is a comment.
 	if len(fw.Ffo.Info.Comment) != 0 {
 		fields = append(fields, hotline.NewField(hotline.FieldFileComment, fw.Ffo.Info.Comment))
-	}
-
-	// Include the FileSize field for files.
-	if fw.Ffo.Info.TypeSignature != fileTypeFLDR {
-		fields = append(fields, hotline.NewField(hotline.FieldFileSize, be32(fw.TotalSize())))
 	}
 
 	return append(res, cc.NewReply(t, fields...))

@@ -64,7 +64,7 @@ func HandleGetClientInfoText(cc *ClientConn, t *Transaction) (res []Transaction)
 		return cc.NewErrReply(t, ErrMsgNotAllowedGetClientInfo)
 	}
 
-	clientID, ok := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
+	clientID, ok := userIDFrom(t.Field(hotline.FieldUserID).Data)
 	if !ok {
 		return cc.NewErrReply(t, ErrMsgClientInfoNotFound)
 	}
@@ -211,7 +211,7 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedDisconnectUsers)
 	}
 
-	clientID, _ := hotline.ClientIDFromBytes(t.Field(hotline.FieldUserID).Data)
+	clientID, _ := userIDFrom(t.Field(hotline.FieldUserID).Data)
 	clientConn := cc.Server.ClientMgr.Get(clientID)
 	if clientConn == nil {
 		// As in the original server, a user who is gone already counts as disconnected.

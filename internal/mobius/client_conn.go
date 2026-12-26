@@ -258,20 +258,18 @@ func (cc *ClientConn) GetUserName() []byte {
 	return cc.UserName
 }
 
-// SetIcon sets the client's icon ID from a User Icon ID field. Protocol integers are sent as 16
-// or 32 bits; icon IDs fit in 16 and the user list holds exactly 2 bytes, so a 4-byte value
-// keeps its low 2 bytes. Any other length is ignored and the current icon kept: storing it would
-// let a client write extra bytes, such as a forged admin flag and name, into the user list.
+// SetIcon sets the client's icon ID from a User Icon ID field. The user list holds exactly 2
+// bytes for it, so that is what is stored, whatever the client sent: its bytes are never stored
+// as they come, which would let a client write extra ones, such as a forged admin flag and name,
+// into the user list.
 func (cc *ClientConn) SetIcon(icon []byte) {
-	var id []byte
-	switch len(icon) {
-	case 2:
-		id = bytes.Clone(icon)
-	case 4:
-		id = bytes.Clone(icon[2:])
-	default:
+	// A request without the field keeps the icon. One with the field sets the number in it, read
+	// as the original servers read one: from one, two or four bytes, and 0 from any other size.
+	if icon == nil {
 		return
 	}
+	n := uint16(fieldNumber(icon))
+	id := []byte{byte(n >> 8), byte(n)}
 
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
@@ -516,6 +514,12 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		}
 	}()
 
+	// Hotline Server 1.9.1 takes no notice of a transaction that is marked as a reply.
+	if transaction.IsReply {
+		logger.Debug("Reply ignored", "transaction_type", uint16(transaction.Type))
+		return false
+	}
+
 	if handler, ok := cc.Server.handlers[transaction.Type]; ok {
 		if transaction.Type != hotline.TranKeepAlive {
 			logger.Info(operation)
@@ -539,11 +543,8 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		handled = true
 	} else {
 		logger.Warn("Request rejected", "outcome", "unsupported_transaction", "transaction_type", uint16(transaction.Type))
-		// A reply is not a request, so it gets no answer.
-		if !transaction.IsReply {
-			for _, t := range cc.NewErrReply(&transaction, ErrMsgUnknownTransaction) {
-				cc.Server.Send(t)
-			}
+		for _, t := range cc.NewErrReply(&transaction, ErrMsgUnknownTransaction) {
+			cc.Server.Send(t)
 		}
 	}
 

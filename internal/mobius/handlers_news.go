@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,9 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgPostNews)
 	}
 
+	// As on Hotline Server 1.9.1, the poster has the reply before the post comes back to them.
+	res = append(res, cc.NewReply(t))
+
 	// Notify clients of the new post, skipping those not allowed to read the message board.
 	for _, c := range cc.Server.presentClients() {
 		if c.Authorize(hotline.AccessNewsReadArt) {
@@ -55,7 +59,7 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 	}
 
-	return append(res, cc.NewReply(t))
+	return res
 }
 
 // HandleGetNewsCatNameList gets the list of category names at the specified news path.
@@ -249,19 +253,25 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgArticleNotFound)
 	}
 
-	var fields []hotline.Field
+	// The fields are in the order of Hotline Server 1.9.1, the article numbers in two bytes when
+	// they fit.
+	link := func(id hotline.FieldType, article [4]byte) hotline.Field {
+		return hotline.NewField(id, beNum(binary.BigEndian.Uint32(article[:])))
+	}
+	fields := []hotline.Field{
+		hotline.NewField(hotline.FieldNewsArtData, []byte(art.Data)),
+		link(hotline.FieldNewsArtPrevArt, art.PrevArt),
+		link(hotline.FieldNewsArtNextArt, art.NextArt),
+		link(hotline.FieldNewsArtParentArt, art.ParentArt),
+		link(hotline.FieldNewsArt1stChildArt, art.FirstChildArt),
+	}
 	if art.Title != "" { // the original servers leave an empty title out
 		fields = append(fields, hotline.NewField(hotline.FieldNewsArtTitle, []byte(art.Title)))
 	}
 	res = append(res, cc.NewReply(t, append(fields,
 		hotline.NewField(hotline.FieldNewsArtPoster, []byte(art.Poster)),
-		hotline.NewField(hotline.FieldNewsArtDate, art.Date[:]),
-		hotline.NewField(hotline.FieldNewsArtPrevArt, art.PrevArt[:]),
-		hotline.NewField(hotline.FieldNewsArtNextArt, art.NextArt[:]),
-		hotline.NewField(hotline.FieldNewsArtParentArt, art.ParentArt[:]),
-		hotline.NewField(hotline.FieldNewsArt1stChildArt, art.FirstChildArt[:]),
 		hotline.NewField(hotline.FieldNewsArtDataFlav, []byte("text/plain")),
-		hotline.NewField(hotline.FieldNewsArtData, []byte(art.Data)),
+		hotline.NewField(hotline.FieldNewsArtDate, art.Date[:]),
 	)...))
 	return res
 }

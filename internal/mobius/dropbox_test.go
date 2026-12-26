@@ -112,7 +112,7 @@ func TestDropBoxParentAndUploads(t *testing.T) {
 	reply = HandleDownloadFolder(cc, &folder)
 	require.Zero(t, reply[0].ErrorCode)
 	require.Equal(t, []byte{0, 1}, reply[0].Field(hotline.FieldFolderItemCount).Data)
-	require.Equal(t, []byte{0, 0, 0, 2}, reply[0].Field(hotline.FieldTransferSize).Data)
+	require.Equal(t, []byte{0, 2}, reply[0].Field(hotline.FieldTransferSize).Data)
 
 	dest := hotline.NewField(hotline.FieldFilePath, encodeFilePath("Public/Team DROP BOX"))
 	name := hotline.NewField(hotline.FieldFileName, []byte("deposit"))

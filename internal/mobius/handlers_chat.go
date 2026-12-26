@@ -77,7 +77,7 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// An empty field is public chat too, as on the original servers.
 	if chatID := t.Field(hotline.FieldChatID).Data; len(chatID) > 0 {
 		var ok bool
-		if privChatID, ok = hotline.ChatIDFromBytes(chatID); !ok {
+		if privChatID, ok = chatIDFrom(chatID); !ok {
 			return cc.NewErrReply(t, ErrMsgInvalidChatID)
 		}
 	}
@@ -87,11 +87,12 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 			if !c.Authorize(hotline.AccessReadChat) {
 				continue
 			}
+			// Hotline Server 1.9.1 writes the line before the chat ID.
 			res = append(res, NewTransaction(
 				hotline.TranChatMsg,
 				c.ID,
-				hotline.NewField(hotline.FieldChatID, privChatID.Bytes()),
 				hotline.NewField(hotline.FieldData, formattedMsg),
+				hotline.NewField(hotline.FieldChatID, privChatID.Bytes()),
 			))
 		}
 		return res
@@ -131,7 +132,7 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 	found := false
 	for _, f := range t.Fields {
 		if f.Type == hotline.FieldUserID {
-			targetID, found = hotline.ClientIDFromBytes(f.Data)
+			targetID, found = userIDFrom(f.Data)
 		}
 	}
 	if !found {
@@ -210,6 +211,20 @@ func fieldNumber(data []byte) uint32 {
 	return 0
 }
 
+// userIDFrom reads a user ID a client sent in one, two or four bytes, as the original servers do.
+// It is not ok for a field of another size, or a number no user ID can be.
+func userIDFrom(data []byte) (id hotline.ClientID, ok bool) {
+	if n := fieldNumber(data); (len(data) == 1 || len(data) == 2 || len(data) == 4) && n <= 0xFFFF {
+		return hotline.ClientID(n), true
+	}
+	return 0, false
+}
+
+// chatIDFrom reads a chat ID a client sent in one, two or four bytes.
+func chatIDFrom(data []byte) (id hotline.ChatID, ok bool) {
+	return hotline.ChatID(fieldNumber(data)), len(data) == 1 || len(data) == 2 || len(data) == 4
+}
+
 // answerFrom returns the one message that tells cc how the other user takes a private message or
 // an invitation to a chat: the other's automatic response if they have one, otherwise, if they
 // refuse it, that they do. As on the original servers, a user who refuses private messages
@@ -245,7 +260,7 @@ func (cc *ClientConn) inviteToChat(t *Transaction, chatID hotline.ChatID) (res [
 		if f.Type != hotline.FieldUserID {
 			continue
 		}
-		targetID, ok := hotline.ClientIDFromBytes(f.Data)
+		targetID, ok := userIDFrom(f.Data)
 		if !ok {
 			continue
 		}
@@ -292,10 +307,10 @@ func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.inviteToChat(t, newChatID),
 		cc.NewReply(t,
 			hotline.NewField(hotline.FieldChatID, newChatID.Bytes()),
-			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
+			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 		),
 	)
 }
@@ -314,7 +329,7 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Nobody is invited to a chat that is not there, which includes one that closed when its last
 	// member left.
-	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
+	chatID, ok := chatIDFrom(t.Field(hotline.FieldChatID).Data)
 	if !ok || len(cc.Server.ChatMgr.Members(chatID)) == 0 {
 		return nil
 	}
@@ -329,7 +344,7 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 //
 // Reply is not expected.
 func HandleRejectChatInvite(cc *ClientConn, t *Transaction) (res []Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
+	chatID, ok := chatIDFrom(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		cc.Logger.Error("reject chat invite: invalid chat ID")
 		return res
@@ -361,7 +376,7 @@ func HandleRejectChatInvite(cc *ClientConn, t *Transaction) (res []Transaction) 
 //   - 115 Chat subject         Current chat room subject
 //   - 300 User name with info  Repeated - User information for each chat member
 func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
+	chatID, ok := chatIDFrom(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		// The original servers say of a missing or empty ID what they say of a chat that is gone.
 		return cc.NewErrReply(t, ErrMsgChatClosed)
@@ -421,7 +436,7 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 //
 // Reply is not expected.
 func HandleLeaveChat(cc *ClientConn, t *Transaction) (res []Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
+	chatID, ok := chatIDFrom(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		cc.Logger.Error("leave chat: invalid chat ID")
 		return res
@@ -460,7 +475,7 @@ func chatLeftNotices(chatID hotline.ChatID, leaver hotline.ClientID, members []*
 //
 // Reply is not expected.
 func HandleSetChatSubject(cc *ClientConn, t *Transaction) (res []Transaction) {
-	chatID, ok := hotline.ChatIDFromBytes(t.Field(hotline.FieldChatID).Data)
+	chatID, ok := chatIDFrom(t.Field(hotline.FieldChatID).Data)
 	if !ok {
 		cc.Logger.Error("set chat subject: invalid chat ID")
 		return res

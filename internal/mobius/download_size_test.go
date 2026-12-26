@@ -2,7 +2,6 @@ package mobius
 
 import (
 	"bytes"
-	"encoding/binary"
 	"io/fs"
 	"log/slog"
 	"math"
@@ -57,7 +56,7 @@ func TestDownloadTransferSizeCountsWhatIsSent(t *testing.T) {
 		res := HandleDownloadFile(cc, &req)
 		require.Len(t, res, 1)
 		require.Zero(t, res[0].ErrorCode, string(res[0].Field(hotline.FieldError).Data))
-		size = binary.BigEndian.Uint32(res[0].Field(hotline.FieldTransferSize).Data)
+		size = fieldNumber(res[0].Field(hotline.FieldTransferSize).Data)
 
 		var refNum FileTransferID
 		copy(refNum[:], res[0].Field(hotline.FieldRefNum).Data)
@@ -303,7 +302,7 @@ func TestQueuedPreviewStopsWhenItsDataForkChanged(t *testing.T) {
 	res := HandleDownloadFile(cc, &req)
 	require.Len(t, res, 1)
 	require.Zero(t, res[0].ErrorCode)
-	assert.Equal(t, uint32(6), binary.BigEndian.Uint32(res[0].Field(hotline.FieldTransferSize).Data))
+	assert.Equal(t, uint32(6), fieldNumber(res[0].Field(hotline.FieldTransferSize).Data))
 	var refNum FileTransferID
 	copy(refNum[:], res[0].Field(hotline.FieldRefNum).Data)
 	ft, err := cc.Server.FileTransferMgr.Claim(refNum)

@@ -566,15 +566,15 @@ func TestHandleGetNewsArtData(t *testing.T) {
 				{
 					IsReply: true,
 					Fields: []hotline.Field{
+						hotline.NewField(hotline.FieldNewsArtData, []byte("article data")),
+						hotline.NewField(hotline.FieldNewsArtPrevArt, []byte{0, 1}),
+						hotline.NewField(hotline.FieldNewsArtNextArt, []byte{0, 2}),
+						hotline.NewField(hotline.FieldNewsArtParentArt, []byte{0, 3}),
+						hotline.NewField(hotline.FieldNewsArt1stChildArt, []byte{0, 4}),
 						hotline.NewField(hotline.FieldNewsArtTitle, []byte("title")),
 						hotline.NewField(hotline.FieldNewsArtPoster, []byte("poster")),
-						hotline.NewField(hotline.FieldNewsArtDate, []byte{0, 0, 0, 0, 0, 0, 0, 0}),
-						hotline.NewField(hotline.FieldNewsArtPrevArt, []byte{0, 0, 0, 1}),
-						hotline.NewField(hotline.FieldNewsArtNextArt, []byte{0, 0, 0, 2}),
-						hotline.NewField(hotline.FieldNewsArtParentArt, []byte{0, 0, 0, 3}),
-						hotline.NewField(hotline.FieldNewsArt1stChildArt, []byte{0, 0, 0, 4}),
 						hotline.NewField(hotline.FieldNewsArtDataFlav, []byte("text/plain")),
-						hotline.NewField(hotline.FieldNewsArtData, []byte("article data")),
+						hotline.NewField(hotline.FieldNewsArtDate, []byte{0, 0, 0, 0, 0, 0, 0, 0}),
 					},
 				},
 			},
@@ -1191,7 +1191,7 @@ func TestHandleTranOldPostNews_NotifiesOnlyReaders(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []hotline.ClientID{reader.ID}, notified)
-	assert.Equal(t, true, res[len(res)-1].IsReply)
+	assert.True(t, res[0].IsReply, "the reply comes before the post is sent round")
 }
 
 // encodeTestNewsPath builds a news path field value: a 2-byte count, then each part as two

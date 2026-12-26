@@ -357,6 +357,8 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		if err := f.Ffo.Info.UnmarshalBinary(infoFork); err != nil {
 			f.infoErr = fmt.Errorf("read information fork: %w", err)
 		}
+		// The original servers send platform flags of 0 with every file, whatever its uploader sent.
+		f.Ffo.Info.PlatformFlags = 0
 	}
 	// A damaged info fork counts as none too. The file itself is fine.
 	if len(infoFork) == 0 || f.infoErr != nil {
@@ -364,8 +366,8 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 			Platform:         hotline.PlatformAMAC, // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
 			TypeSignature:    ft.TypeCode,
 			CreatorSignature: ft.CreatorCode,
-			PlatformFlags:    0x00000100, // TODO: What is this?
-			CreateDate:       mTime,      // some filesystems don't support createTime
+			PlatformFlags:    0,     // as the original servers send it
+			CreateDate:       mTime, // some filesystems don't support createTime
 			ModifyDate:       mTime,
 			Name:             []byte(f.Name),
 			Comment:          []byte{},

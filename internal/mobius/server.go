@@ -887,7 +887,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	// cleared once the login transaction has been read.
 	setReadTimeout(rwc, s.loginTimeoutOrDefault())
 
-	if err := hotline.AcceptHandshake(rwc); err != nil {
+	if err := acceptHandshake(rwc); err != nil {
 		return fmt.Errorf("perform handshake: %w", err)
 	}
 	log.handshakeOK = true
@@ -908,7 +908,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	reader := &transactionReader{Reader: rwc}
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 4096), maxRequestSize)
-	scanner.Split(hotline.TransactionScanner)
+	scanner.Split(requestScanner)
 
 	if !scanner.Scan() {
 		if err := reader.scanError(scanner); err != nil {
@@ -1073,7 +1073,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	if c.Authorize(hotline.AccessNoAgreement) {
 		// If client version is nil, then the client uses the 1.2.3 login behavior
 		if c.Version != nil {
-			c.Send(NewTransaction(hotline.TranShowAgreement, c.ID, hotline.NewField(hotline.FieldNoServerAgreement, []byte{1})))
+			c.Send(NewTransaction(hotline.TranShowAgreement, c.ID, hotline.NewField(hotline.FieldNoServerAgreement, []byte{0, 1})))
 		}
 	} else {
 		// Prefer a snapshot read: the Agreement is shared across all connections, so the stateful

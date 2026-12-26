@@ -34,11 +34,11 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Optional field for when a client requests file preview
 	// Used only for TEXT, JPEG, GIFF, BMP or PICT files
-	// The value will always be 2
+	// The value will always be 2, in one, two or four bytes.
 	// Any other value is an ordinary download, as on the original servers.
-	options := t.Field(hotline.FieldFileTransferOptions).Data
-	if !bytes.Equal(options, []byte{0, 2}) {
-		options = nil
+	var options []byte
+	if fieldNumber(t.Field(hotline.FieldFileTransferOptions).Data) == 2 {
+		options = []byte{0, 2}
 	}
 
 	// As on the original servers, a preview is sent whole: resume data that comes with it is
@@ -85,7 +85,7 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		// As on the original servers, there is no transfer when there is nothing to send: the
 		// reply has the size alone, and no reference number.
 		if xferSize == 0 {
-			return append(res, cc.NewReply(t, hotline.NewField(hotline.FieldTransferSize, be32(0))))
+			return append(res, cc.NewReply(t, hotline.NewField(hotline.FieldTransferSize, beNum(0))))
 		}
 	}
 
@@ -108,11 +108,12 @@ func HandleDownloadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return queueErrReply(cc, t, err)
 	}
 
+	// The fields are in the order of Hotline Server 1.9.1, the sizes in two bytes when they fit.
 	res = append(res, cc.NewReply(t,
+		hotline.NewField(hotline.FieldTransferSize, beNum(xferSize)),
+		hotline.NewField(hotline.FieldFileSize, beNum(wholeFileSize(hlFile))),
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
 		NewWaitingCountField(waiting),
-		hotline.NewField(hotline.FieldTransferSize, be32(xferSize)),
-		hotline.NewField(hotline.FieldFileSize, be32(wholeFileSize(hlFile))),
 	))
 
 	return res
@@ -169,7 +170,7 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// has no reference number.
 	if fieldNumber(itemCount) == 0 {
 		return append(res, cc.NewReply(t,
-			hotline.NewField(hotline.FieldTransferSize, transferSize),
+			hotline.NewField(hotline.FieldTransferSize, beNum(fieldNumber(transferSize))),
 			hotline.NewField(hotline.FieldFolderItemCount, itemCount),
 		))
 	}
@@ -182,9 +183,9 @@ func HandleDownloadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	res = append(res, cc.NewReply(t,
-		hotline.NewField(hotline.FieldRefNum, fileTransfer.RefNum[:]),
-		hotline.NewField(hotline.FieldTransferSize, transferSize),
+		hotline.NewField(hotline.FieldTransferSize, beNum(fieldNumber(transferSize))),
 		hotline.NewField(hotline.FieldFolderItemCount, itemCount),
+		hotline.NewField(hotline.FieldRefNum, fileTransfer.RefNum[:]),
 		NewWaitingCountField(waiting),
 	))
 	return res
@@ -417,8 +418,8 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		ft.FileResumeData = resume
 	})
 
-	reply := cc.NewReply(t, hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]))
-	reply.Fields = append(reply.Fields, resumeField...)
+	// Hotline Server 1.9.1 sends the resume data before the reference number.
+	reply := cc.NewReply(t, append(resumeField, hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]))...)
 
 	return append(res, reply)
 }

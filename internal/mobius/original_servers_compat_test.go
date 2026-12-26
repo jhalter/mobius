@@ -1,7 +1,9 @@
 package mobius
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -75,7 +77,7 @@ func TestE2E_SentDownloadIsListedUntilItsConnectionCloses(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 	_, err = conn.Write(htxfHeader([4]byte(reply.Field(hotline.FieldRefNum).Data), 0))
 	require.NoError(t, err)
-	size := binary.BigEndian.Uint32(reply.Field(hotline.FieldTransferSize).Data)
+	size := fieldNumber(reply.Field(hotline.FieldTransferSize).Data)
 	_, err = io.ReadFull(conn, make([]byte, size)) // the whole file has arrived
 	require.NoError(t, err)
 
@@ -247,7 +249,7 @@ func TestInfoOfPartialUploadCountsBothForks(t *testing.T) {
 	replies := HandleGetFileInfo(cc, &req)
 	require.Len(t, replies, 1)
 	require.Zero(t, replies[0].ErrorCode, string(replies[0].Field(hotline.FieldError).Data))
-	assert.Equal(t, []byte{0, 0, 0x04, 0x7b}, replies[0].Field(hotline.FieldFileSize).Data, "847 + 300 bytes")
+	assert.Equal(t, []byte{0x04, 0x7b}, replies[0].Field(hotline.FieldFileSize).Data, "847 + 300 bytes")
 }
 
 // has reports whether t carries a field of the given type, empty or not.
@@ -903,7 +905,7 @@ func TestAliasIsDescribedAsItsOriginal(t *testing.T) {
 	assert.Equal(t, string(original.Field(hotline.FieldFileTypeString).Data)+" (alias)", string(alias.Field(hotline.FieldFileTypeString).Data))
 	assert.Equal(t, original.Field(hotline.FieldFileType).Data, alias.Field(hotline.FieldFileType).Data)
 	assert.Equal(t, original.Field(hotline.FieldFileCreatorString).Data, alias.Field(hotline.FieldFileCreatorString).Data)
-	assert.Equal(t, be32(14), alias.Field(hotline.FieldFileSize).Data, "both forks of the original")
+	assert.Equal(t, beNum(14), alias.Field(hotline.FieldFileSize).Data, "both forks of the original")
 
 	folder := one(t, HandleGetFileInfo(cc, fileReq(cc, hotline.TranGetFileInfo, "New", "Folder")))
 	assert.Equal(t, "Folder Alias", string(folder.Field(hotline.FieldFileTypeString).Data))
@@ -1025,7 +1027,7 @@ func TestDownloadOfNothingHasNoReference(t *testing.T) {
 
 	preview := one(t, HandleDownloadFile(cc, fileReq(cc, hotline.TranDownloadFile, "", "empty.txt", hotline.NewField(hotline.FieldFileTransferOptions, []byte{0, 2}))))
 	require.Len(t, preview.Fields, 1)
-	assert.Equal(t, be32(0), preview.Field(hotline.FieldTransferSize).Data)
+	assert.Equal(t, beNum(0), preview.Field(hotline.FieldTransferSize).Data)
 
 	folder := one(t, HandleDownloadFolder(cc, fileReq(cc, hotline.TranDownloadFldr, "", "Empty")))
 	assert.Nil(t, folder.Field(hotline.FieldRefNum).Data)
@@ -1125,4 +1127,220 @@ func TestE2E_FolderTransferForAFileDownload(t *testing.T) {
 	got, err := io.ReadAll(conn)
 	require.NoError(t, err, "the server closes the connection")
 	assert.Empty(t, got)
+}
+
+// rawSession opens a session without the client library, so that a test can write what a client
+// would not: it shakes hands and logs in as the administrator, and returns the connection with a
+// function that reads the next transaction the server sends.
+func rawSession(t *testing.T, addr string) (net.Conn, func() (hotline.Transaction, error)) {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+
+	_, err = conn.Write([]byte("TRTPHOTL\x00\x01\x00\x02"))
+	require.NoError(t, err)
+	answer := make([]byte, 8)
+	_, err = io.ReadFull(conn, answer)
+	require.NoError(t, err)
+	require.Equal(t, []byte("TRTP\x00\x00\x00\x00"), answer)
+
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
+	scanner.Split(hotline.TransactionScanner)
+	next := func() (hotline.Transaction, error) {
+		var tran hotline.Transaction
+		if !scanner.Scan() {
+			return tran, cmp.Or(scanner.Err(), io.EOF)
+		}
+		return tran, tran.UnmarshalBinary(bytes.Clone(scanner.Bytes()))
+	}
+
+	login := hotline.NewTransaction(hotline.TranLogin,
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(e2eAdminLogin))),
+		hotline.NewField(hotline.FieldUserPassword, hotline.Obfuscate([]byte(e2eAdminPass))),
+		hotline.NewField(hotline.FieldUserName, []byte("raw")),
+		hotline.NewField(hotline.FieldUserIconID, []byte{0, e2eIcon}),
+	)
+	login.ID = 1
+	b, err := login.MarshalBinary()
+	require.NoError(t, err)
+	_, err = conn.Write(b)
+	require.NoError(t, err)
+	for {
+		tran, err := next()
+		require.NoError(t, err)
+		if tran.IsReply && tran.ID == login.ID {
+			require.Zero(t, tran.ErrorCode)
+			return conn, next
+		}
+	}
+}
+
+// As Hotline Server 1.9.1 does, the server answers a handshake for TRTP that it does not go on
+// with with error code 1 and hangs up, and says nothing to another protocol.
+func TestE2E_HandshakeAnswers(t *testing.T) {
+	s := startE2EServer(t)
+	for handshake, want := range map[string]string{
+		"TRTPHOTL\x00\x01\x00\x02": "TRTP\x00\x00\x00\x00",
+		"TRTPHOTL\x00\x01\x00\x03": "TRTP\x00\x00\x00\x00",
+		"TRTPABCD\x00\x01\x00\x02": "TRTP\x00\x00\x00\x01",
+		"TRTPHOTL\x00\x02\x00\x02": "TRTP\x00\x00\x00\x01",
+		"TRTPHOTL\x00\x00\x00\x02": "TRTP\x00\x00\x00\x01",
+		"TRTPHOTL\x00\x01\x00\x01": "TRTP\x00\x00\x00\x01",
+		"XXXXHOTL\x00\x01\x00\x02": "",
+	} {
+		conn, err := net.Dial("tcp", s.addr)
+		require.NoError(t, err)
+		require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+		_, err = conn.Write([]byte(handshake))
+		require.NoError(t, err)
+		answer := make([]byte, len(want))
+		_, err = io.ReadFull(conn, answer)
+		require.NoError(t, err, "%q", handshake)
+		assert.Equal(t, want, string(answer), "%q", handshake)
+		if !strings.HasSuffix(want, "\x00") || want == "" {
+			_, err = conn.Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF, "%q: hung up on", handshake)
+		}
+		_ = conn.Close()
+	}
+}
+
+// A transaction marked as a reply is not a request: nothing is done and nothing is answered,
+// whatever the value of the flag.
+func TestE2E_ReplyFlagOnARequestIsIgnored(t *testing.T) {
+	s := startE2EServer(t)
+	conn, next := rawSession(t, s.addr)
+
+	for _, flag := range []byte{1, 2} {
+		marked := hotline.NewTransaction(hotline.TranGetUserNameList)
+		marked.ID = 1000 + uint32(flag)
+		b, err := marked.MarshalBinary()
+		require.NoError(t, err)
+		b[1] = flag
+		plain := hotline.NewTransaction(hotline.TranGetUserNameList)
+		plain.ID = 2000 + uint32(flag)
+		p, err := plain.MarshalBinary()
+		require.NoError(t, err)
+		_, err = conn.Write(append(b, p...))
+		require.NoError(t, err)
+		for {
+			tran, err := next()
+			require.NoError(t, err)
+			require.NotEqual(t, marked.ID, tran.ID, "flag %d", flag)
+			if tran.IsReply && tran.ID == plain.ID {
+				break
+			}
+		}
+	}
+}
+
+// A header that announces more than the server takes is hung up on at once, without waiting for
+// a body that may never come.
+func TestE2E_OversizeHeaderIsHungUpOn(t *testing.T) {
+	s := startE2EServer(t)
+	conn, next := rawSession(t, s.addr)
+
+	header := make([]byte, 20)
+	binary.BigEndian.PutUint16(header[2:], uint16(hotline.TranChatSend))
+	binary.BigEndian.PutUint32(header[4:], 99)
+	binary.BigEndian.PutUint32(header[12:], 1<<20)
+	binary.BigEndian.PutUint32(header[16:], 1<<20)
+	_, err := conn.Write(header)
+	require.NoError(t, err)
+	require.NoError(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
+	for {
+		if _, err := next(); err != nil {
+			assert.ErrorIs(t, err, io.EOF)
+			return
+		}
+	}
+}
+
+// When a field comes twice in a request the last one counts.
+func TestLastOfTwoFieldsCounts(t *testing.T) {
+	req := NewTransaction(hotline.TranChatSend, 1,
+		hotline.NewField(hotline.FieldData, []byte("first")), hotline.NewField(hotline.FieldData, []byte("last")))
+	assert.Equal(t, "last", string(req.Field(hotline.FieldData).Data))
+	assert.Empty(t, req.Field(hotline.FieldChatID).Data)
+}
+
+// What the server sends unasked has its fields in the order of Hotline Server 1.9.1, however the
+// handler listed them. A reply is left as it is.
+func TestNoticeFieldsAreWrittenInTheOriginalOrder(t *testing.T) {
+	order := func(tran Transaction) (ids []hotline.FieldType) {
+		b, err := tran.MarshalBinary()
+		require.NoError(t, err)
+		var back hotline.Transaction
+		require.NoError(t, back.UnmarshalBinary(b))
+		for _, f := range back.Fields {
+			ids = append(ids, f.Type)
+		}
+		return ids
+	}
+	f := func(id hotline.FieldType) hotline.Field { return hotline.NewField(id, []byte{0, 1}) }
+
+	assert.Equal(t, []hotline.FieldType{103, 104, 112, 102}, order(NewTransaction(hotline.TranNotifyChangeUser, 1, f(102), f(103), f(104), f(112))))
+	assert.Equal(t, []hotline.FieldType{103, 102, 113, 101}, order(NewTransaction(hotline.TranServerMsg, 1, f(101), f(102), f(103), f(113))))
+	// With a field 1.9.1 has no one place for, the handler's order stands.
+	assert.Equal(t, []hotline.FieldType{101, 109}, order(NewTransaction(hotline.TranServerMsg, 1, f(101), f(109))))
+	assert.Equal(t, []hotline.FieldType{109, 101}, order(NewTransaction(hotline.TranServerMsg, 1, f(109), f(101))))
+	assert.Equal(t, []hotline.FieldType{114, 101}, order(NewTransaction(hotline.TranChatMsg, 1, f(114), f(101))))
+	assert.Equal(t, []hotline.FieldType{114, 103, 102}, order(NewTransaction(hotline.TranInviteToChat, 1, f(114), f(102), f(103))))
+	assert.Equal(t, []hotline.FieldType{114, 103, 104, 112, 102}, order(NewTransaction(hotline.TranNotifyChatChangeUser, 1, f(114), f(102), f(103), f(104), f(112))))
+
+	reply := NewTransaction(hotline.TranServerMsg, 1, f(101), f(103))
+	reply.IsReply = true
+	assert.Equal(t, []hotline.FieldType{101, 103}, order(reply))
+}
+
+// Sizes and article numbers go out in two bytes when they fit, as the original servers send them.
+func TestNumbersAreWrittenInTwoBytesWhenTheyFit(t *testing.T) {
+	assert.Equal(t, []byte{0, 0}, beNum(0))
+	assert.Equal(t, []byte{0xFF, 0xFF}, beNum(0xFFFF))
+	assert.Equal(t, []byte{0, 1, 0, 0}, beNum(0x10000))
+}
+
+// A preview is asked for by the number 2, in a field of any width, and gets the data fork's size.
+func TestPreviewOptionInAnyWidth(t *testing.T) {
+	cc := fieldValidationClient(t)
+	require.NoError(t, os.WriteFile(filepath.Join(cc.FileRoot(), "seven.txt"), []byte("1234567"), 0o644))
+
+	for _, option := range [][]byte{{2}, {0, 2}, {0, 0, 0, 2}} {
+		reply := one(t, HandleDownloadFile(cc, fileReq(cc, hotline.TranDownloadFile, "", "seven.txt", hotline.NewField(hotline.FieldFileTransferOptions, option))))
+		assert.Equal(t, uint32(7), fieldNumber(reply.Field(hotline.FieldTransferSize).Data), "% x", option)
+	}
+	for _, option := range [][]byte{{1}, {0, 0, 2}, {}} {
+		reply := one(t, HandleDownloadFile(cc, fileReq(cc, hotline.TranDownloadFile, "", "seven.txt", hotline.NewField(hotline.FieldFileTransferOptions, option))))
+		assert.Greater(t, fieldNumber(reply.Field(hotline.FieldTransferSize).Data), uint32(7), "% x is the whole file", option)
+	}
+}
+
+// Every file goes out with platform flags of 0, whatever the information fork its uploader
+// sent has in them.
+func TestPlatformFlagsAreSentAsZero(t *testing.T) {
+	cc := fieldValidationClient(t)
+	root := cc.FileRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "flagged.txt"), []byte("text"), 0o644))
+	info := hotline.InfoFork{
+		Platform:         hotline.PlatformAMAC,
+		TypeSignature:    "TEXT",
+		CreatorSignature: "ttxt",
+		PlatformFlags:    0x0100,
+		Name:             []byte("flagged.txt"),
+	}
+	stored, err := info.MarshalBinary()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf(InfoForkNameTemplate, "flagged.txt")), stored, 0o644))
+
+	for _, name := range []string{"flagged.txt", "seven.txt"} {
+		if name == "seven.txt" {
+			require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("1234567"), 0o644))
+		}
+		f, err := NewFile(cc.Server.FS, filepath.Join(root, name), 0)
+		require.NoError(t, err)
+		assert.Zero(t, f.Ffo.Info.PlatformFlags, name)
+	}
 }
