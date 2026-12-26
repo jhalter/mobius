@@ -17,6 +17,10 @@ type Transaction struct {
 	IsReply   bool
 	ErrorCode uint32
 	Fields    []hotline.Field
+
+	// last marks the last transaction its client is to be sent: the session ends as soon as it
+	// has been written.
+	last bool
 }
 
 // NewTransaction returns a transaction of type t for the client clientID, with a random ID.

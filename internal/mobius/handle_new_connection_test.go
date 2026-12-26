@@ -140,10 +140,11 @@ func TestServer_handleNewConnection_legacyLoginFlowNotifiesPresence(t *testing.T
 	presence := &stubPresence{}
 	srv.Presence = presence
 
-	// A username supplied in the login (and no version field) is the 1.2.3 login flow, which sets
+	// A username and an icon supplied in the login is the 1.2.3 login flow, which sets
 	// the nickname immediately and fires the presence/notify block.
 	conn := &scriptedConn{in: loginInput(t, "admin", "password",
 		hotline.NewField(hotline.FieldUserName, []byte("Administrator")),
+		hotline.NewField(hotline.FieldUserIconID, []byte{0, 128}),
 	)}
 
 	require.NoError(t, srv.handleNewConnection(context.Background(), conn, "172.16.0.9:4000"))
@@ -338,6 +339,7 @@ func TestServer_handleNewConnection_legacyNicknameBan(t *testing.T) {
 			}
 			conn := &scriptedConn{in: loginInput(t, "guest", "",
 				hotline.NewField(hotline.FieldUserName, []byte(tc.suppliedName)),
+				hotline.NewField(hotline.FieldUserIconID, []byte{0, 128}),
 			)}
 			conn.in.Write(serializeTransaction(t, NewTransaction(hotline.TranKeepAlive, hotline.ClientID(0))))
 

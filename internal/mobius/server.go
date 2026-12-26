@@ -520,6 +520,10 @@ func (s *Server) ServeFileTransfersWithTLS(ctx context.Context, ln net.Listener)
 // clients that are no longer connected are dropped.
 func (s *Server) Send(t Transaction) {
 	if c := s.ClientMgr.Get(t.ClientID); c != nil {
+		if t.last {
+			c.hangUpAfter(t)
+			return
+		}
 		c.Send(t)
 	}
 }
@@ -1010,6 +1014,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	login = account.Login // as the account is kept, whatever case the client wrote
 
 	if sentName := clientLogin.Field(hotline.FieldUserName).Data; sentName != nil {
+		c.askName(sentName)
 		name := sentName
 		if !c.Authorize(hotline.AccessAnyName) {
 			name = []byte(account.Name)
@@ -1034,12 +1039,11 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 
 	c.updateAccessFlags()
 
-	c.awaitingAgreement = len(c.GetUserName()) == 0
-	// A login with a name and an icon is the 1.2.3 client's, which sends no 121 Agreed. With a
-	// name alone the client may still send one, as it must on the original servers.
-	if icon := c.GetIcon(); !c.awaitingAgreement && len(icon) == 2 && (icon[0] != 0 || icon[1] != 0) {
-		c.agreed = true
-	}
+	// A login with a name and an icon other than 0 is the 1.2.3 client's, which sends no 121
+	// Agreed: its user is let straight in. As on the original servers, any other login leaves the
+	// user out of sight until the client sends 121 Agreed.
+	c.awaitingAgreement = len(c.GetUserName()) == 0 || fieldNumber(c.GetIcon()) == 0
+	c.agreed = !c.awaitingAgreement
 
 	admitted = true
 	if s.Presence != nil {
@@ -1057,8 +1061,11 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		hotline.NewField(hotline.FieldServerName, []byte(s.liveConfig().Name)),
 	))
 
-	// Send user access privs so client UI knows how to behave
-	c.Send(NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
+	// Send user access privs so client UI knows how to behave. As on the original servers, a
+	// client that is yet to agree is sent them after the reply to its 121 Agreed.
+	if !c.awaitingAgreement {
+		c.Send(NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
+	}
 
 	// Accounts with AccessNoAgreement do not receive the server agreement on login.  The behavior is different between
 	// client versions.  For 1.2.3 client, we do not send TranShowAgreement.  For other client versions, we send
@@ -1092,9 +1099,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		c.Send(NewTransaction(hotline.TranShowAgreement, c.ID, hotline.NewField(hotline.FieldData, data)))
 	}
 
-	// If the client has provided a username as part of the login, we can infer that it is using the 1.2.3 login
-	// flow and not the 1.5+ flow.
-	if userName := c.GetUserName(); len(userName) != 0 {
+	// A client that is let straight in is using the 1.2.3 login flow and not the 1.5+ flow.
+	if userName := c.GetUserName(); !c.awaitingAgreement {
 		c.Logger.Info("Session ready", "name", string(userName))
 
 		if s.Presence != nil {

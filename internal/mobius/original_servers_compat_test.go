@@ -2,6 +2,7 @@ package mobius
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -644,4 +645,225 @@ func TestBroadcastToAClientWithoutAVersion(t *testing.T) {
 	require.Len(t, toOld, 1)
 	assert.Equal(t, hotline.TranServerMsg, toOld[0].Type)
 	assert.Equal(t, "hello all", string(toOld[0].Field(hotline.FieldData).Data))
+}
+
+// The original clients send a login in the Macintosh's text encoding. One with an accented letter
+// is not UTF-8, which macOS refuses in a file name.
+func TestAccountLoginThatIsNotUTF8(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "guest.yaml"), []byte("Login: guest\nName: Guest\nAccess:\n    DownloadFile: true\n"), 0o644))
+	am, err := NewYAMLAccountManager(dir)
+	require.NoError(t, err)
+
+	login := "caf\x8e" // "café" in Mac Roman
+	require.NoError(t, am.Create(*NewAccount(login, "Café", "pw", hotline.AccessBitmap{})))
+	assert.FileExists(t, filepath.Join(dir, "café.yaml"))
+	require.NotNil(t, am.Get(login))
+
+	// The account is read back under the login as it was sent.
+	again, err := NewYAMLAccountManager(dir)
+	require.NoError(t, err)
+	account := again.Get(login)
+	require.NotNil(t, account)
+	assert.Equal(t, login, account.Login)
+
+	require.NoError(t, again.Update(*account, "caf\x8e2"))
+	assert.FileExists(t, filepath.Join(dir, "café2.yaml"))
+	require.NoError(t, again.Delete("caf\x8e2"))
+	assert.NoFileExists(t, filepath.Join(dir, "café2.yaml"))
+}
+
+// A client that logs in with a version and no name is sent its access after the reply to its 121
+// Agreed, and only then are the others told of the user.
+func TestE2E_AccessFollowsTheAgreement(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	alice.roundTrip(newReq(hotline.TranGetUserNameList))
+
+	waiting := connectWaiting(t, s)
+	assert.NotContains(t, waiting.received(), hotline.TranUserAccess.String())
+
+	require.False(t, isError(waiting.roundTrip(newReq(hotline.TranAgreed,
+		hotline.NewField(hotline.FieldUserName, []byte("bob")),
+		hotline.NewField(hotline.FieldUserIconID, []byte{0, 128}),
+	))))
+	waiting.waitFor(hotline.TranUserAccess)
+	alice.waitFor(hotline.TranNotifyChangeUser)
+}
+
+// A client that never sends 121 Agreed is sent its access when it first uses the server.
+func TestE2E_AccessForAClientThatNeverAgrees(t *testing.T) {
+	s := startE2EServer(t)
+	waiting := connectWaiting(t, s)
+	waiting.roundTrip(newReq(hotline.TranGetFileNameList))
+	waiting.waitFor(hotline.TranUserAccess)
+}
+
+// A session is told of its access only when it changed, and everybody of the user only when the
+// access or the name changed. The reply to 353 comes before the notices.
+func TestE2E_AccountSaveTellsOnlyOfWhatChanged(t *testing.T) {
+	s := startE2EServer(t)
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessReadChat)
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("plain", "Plain", "", access)))
+	admin := connectE2ENamed(t, s.addr, "admin", e2eAdminLogin, e2eAdminPass)
+	user := connectE2ENamed(t, s.addr, "user", "plain", "")
+	user.roundTrip(newReq(hotline.TranGetUserNameList))
+	admin.roundTrip(newReq(hotline.TranGetUserNameList))
+	// sent returns how many transactions of a type the server has sent the client on its own.
+	sent := func(ec *e2eClient, tranType hotline.TranType) (n int) {
+		ec.roundTrip(newReq(hotline.TranKeepAlive)) // everything sent before this has arrived
+		ec.mu.Lock()
+		defer ec.mu.Unlock()
+		for _, tr := range ec.incoming {
+			if tr.Type == tranType {
+				n++
+			}
+		}
+		return n
+	}
+	access354, change301, adminChange301 := sent(user, hotline.TranUserAccess), sent(user, hotline.TranNotifyChangeUser), sent(admin, hotline.TranNotifyChangeUser)
+	tally := func() [3]int {
+		return [3]int{
+			sent(user, hotline.TranUserAccess) - access354,
+			sent(user, hotline.TranNotifyChangeUser) - change301,
+			sent(admin, hotline.TranNotifyChangeUser) - adminChange301,
+		}
+	}
+
+	save := func(name string, access hotline.AccessBitmap) {
+		t.Helper()
+		require.False(t, isError(admin.roundTrip(newReq(hotline.TranSetUser,
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("plain"))),
+			hotline.NewField(hotline.FieldUserName, []byte(name)),
+			hotline.NewField(hotline.FieldUserPassword, []byte{0}),
+			hotline.NewField(hotline.FieldUserAccess, access[:]),
+		))))
+	}
+
+	save("Plain", access) // the same again
+	assert.Equal(t, [3]int{0, 0, 0}, tally())
+
+	save("Renamed", access) // the user goes by the account's name
+	assert.Equal(t, [3]int{0, 1, 1}, tally())
+
+	access.Set(hotline.AccessSendChat) // the name stays, and so do the flags
+	save("Renamed", access)
+	assert.Equal(t, [3]int{1, 2, 2}, tally())
+
+	save("Renamed", access) // and the same again
+	assert.Equal(t, [3]int{1, 2, 2}, tally())
+}
+
+// When an account is given back the right to any name, its sessions take the names their clients
+// last asked for.
+func TestE2E_OwnNameComesBackWithTheRight(t *testing.T) {
+	s := startE2EServer(t)
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessAnyName)
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("named", "Account Name", "", access)))
+	admin := connectE2ENamed(t, s.addr, "admin", e2eAdminLogin, e2eAdminPass)
+	user := connectE2ENamed(t, s.addr, "mine", "named", "")
+	names := func() []string { return userNames(t, admin) }
+	require.Equal(t, []string{"admin", "mine"}, names())
+
+	save := func(access hotline.AccessBitmap) {
+		t.Helper()
+		require.False(t, isError(admin.roundTrip(newReq(hotline.TranSetUser,
+			hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("named"))),
+			hotline.NewField(hotline.FieldUserName, []byte("Account Name")),
+			hotline.NewField(hotline.FieldUserAccess, access[:]),
+		))))
+	}
+	save(hotline.AccessBitmap{})
+	assert.Equal(t, []string{"admin", "Account Name"}, names())
+
+	// A name asked for meanwhile is not taken, and is the one that comes back.
+	require.NoError(t, user.client.Send(t.Context(), newReq(hotline.TranSetClientUserInfo, hotline.NewField(hotline.FieldUserName, []byte("later")))))
+	user.roundTrip(newReq(hotline.TranKeepAlive))
+	assert.Equal(t, []string{"admin", "Account Name"}, names())
+
+	save(access)
+	assert.Equal(t, []string{"admin", "later"}, names())
+}
+
+// The sessions of a deleted account are told and hung up on at once.
+func TestE2E_DeletedAccountIsHungUpOnAtOnce(t *testing.T) {
+	s := startE2EServer(t)
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("doomed", "Doomed", "", hotline.AccessBitmap{})))
+	admin := connectE2ENamed(t, s.addr, "admin", e2eAdminLogin, e2eAdminPass)
+	user := connectE2ENamed(t, s.addr, "doomed", "doomed", "")
+	userID := findUserID(t, admin.roundTrip(newReq(hotline.TranGetUserNameList)), "Doomed")
+
+	start := time.Now()
+	require.False(t, isError(admin.roundTrip(newReq(hotline.TranDeleteUser,
+		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("doomed"))),
+	))))
+	notice := user.waitFor(hotline.TranServerMsg)
+	assert.Equal(t, ErrMsgAccountDeleted, string(notice.Field(hotline.FieldData).Data))
+	require.Eventually(t, func() bool { return s.srv.ClientMgr.Get(userID) == nil }, time.Second, 5*time.Millisecond)
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+// One record of a 349 that fails does not keep the ones after it from being carried out.
+func TestUpdateUserCarriesOnAfterAFailedRecord(t *testing.T) {
+	cc := fieldValidationClient(t)
+	record := func(fields ...hotline.Field) hotline.Field {
+		return accountSubfields(t, fields...)
+	}
+	login := func(s string) hotline.Field {
+		return hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(s)))
+	}
+	old := func(s string) hotline.Field {
+		return hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte(s)))
+	}
+	access := hotline.NewField(hotline.FieldUserAccess, make([]byte, 8))
+
+	req := NewTransaction(hotline.TranUpdateUser, cc.ID,
+		record(old("missing")), // delete an account that is not there
+		record(login("made"), hotline.NewField(hotline.FieldUserName, []byte("Made")), access),
+	)
+	replies := HandleUpdateUser(cc, &req)
+	require.Len(t, replies, 1)
+	assert.Equal(t, ErrMsgSaveAccounts, string(replies[0].Field(hotline.FieldError).Data))
+	assert.NotNil(t, cc.Server.AccountManager.Get("made"))
+
+	// An old login that no account has makes nothing.
+	req = NewTransaction(hotline.TranUpdateUser, cc.ID, record(old("nobody"), login("nobody"), access))
+	replies = HandleUpdateUser(cc, &req)
+	require.Len(t, replies, 1)
+	assert.Equal(t, ErrMsgSaveAccounts, string(replies[0].Field(hotline.FieldError).Data))
+	assert.Nil(t, cc.Server.AccountManager.Get("nobody"))
+
+	// No record at all is an error.
+	req = NewTransaction(hotline.TranUpdateUser, cc.ID)
+	replies = HandleUpdateUser(cc, &req)
+	require.Len(t, replies, 1)
+	assert.Equal(t, ErrMsgSaveAccounts, string(replies[0].Field(hotline.FieldError).Data))
+
+	// An empty login counts as one that is taken: a server message, and no error.
+	req = NewTransaction(hotline.TranUpdateUser, cc.ID, record(hotline.NewField(hotline.FieldUserLogin, nil), access))
+	replies = HandleUpdateUser(cc, &req)
+	require.Len(t, replies, 2)
+	assert.Equal(t, "Cannot create account \xd2\xd3 because there is already an account with that login.", string(replies[0].Field(hotline.FieldData).Data))
+	assert.True(t, replies[1].IsReply)
+	assert.Zero(t, replies[1].ErrorCode)
+}
+
+// As on the original server, a user who disconnects himself gets no reply.
+func TestE2E_KickingOneselfGetsNoReply(t *testing.T) {
+	s := startE2EServer(t)
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessDisconUser)
+	require.NoError(t, s.srv.AccountManager.Create(*NewAccount("bouncer", "Bouncer", "", access)))
+	admin := connectE2ENamed(t, s.addr, "bouncer", "bouncer", "")
+	id := findUserID(t, admin.roundTrip(newReq(hotline.TranGetUserNameList)), "Bouncer")
+	replies := make(chan struct{}, 1)
+	admin.client.HandleFunc(hotline.TranDisconnectUser, func(context.Context, *hotline.Client, *hotline.Transaction) ([]hotline.Transaction, error) {
+		replies <- struct{}{}
+		return nil, nil
+	})
+	require.NoError(t, admin.client.Send(t.Context(), newReq(hotline.TranDisconnectUser, hotline.NewField(hotline.FieldUserID, id.Bytes()))))
+	defer func() { assert.Empty(t, replies) }()
+	require.Eventually(t, func() bool { return s.srv.ClientMgr.Get(id) == nil }, 5*time.Second, 5*time.Millisecond)
 }

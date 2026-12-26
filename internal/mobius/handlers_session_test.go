@@ -429,6 +429,14 @@ None.
 	}
 }
 
+// agreedTestAccess is the access of the accounts in TestHandleTranAgreed, as it is sent to them.
+var agreedTestAccess = func() []byte {
+	var bits hotline.AccessBitmap
+	bits.Set(hotline.AccessDisconUser)
+	bits.Set(hotline.AccessAnyName)
+	return bits[:]
+}()
+
 func TestHandleTranAgreed(t *testing.T) {
 	type args struct {
 		cc *ClientConn
@@ -484,15 +492,20 @@ func TestHandleTranAgreed(t *testing.T) {
 			wantRes: []Transaction{
 				{
 					ClientID: 1,
+					IsReply:  true,
+					Fields:   []hotline.Field{},
+				},
+				{
+					ClientID: 1,
+					Type:     hotline.TranUserAccess,
+					Fields:   []hotline.Field{hotline.NewField(hotline.FieldUserAccess, agreedTestAccess)},
+				},
+				{
+					ClientID: 1,
 					Type:     122,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldBannerType, []byte("JPEG")),
 					},
-				},
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Fields:   []hotline.Field{},
 				},
 			},
 		},
@@ -540,15 +553,20 @@ func TestHandleTranAgreed(t *testing.T) {
 			wantRes: []Transaction{
 				{
 					ClientID: 1,
+					IsReply:  true,
+					Fields:   []hotline.Field{},
+				},
+				{
+					ClientID: 1,
+					Type:     hotline.TranUserAccess,
+					Fields:   []hotline.Field{hotline.NewField(hotline.FieldUserAccess, agreedTestAccess)},
+				},
+				{
+					ClientID: 1,
 					Type:     122,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldBannerType, []byte("JPEG")),
 					},
-				},
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Fields:   []hotline.Field{},
 				},
 			},
 		},
@@ -591,15 +609,20 @@ func TestHandleTranAgreed(t *testing.T) {
 			wantRes: []Transaction{
 				{
 					ClientID: 1,
+					IsReply:  true,
+					Fields:   []hotline.Field{},
+				},
+				{
+					ClientID: 1,
+					Type:     hotline.TranUserAccess,
+					Fields:   []hotline.Field{hotline.NewField(hotline.FieldUserAccess, agreedTestAccess)},
+				},
+				{
+					ClientID: 1,
 					Type:     122,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldBannerType, []byte("GIFf")),
 					},
-				},
-				{
-					ClientID: 1,
-					IsReply:  true,
-					Fields:   []hotline.Field{},
 				},
 			},
 		},

@@ -307,16 +307,18 @@ func TestHandleDeleteUser(t *testing.T) {
 			},
 			wantRes: []Transaction{
 				{
+					IsReply: true,
+					Type:    0,
+					Fields:  []hotline.Field(nil),
+				},
+				{
+					// The last the session is sent: it is hung up on once this is written.
 					ClientID: 2,
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
 					},
-				},
-				{
-					IsReply: true,
-					Type:    0,
-					Fields:  []hotline.Field(nil),
+					last: true,
 				},
 			},
 		},
@@ -855,15 +857,16 @@ func TestHandleUpdateUser(t *testing.T) {
 			},
 			wantRes: []Transaction{
 				{
-					// To the session of the deleted account, not to client 0.
+					IsReply: true,
+				},
+				{
+					// To the session of the deleted account, not to client 0, and the last it is sent.
 					ClientID: 2,
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
 					},
-				},
-				{
-					IsReply: true,
+					last: true,
 				},
 			},
 		},

@@ -10,6 +10,9 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 
 	"gopkg.in/yaml.v3"
 )
@@ -99,7 +102,18 @@ func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 // accountFile returns the YAML file for login inside the account directory. Logins accepted
 // before ValidateLogin existed are cleaned rather than rejected, so existing accounts keep
 // working, but a name that would still leave the directory is refused.
+//
+// The original clients send a login in the Macintosh's text encoding, so one with an accented
+// letter is not UTF-8, which macOS refuses in a file name. Such a login is read as Mac Roman for
+// the name of its file; the login itself is kept as it was sent.
 func (am *YAMLAccountManager) accountFile(login string) (string, error) {
+	if !utf8.ValidString(login) {
+		decoded, err := charmap.Macintosh.NewDecoder().String(login)
+		if err != nil {
+			return "", ErrInvalidLogin
+		}
+		login = decoded
+	}
 	name := strings.TrimPrefix(path.Join("/", login), "/") + ".yaml"
 	if strings.ContainsAny(name, `/\`) || !filepath.IsLocal(name) {
 		return "", ErrInvalidLogin

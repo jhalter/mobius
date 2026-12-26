@@ -236,6 +236,9 @@ func connectE2E(t *testing.T, addr, login, pass string) *e2eClient {
 	return connectE2ENamed(t, addr, login, login, pass)
 }
 
+// e2eIcon is the icon the test clients log in with.
+const e2eIcon = 128
+
 // connectE2ENamed is connectE2E with a display name distinct from the login, so tests that run
 // several sessions on the same account can tell them apart in user lists and notifications.
 func connectE2ENamed(t *testing.T, addr, name, login, pass string) *e2eClient {
@@ -245,6 +248,7 @@ func connectE2ENamed(t *testing.T, addr, name, login, pass string) *e2eClient {
 		Login:    login,
 		Password: pass,
 		Username: name,
+		IconID:   e2eIcon, // with a name and an icon the user is let straight in, as a 1.2.3 client's is
 		Logger:   NewTestLogger(),
 	})
 	require.NoError(t, err)

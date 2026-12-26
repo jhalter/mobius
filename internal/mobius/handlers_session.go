@@ -1,7 +1,6 @@
 package mobius
 
 import (
-	"encoding/binary"
 	"time"
 
 	"github.com/jhalter/hotline"
@@ -123,6 +122,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	sentName := t.Field(hotline.FieldUserName).Data
 	if sentName != nil {
+		cc.askName(sentName)
 		if cc.Authorize(hotline.AccessAnyName) {
 			cc.SetUserName(nickname(sentName))
 		} else {
@@ -154,10 +154,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.Logger.Info("Agreement accepted", "name", string(cc.GetUserName()))
 
 	// the options field is only passed by the client versions > 1.2.3.
-	var opts hotline.UserOptions
-	if options := t.Field(hotline.FieldOptions).Data; len(options) >= 2 {
-		opts = hotline.UserOptions(binary.BigEndian.Uint16(options))
-	}
+	opts := hotline.UserOptions(fieldNumber(t.Field(hotline.FieldOptions).Data))
 
 	// Check refuse private PM option
 	cc.SetFlag(hotline.UserFlagRefusePM, opts.IsSet(hotline.UserOptRefusePM))
@@ -169,16 +166,13 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.SetAutoReply(autoReplyText(opts, t.Field(hotline.FieldAutomaticResponse).Data))
 
 	cc.arrive()
-	trans := cc.NotifyOthers(
-		NewTransaction(
-			hotline.TranNotifyChangeUser, 0,
-			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
-			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
-		),
+
+	// As on the original servers: the reply first, then the access the client was not sent at
+	// login, and then word of the user to everyone else.
+	res = append(res,
+		cc.NewReply(t),
+		NewTransaction(hotline.TranUserAccess, cc.ID, hotline.NewField(hotline.FieldUserAccess, cc.AccessBytes())),
 	)
-	res = append(res, trans...)
 
 	if banner := cc.Banner(); banner.TypeCode != "" {
 		fields := []hotline.Field{hotline.NewField(hotline.FieldBannerType, []byte(banner.TypeCode))}
@@ -189,7 +183,15 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 		res = append(res, NewTransaction(hotline.TranServerBanner, cc.ID, fields...))
 	}
 
-	res = append(res, cc.NewReply(t))
+	res = append(res, cc.NotifyOthers(
+		NewTransaction(
+			hotline.TranNotifyChangeUser, 0,
+			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
+			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
+			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
+		),
+	)...)
 
 	return res
 }
@@ -265,6 +267,11 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		clientConn.Disconnect()
 	}()
 
+	// As on the original server, a user who disconnects himself gets no reply.
+	if clientConn.ID == cc.ID {
+		return res
+	}
+
 	return append(res, cc.NewReply(t))
 }
 
@@ -292,6 +299,9 @@ func autoReplyText(opts hotline.UserOptions, text []byte) []byte {
 func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	cc.SetIcon(t.Field(hotline.FieldUserIconID).Data)
 	// A request without a name, such as one that only changes the icon, keeps the current name.
+	if name := t.Field(hotline.FieldUserName).Data; name != nil {
+		cc.askName(name)
+	}
 	if name := t.Field(hotline.FieldUserName).Data; name != nil && cc.Authorize(hotline.AccessAnyName) {
 		oldNickname := string(cc.GetUserName())
 		cc.SetUserName(nickname(name))

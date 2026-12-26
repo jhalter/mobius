@@ -107,7 +107,7 @@ func TestUpdateUserOptionalFields(t *testing.T) {
 	}
 }
 
-func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
+func TestUpdateUserPasswordSemanticsAndOmittedName(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		data     []byte
@@ -120,7 +120,7 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 			cc := fieldValidationClient(t)
 			var access hotline.AccessBitmap
 			access.Set(hotline.AccessDownloadFile)
-			require.NoError(t, cc.Server.AccountManager.Create(*NewAccount("existing", "Keep this name", "original", access)))
+			require.NoError(t, cc.Server.AccountManager.Create(*NewAccount("existing", "A name", "original", access)))
 			fields := []hotline.Field{
 				hotline.NewField(hotline.FieldData, hotline.Obfuscate([]byte("existing"))),
 				hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("existing"))),
@@ -134,8 +134,9 @@ func TestUpdateUserPreservesPasswordSemanticsAndOmittedName(t *testing.T) {
 			require.Equal(t, uint32(0), replies[0].ErrorCode)
 			account := cc.Server.AccountManager.Get("existing")
 			require.NotNil(t, account)
-			assert.Equal(t, "Keep this name", account.Name)
-			// As on Hotline Server 1.9.1, a record without the access field clears the rights.
+			// As on Hotline Server 1.9.1, a record without the name field clears the name, and one
+			// without the access field clears the rights.
+			assert.Empty(t, account.Name)
 			assert.Equal(t, hotline.AccessBitmap{}, account.Access)
 			assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(account.Password), []byte(tc.password)))
 		})
@@ -152,7 +153,6 @@ func TestUpdateUserRejectsMissingLoginAndMalformedAccess(t *testing.T) {
 		{"wrong delete field", []hotline.Field{hotline.NewField(hotline.FieldUserName, []byte("name"))}},
 		{"empty delete login", []hotline.Field{hotline.NewField(hotline.FieldData, nil)}},
 		{"missing rename login", []hotline.Field{hotline.NewField(hotline.FieldData, []byte("old")), hotline.NewField(hotline.FieldUserName, []byte("name"))}},
-		{"empty login", []hotline.Field{hotline.NewField(hotline.FieldUserLogin, nil)}},
 		{"short access", []hotline.Field{login, hotline.NewField(hotline.FieldUserAccess, []byte{0})}},
 		{"long access", []hotline.Field{login, hotline.NewField(hotline.FieldUserAccess, make([]byte, 9))}},
 	} {

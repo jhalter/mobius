@@ -18,10 +18,8 @@ func TestE2E_IconFieldCannotForgeUserListEntry(t *testing.T) {
 	observer.roundTrip(newReq(hotline.TranGetUserNameList))
 	forger := connectE2ENamed(t, s.addr, "forger", "guest", "")
 
-	// The forger's agreement also sets its icon and is sent asynchronously after login. Wait for
-	// the observer to see both of its notifications (login, then agreement) so the agreement
-	// cannot land after the forged update and overwrite it.
-	observer.waitFor(hotline.TranNotifyChangeUser)
+	// Wait for the observer to be told of the forger's arrival, so that the notice it waits for
+	// below is the one of the forged update.
 	observer.waitFor(hotline.TranNotifyChangeUser)
 
 	forged := []byte{

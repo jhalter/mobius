@@ -3,7 +3,6 @@ package mobius
 import (
 	"errors"
 	"io"
-	"time"
 
 	"github.com/jhalter/hotline"
 )
@@ -64,14 +63,13 @@ func HandleSetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.accountUpdateErrMsg(err, account.Login))
 	}
 
-	updateAccountSessions(cc, account.Login, *account)
-
-	return append(res, cc.NewReply(t))
+	// The reply goes first, then the notices that follow from the change.
+	return append(append(res, cc.NewReply(t)), updateAccountSessions(cc, account.Login, *account)...)
 }
 
-// updateAccountSessions applies a saved account update to every matching session. Send
-// notifications immediately so a later failure in a batch cannot discard them.
-func updateAccountSessions(cc *ClientConn, previousLogin string, account Account) {
+// updateAccountSessions applies a saved account update to every matching session. It returns the
+// notices that follow from it, for sending after the reply to the request that made the change.
+func updateAccountSessions(cc *ClientConn, previousLogin string, account Account) (notices []Transaction) {
 	for _, c := range cc.Server.ClientMgr.List() {
 		if current := c.GetAccount(); current == nil || current.Login != previousLogin {
 			continue
@@ -79,31 +77,65 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 
 		// Each session owns its snapshot. Replacing it also tracks login renames without
 		// mutating identity fields that other goroutines may still be reading.
+		before := *c.GetAccount()
 		updated := account
 		c.SetAccount(&updated)
 		c.updateAccessFlags()
 
-		c.Send(NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
+		// As on the original servers, a session is told of its access only if it changed.
+		if before.Access != account.Access {
+			notices = append(notices, NewTransaction(hotline.TranUserAccess, c.ID, hotline.NewField(hotline.FieldUserAccess, c.AccessBytes())))
+		}
 		if !c.isPresent() {
 			continue // Others learn of the user, and these flags, on arrival.
 		}
 
-		// Someone who may not choose a name goes by the account's.
-		if !account.Access.IsSet(hotline.AccessAnyName) {
-			oldName, newName := string(c.GetUserName()), nickname([]byte(account.Name))
+		// Someone who may not choose a name goes by the account's. When the account is given the
+		// right back, the session takes the name its client last asked for.
+		oldName, newName := string(c.GetUserName()), c.GetUserName()
+		switch asked := c.nameAskedFor(); {
+		case !account.Access.IsSet(hotline.AccessAnyName):
+			newName = nickname([]byte(account.Name))
+		case !before.Access.IsSet(hotline.AccessAnyName) && len(asked) > 0 &&
+			(cc.Server.BanList == nil || !cc.Server.BanList.IsNicknameBanned(string(nickname(asked)))):
+			newName = nickname(asked)
+		}
+		if oldName != string(newName) {
 			c.SetUserName(newName)
-			if cc.Server.Presence != nil && oldName != string(newName) {
+			if cc.Server.Presence != nil {
 				cc.Server.Presence.UserRenamed(previousLogin, oldName, string(newName), c.IP())
 			}
 		}
-		cc.SendAll(
-			hotline.TranNotifyChangeUser,
-			hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
-			hotline.NewField(hotline.FieldUserName, c.GetUserName()),
-			hotline.NewField(hotline.FieldUserIconID, c.GetIcon()),
-		)
+		// And everybody is told of the user only if the access, which the flags follow from, or
+		// the name changed.
+		if oldName == string(newName) && before.Access == account.Access {
+			continue
+		}
+		for _, other := range cc.Server.presentClients() {
+			notices = append(notices, NewTransaction(hotline.TranNotifyChangeUser, other.ID,
+				hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
+				hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
+				hotline.NewField(hotline.FieldUserName, c.GetUserName()),
+				hotline.NewField(hotline.FieldUserIconID, c.GetIcon()),
+			))
+		}
 	}
+	return notices
+}
+
+// hangUpOnAccount returns the notice that tells each session of a deleted account that it is
+// gone. It is the last the session is sent.
+func hangUpOnAccount(s *Server, login string) (notices []Transaction) {
+	for _, client := range s.ClientMgr.List() {
+		if client.GetAccount().Login == login {
+			notice := NewTransaction(hotline.TranServerMsg, client.ID,
+				hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
+			)
+			notice.last = true
+			notices = append(notices, notice)
+		}
+	}
+	return notices
 }
 
 // HandleGetUser requests the information for a specific user from the server's list of allowed users.
@@ -199,21 +231,20 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedModifyAccounts)
 	}
 
-	for _, field := range t.Fields {
-		subFields, err := hotline.UnmarshalFields(field.Data)
-		if err != nil {
-			cc.Logger.Error("update user: parse sub-fields", "err", err)
-			return cc.NewErrReply(t, ErrMsgSaveAccounts)
-		}
+	// record carries out one record of the request. It returns the text of the error to answer
+	// with if the record fails.
+	var deleted []string
+	var notices []Transaction
+	record := func(subFields []hotline.Field) string {
 
 		// A single FieldData subfield identifies a delete operation.
 		deleteLogin := findField(hotline.FieldData, subFields)
 		if len(subFields) == 1 && deleteLogin != nil {
 			if len(deleteLogin.Data) == 0 {
-				return cc.NewErrReply(t, ErrMsgSaveAccounts)
+				return ErrMsgSaveAccounts
 			}
 			if !cc.Authorize(hotline.AccessDeleteUser) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedDeleteAccounts)
+				return ErrMsgNotAllowedDeleteAccounts
 			}
 
 			login := deleteLogin.DecodeObfuscatedString()
@@ -222,48 +253,37 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			target := cc.Server.AccountManager.Get(login)
 			if target == nil {
-				return cc.NewErrReply(t, ErrMsgSaveAccounts)
+				return ErrMsgSaveAccounts
 			}
 			if !holdsAll(cc, target.Access) {
-				return cc.NewErrReply(t, ErrMsgAccountMorePriv)
+				return ErrMsgAccountMorePriv
 			}
 			login = target.Login // as the account is kept, whatever case the client wrote
 
 			if err := cc.Server.AccountManager.Delete(login); err != nil {
 				cc.Logger.Error("Error deleting account", "err", err)
-				return cc.NewErrReply(t, ErrMsgSaveAccounts)
+				return ErrMsgSaveAccounts
 			}
 
-			for _, client := range cc.Server.ClientMgr.List() {
-				if client.GetAccount().Login == login {
-					//					"You are logged in with an account which was deleted."
+			deleted = append(deleted, login)
 
-					res = append(res,
-						NewTransaction(hotline.TranServerMsg, client.ID,
-							hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
-						),
-					)
-
-					go func(c *ClientConn) {
-						time.Sleep(3 * time.Second)
-						c.Disconnect()
-					}(client)
-				}
-			}
-
-			continue
+			return ""
 		}
 
 		// Validate required and fixed-width subfields before changing an account.
 		loginField := findField(hotline.FieldUserLogin, subFields)
-		if loginField == nil || len(loginField.Data) == 0 {
-			return cc.NewErrReply(t, ErrMsgSaveAccounts)
+		if loginField == nil {
+			return ErrMsgSaveAccounts
+		}
+		oldLoginField := findField(hotline.FieldData, subFields)
+		if len(loginField.Data) == 0 && oldLoginField != nil {
+			return ErrMsgSaveAccounts
 		}
 		nameField := findField(hotline.FieldUserName, subFields)
 		passwordField := findField(hotline.FieldUserPassword, subFields)
 		accessField := findField(hotline.FieldUserAccess, subFields)
 		if accessField != nil && len(accessField.Data) != len(hotline.AccessBitmap{}) {
-			return cc.NewErrReply(t, ErrMsgSaveAccounts)
+			return ErrMsgSaveAccounts
 		}
 
 		// login of the account to update
@@ -284,9 +304,10 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		// A record without the old login is a new account, as in Hotline Server 1.9.1: the 1.9
 		// client names the old login in every edit. If the login is taken, the sender is told in a
 		// server message and the existing account is left alone.
-		if findField(hotline.FieldData, subFields) == nil && cc.Server.AccountManager.Get(userLogin) != nil {
+		// An empty login counts as one that is taken, as on the original server.
+		if oldLoginField == nil && (userLogin == "" || cc.Server.AccountManager.Get(userLogin) != nil) {
 			if !cc.Authorize(hotline.AccessCreateUser) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedCreateAccounts)
+				return ErrMsgNotAllowedCreateAccounts
 			}
 			res = append(res,
 				NewTransaction(hotline.TranServerMsg, cc.ID,
@@ -294,7 +315,12 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 					hotline.NewField(hotline.FieldChatOptions, []byte{0, 1}),
 				),
 			)
-			continue
+			return ""
+		}
+
+		// A record that names an old login no account has is refused, and makes nothing.
+		if oldLoginField != nil && cc.Server.AccountManager.Get(accountToUpdate) == nil {
+			return ErrMsgSaveAccounts
 		}
 
 		// Check if accountToUpdate has an existing account.  If so, we know we are updating an existing user.
@@ -308,23 +334,23 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			// Account exists, so this is an update action.
 			if !cc.Authorize(hotline.AccessModifyUser) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedModifyAccounts)
+				return ErrMsgNotAllowedModifyAccounts
 			}
 			if !holdsAll(cc, acc.Access) {
-				return cc.NewErrReply(t, ErrMsgAccountMorePriv)
+				return ErrMsgAccountMorePriv
 			}
 			if accessField != nil {
 				var newAccess hotline.AccessBitmap
 				copy(newAccess[:], accessField.Data)
 				if !holdsAll(cc, newAccess) {
-					return cc.NewErrReply(t, ErrMsgGrantMoreAccess)
+					return ErrMsgGrantMoreAccess
 				}
 			}
 			// Reject an invalid or taken login before changing anything. The account
 			// manager enforces the same rules; this only gives the client a clear reply.
 			if userLogin != accountToUpdate {
 				if err := ValidateLogin(userLogin); err != nil {
-					return cc.NewErrReply(t, ErrMsgInvalidLogin)
+					return ErrMsgInvalidLogin
 				}
 			}
 
@@ -351,6 +377,8 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 				copy(acc.Access[:], accessField.Data)
 			}
 
+			// And one without the name field clears the name.
+			acc.Name = ""
 			if nameField != nil {
 				acc.Name = string(nameField.Data)
 			}
@@ -360,21 +388,21 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 			if err != nil {
 				cc.Logger.Error("update user: update account", "err", err)
 				if errors.Is(err, ErrInvalidLogin) {
-					return cc.NewErrReply(t, ErrMsgInvalidLogin)
+					return ErrMsgInvalidLogin
 				}
-				return cc.NewErrReply(t, ErrMsgSaveAccounts)
+				return ErrMsgSaveAccounts
 			}
 			acc.Login = userLogin
-			updateAccountSessions(cc, accountToUpdate, *acc)
+			notices = append(notices, updateAccountSessions(cc, accountToUpdate, *acc)...)
 		} else {
 			if !cc.Authorize(hotline.AccessCreateUser) {
-				return cc.NewErrReply(t, ErrMsgNotAllowedCreateAccounts)
+				return ErrMsgNotAllowedCreateAccounts
 			}
 
 			cc.Logger.Info("CreateUser", "login", userLogin)
 
 			if err := ValidateLogin(userLogin); err != nil {
-				return cc.NewErrReply(t, cc.accountCreateErrMsg(err, userLogin))
+				return cc.accountCreateErrMsg(err, userLogin)
 			}
 
 			var newAccess hotline.AccessBitmap
@@ -384,7 +412,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 			// Prevent account from creating new account with greater permission
 			if !holdsAll(cc, newAccess) {
-				return cc.NewErrReply(t, ErrMsgAccountMoreAccess)
+				return ErrMsgAccountMoreAccess
 			}
 
 			var name, password string
@@ -404,12 +432,44 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 			err := cc.Server.AccountManager.Create(*account)
 			if err != nil {
 				cc.Logger.Error("Error creating account", "err", err)
-				return cc.NewErrReply(t, cc.accountCreateErrMsg(err, userLogin))
+				return cc.accountCreateErrMsg(err, userLogin)
 			}
+		}
+		return ""
+	}
+
+	// As on the original server, a record that fails does not keep the ones after it from being
+	// carried out; the request is then answered with the first error. A request without a record
+	// is an error too.
+	failure := ""
+	if len(t.Fields) == 0 {
+		failure = ErrMsgSaveAccounts
+	}
+	for _, field := range t.Fields {
+		msg := ErrMsgSaveAccounts
+		subFields, err := hotline.UnmarshalFields(field.Data)
+		if err != nil {
+			cc.Logger.Error("update user: parse sub-fields", "err", err)
+		} else {
+			msg = record(subFields)
+		}
+		if failure == "" {
+			failure = msg
 		}
 	}
 
-	return append(res, cc.NewReply(t))
+	// As on the original server, and unlike 353 Set User, the reply follows what the sender is
+	// told of logins that were taken and the notices of the changes. Last, the sessions of
+	// deleted accounts are told and hung up on.
+	reply := cc.NewReply(t)
+	if failure != "" {
+		reply = cc.NewErrReply(t, failure)[0]
+	}
+	res = append(append(res, notices...), reply)
+	for _, login := range deleted {
+		res = append(res, hangUpOnAccount(cc.Server, login)...)
+	}
+	return res
 }
 
 // HandleNewUser adds a new user to the server's list of allowed users.
@@ -483,20 +543,7 @@ func HandleDeleteUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteAccountTemplate, login, failureReason(err)))
 	}
 
-	for _, client := range cc.Server.ClientMgr.List() {
-		if client.GetAccount().Login == login {
-			res = append(res,
-				NewTransaction(hotline.TranServerMsg, client.ID,
-					hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
-				),
-			)
-
-			go func(c *ClientConn) {
-				time.Sleep(2 * time.Second)
-				c.Disconnect()
-			}(client)
-		}
-	}
-
-	return append(res, cc.NewReply(t))
+	// The reply goes first. The account's sessions are told and hung up on at once, as on the
+	// original servers.
+	return append(append(res, cc.NewReply(t)), hangUpOnAccount(cc.Server, login)...)
 }

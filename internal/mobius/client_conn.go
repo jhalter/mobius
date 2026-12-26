@@ -59,6 +59,10 @@ type ClientConn struct {
 	// transaction after that.
 	agreed bool
 
+	// askedName is the name the client last asked for, whether or not its account let it have
+	// one of its own. The session takes it when the account gains the right to any name.
+	askedName []byte
+
 	ClientFileTransferMgr ClientFileTransferMgr
 
 	Logger *slog.Logger
@@ -68,6 +72,7 @@ type ClientConn struct {
 	bannerSource bannerSource
 
 	sendCh     chan Transaction
+	sendDone   chan struct{} // closed when the writer goroutine has stopped
 	sendInit   sync.Once
 	sendMu     sync.Mutex // guards sendClosed and close(sendCh)
 	sendClosed bool
@@ -77,7 +82,10 @@ type ClientConn struct {
 }
 
 func (cc *ClientConn) initSendQueue() {
-	cc.sendInit.Do(func() { cc.sendCh = make(chan Transaction, sendQueueDepth) })
+	cc.sendInit.Do(func() {
+		cc.sendCh = make(chan Transaction, sendQueueDepth)
+		cc.sendDone = make(chan struct{})
+	})
 }
 
 // Send enqueues t for delivery to this client by its writer goroutine, preserving enqueue order.
@@ -151,6 +159,7 @@ func (cc *ClientConn) connectionClosing() bool {
 // reply, the client is sent an error reply in its place so that it is not left waiting.
 func (cc *ClientConn) writeLoop() {
 	cc.initSendQueue()
+	defer close(cc.sendDone)
 
 	for t := range cc.sendCh {
 		b, err := t.MarshalBinary()
@@ -339,11 +348,12 @@ func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == oth
 // arrive makes the user present: listed, and sent what everyone is. A client that gives a name
 // when it logs in, as 1.2.3 does, is present at once. Others are once they accept the agreement,
 // or sooner if they make any request that uses the server, so that nobody can use it unseen.
-// Someone who has given no name by then is given one.
-func (cc *ClientConn) arrive() {
+// Someone who has given no name by then is given one. It reports whether the user arrived just now.
+func (cc *ClientConn) arrive() (arrived bool) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 
+	arrived = cc.awaitingAgreement
 	cc.awaitingAgreement = false
 	if len(cc.UserName) == 0 {
 		var name []byte
@@ -352,6 +362,7 @@ func (cc *ClientConn) arrive() {
 		}
 		cc.UserName = nickname(name)
 	}
+	return arrived
 }
 
 // isPresent reports whether the user has arrived: see arrive.
@@ -514,7 +525,10 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		case hotline.TranAgreed, hotline.TranDownloadBanner, hotline.TranKeepAlive:
 			// Clients send these while the user reads the agreement. HandleTranAgreed decides for itself.
 		default:
-			cc.arrive()
+			// A client that never sends 121 Agreed is sent its access now: it was sent none at login.
+			if cc.arrive() {
+				cc.Send(NewTransaction(hotline.TranUserAccess, cc.ID, hotline.NewField(hotline.FieldUserAccess, cc.AccessBytes())))
+			}
 		}
 
 		for _, t := range handler(cc, &transaction) {
@@ -618,6 +632,39 @@ func (cc *ClientConn) dismissBanned() {
 	cc.Send(NewTransaction(hotline.TranServerMsg, cc.ID, hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan))))
 	time.Sleep(time.Second) // for the message to be written
 	cc.Disconnect()
+}
+
+// hangUpAfter sends the client the last it is to hear and ends its session as soon as that has
+// been written, as the original servers do: at once, where a fixed wait would leave the session
+// in use meanwhile. Whatever else is sent to the client after this is dropped.
+func (cc *ClientConn) hangUpAfter(last ...Transaction) {
+	for _, t := range last {
+		cc.Send(t)
+	}
+	cc.closeSendQueue()
+	go func() {
+		select {
+		case <-cc.sendDone:
+		case <-time.After(2 * time.Second): // a client that does not read is not waited for
+		}
+		cc.Disconnect()
+	}()
+}
+
+// askName notes the name the client asks for.
+func (cc *ClientConn) askName(name []byte) {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
+	cc.askedName = bytes.Clone(name)
+}
+
+// nameAskedFor returns the name the client last asked for, nil if it asked for none.
+func (cc *ClientConn) nameAskedFor() []byte {
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+
+	return cc.askedName
 }
 
 // NotifyOthers returns transaction t addressed to every other present user.
