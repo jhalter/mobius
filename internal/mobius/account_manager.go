@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -117,6 +118,21 @@ func (am *YAMLAccountManager) loginInUse(login, except string) bool {
 	return false
 }
 
+// find returns the login an account is kept under for a login a client names. The original
+// servers find an account whatever the case of the login: ADMIN logs in to admin. The exact
+// spelling wins, for accounts made before logins that differ only in case were refused.
+func (am *YAMLAccountManager) find(login string) (string, bool) {
+	if _, ok := am.accounts[login]; ok {
+		return login, true
+	}
+	for existing := range am.accounts {
+		if strings.EqualFold(existing, login) {
+			return existing, true
+		}
+	}
+	return "", false
+}
+
 // Create adds a new account by writing it to a YAML file and updating the in-memory cache.
 // Returns an error if an account with the same login already exists.
 func (am *YAMLAccountManager) Create(account Account) error {
@@ -167,9 +183,11 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 	defer am.mu.Unlock()
 
 	// Refuse to recreate an account that was deleted after the caller read it.
-	if _, ok := am.accounts[account.Login]; !ok {
+	stored, ok := am.find(account.Login)
+	if !ok {
 		return ErrAccountNotFound
 	}
+	account.Login = stored
 
 	oldPath, err := am.accountFile(account.Login)
 	if err != nil {
@@ -222,21 +240,23 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 	return nil
 }
 
-// Get retrieves an account by login from the in-memory cache.
-// Returns nil if the account is not found.
+// Get retrieves an account by login from the in-memory cache, whatever the case of the login.
+// The account returned has the login it is kept under. Returns nil if the account is not found.
 func (am *YAMLAccountManager) Get(login string) *Account {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	account, ok := am.accounts[login]
+	stored, ok := am.find(login)
 	if !ok {
 		return nil
 	}
+	account := am.accounts[stored]
 
 	return &account
 }
 
-// List returns all accounts from the in-memory cache as a slice.
+// List returns all accounts from the in-memory cache, ordered by login as a Macintosh volume
+// orders the original servers' account files, so that the list is the same every time.
 func (am *YAMLAccountManager) List() []Account {
 	am.mu.Lock()
 	defer am.mu.Unlock()
@@ -245,6 +265,12 @@ func (am *YAMLAccountManager) List() []Account {
 	for _, account := range am.accounts {
 		accounts = append(accounts, account)
 	}
+	slices.SortFunc(accounts, func(a, b Account) int {
+		if c := strings.Compare(strings.ToLower(a.Login), strings.ToLower(b.Login)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Login, b.Login)
+	})
 
 	return accounts
 }
@@ -254,7 +280,8 @@ func (am *YAMLAccountManager) Delete(login string) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	if _, ok := am.accounts[login]; !ok {
+	login, ok := am.find(login)
+	if !ok {
 		return ErrAccountNotFound
 	}
 	accountPath, err := am.accountFile(login)

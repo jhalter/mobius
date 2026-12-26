@@ -59,7 +59,7 @@ func HandleSetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.accountUpdateErrMsg(err, account.Login))
 	}
 
-	updateAccountSessions(cc, login, *account)
+	updateAccountSessions(cc, account.Login, *account)
 
 	return append(res, cc.NewReply(t))
 }
@@ -221,6 +221,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 			if !holdsAll(cc, target.Access) {
 				return cc.NewErrReply(t, ErrMsgAccountMorePriv)
 			}
+			login = target.Login // as the account is kept, whatever case the client wrote
 
 			if err := cc.Server.AccountManager.Delete(login); err != nil {
 				cc.Logger.Error("Error deleting account", "err", err)
@@ -232,9 +233,8 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 					//					"You are logged in with an account which was deleted."
 
 					res = append(res,
-						NewTransaction(hotline.TranServerMsg, 0,
+						NewTransaction(hotline.TranServerMsg, client.ID,
 							hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
-							hotline.NewField(hotline.FieldChatOptions, []byte{0}),
 						),
 					)
 
@@ -293,6 +293,7 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 		// Check if accountToUpdate has an existing account.  If so, we know we are updating an existing user.
 		if acc := cc.Server.AccountManager.Get(accountToUpdate); acc != nil {
+			accountToUpdate = acc.Login // as the account is kept, whatever case the client wrote
 			if loginToRename != "" {
 				cc.Logger.Info("RenameUser", "prevLogin", accountToUpdate, "newLogin", userLogin)
 			} else {
@@ -467,6 +468,7 @@ func HandleDeleteUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if !holdsAll(cc, target.Access) {
 		return cc.NewErrReply(t, ErrMsgAccountMorePriv)
 	}
+	login = target.Login // as the account is kept, whatever case the client wrote
 
 	if err := cc.Server.AccountManager.Delete(login); err != nil {
 		cc.Logger.Error("Error deleting account", "err", err)
@@ -478,7 +480,6 @@ func HandleDeleteUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 			res = append(res,
 				NewTransaction(hotline.TranServerMsg, client.ID,
 					hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
-					hotline.NewField(hotline.FieldChatOptions, []byte{2}),
 				),
 			)
 

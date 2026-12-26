@@ -311,7 +311,6 @@ func TestHandleDeleteUser(t *testing.T) {
 					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
-						hotline.NewField(hotline.FieldChatOptions, []byte{2}),
 					},
 				},
 				{
@@ -821,6 +820,7 @@ func TestHandleUpdateUser(t *testing.T) {
 							m := MockClientMgr{}
 							m.On("List").Return([]*ClientConn{
 								{
+									ID: 2,
 									Account: &Account{
 										Login: "testuser",
 									},
@@ -855,10 +855,11 @@ func TestHandleUpdateUser(t *testing.T) {
 			},
 			wantRes: []Transaction{
 				{
-					Type: hotline.TranServerMsg,
+					// To the session of the deleted account, not to client 0.
+					ClientID: 2,
+					Type:     hotline.TranServerMsg,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte(ErrMsgAccountDeleted)),
-						hotline.NewField(hotline.FieldChatOptions, []byte{0}),
 					},
 				},
 				{

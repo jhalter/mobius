@@ -420,3 +420,39 @@ func TestYAMLAccountManager_List(t *testing.T) {
 		})
 	}
 }
+
+// The original servers find an account whatever the case of the login asked for: ADMIN logs in
+// to admin, and the account can be opened, changed and deleted under any spelling.
+func TestYAMLAccountManager_FindsLoginInAnyCase(t *testing.T) {
+	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	require.NoError(t, am.Create(Account{Login: "Guest", Name: "Guest account"}))
+
+	got := am.Get("GUEST")
+	require.NotNil(t, got)
+	assert.Equal(t, "Guest", got.Login, "the account keeps the login it was made with")
+	assert.Nil(t, am.Get("guest2"))
+
+	// An update under another spelling changes the account and does not rename it.
+	require.NoError(t, am.Update(Account{Login: "gUEST", Name: "Renamed"}, "gUEST"))
+	assert.Equal(t, "Renamed", am.Get("guest").Name)
+	assert.Len(t, am.List(), 1)
+
+	require.NoError(t, am.Delete("guest"))
+	assert.Nil(t, am.Get("Guest"))
+	assert.ErrorIs(t, am.Delete("guest"), ErrAccountNotFound)
+}
+
+// The list was read from a map, so its order changed from one request to the next.
+func TestYAMLAccountManager_ListIsOrderedByLogin(t *testing.T) {
+	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	for _, login := range []string{"zed", "Bob", "alice", "carol", "Dave", "admin"} {
+		require.NoError(t, am.Create(Account{Login: login}))
+	}
+	for range 5 {
+		var logins []string
+		for _, a := range am.List() {
+			logins = append(logins, a.Login)
+		}
+		assert.Equal(t, []string{"admin", "alice", "Bob", "carol", "Dave", "zed"}, logins)
+	}
+}

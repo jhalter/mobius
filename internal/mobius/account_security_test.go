@@ -141,7 +141,9 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 
 		// A case-only rename refers to the same account and is allowed on every file system.
 		assert.False(t, isError(updateUser("weak", "Weak", openUser)))
-		assert.Nil(t, s.srv.AccountManager.Get("weak"))
+		// Either spelling finds the account, which is kept under the new one.
+		require.NotNil(t, s.srv.AccountManager.Get("weak"))
+		assert.Equal(t, "Weak", s.srv.AccountManager.Get("weak").Login)
 		assert.NotNil(t, s.srv.AccountManager.Get("Weak"))
 
 		reply := mod.roundTrip(newReq(hotline.TranDeleteUser,
