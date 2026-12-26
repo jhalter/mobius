@@ -83,6 +83,13 @@ func TestE2E_SentDownloadIsListedUntilItsConnectionCloses(t *testing.T) {
 	assert.Contains(t, text, "File Downloads ---------\r\rsmall.txt             100% 64K\r")
 	assert.True(t, strings.HasSuffix(text, "Waiting Downloads -------\r\rNone.\r"), "the text ends with one return")
 	assert.False(t, strings.HasSuffix(text, "\r\r"))
+
+	// Once the client has closed the transfer's connection, the download is listed no longer.
+	require.NoError(t, conn.Close())
+	require.Eventually(t, func() bool {
+		info := c.roundTrip(newReq(hotline.TranGetClientInfoText, hotline.NewField(hotline.FieldUserID, id.Bytes())))
+		return strings.Contains(string(info.Field(hotline.FieldData).Data), "File Downloads ---------\r\rNone.\r")
+	}, time.Second, 20*time.Millisecond, "well before the three seconds the server waits for a client to close")
 }
 
 // filerights › rename with only the case changed: 1.9.1 renames "Read Me 2" to "READ ME 2".
@@ -601,6 +608,10 @@ func TestE2E_BroadcastIsPassedOnAs355(t *testing.T) {
 		hotline.NewField(hotline.FieldUserName, []byte("alice")),
 		hotline.NewField(hotline.FieldData, []byte("hello all")),
 	}, got.Fields)
+
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast, hotline.NewField(hotline.FieldData, bytes.Repeat([]byte("b"), 5000))))))
+	long := bob.waitFor(hotline.TranUserBroadcast)
+	assert.Len(t, long.Field(hotline.FieldData).Data, 4096)
 
 	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast, hotline.NewField(hotline.FieldData, []byte{})))))
 	require.False(t, isError(alice.roundTrip(newReq(hotline.TranUserBroadcast))))

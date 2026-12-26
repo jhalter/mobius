@@ -1196,11 +1196,18 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		// Wait a few seconds before closing the connection: this is a workaround for problems
 		// observed with Windows clients where the client must initiate close of the TCP connection before
 		// the server does.  This is gross and seems unnecessary.  TODO: Revisit?
-		// Skipped during shutdown, when it would only delay process exit, and for a cancelled
-		// download, whose connection is already closed.
+		// The wait ends as soon as the client does close, so that a finished transfer leaves the
+		// user's info then. It is skipped during shutdown, when it would only delay process exit,
+		// and for a cancelled download, whose connection is already closed.
+		closed := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, rwc) // ends when either side closes the connection
+			close(closed)
+		}()
 		select {
 		case <-ctx.Done():
 		case <-fileTransfer.cancelled():
+		case <-closed:
 		case <-time.After(3 * time.Second):
 		}
 	}()
