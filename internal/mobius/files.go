@@ -40,6 +40,19 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 	return fields, err
 }
 
+// fileTypeAlias is the type of an alias whose item is gone. A live alias has its item's type.
+const fileTypeAlias = "alis"
+
+// isDeadAlias reports whether name is an alias whose item is gone. An alias whose item is there,
+// but out of the file root or in a Drop Box closed to the reader of store, is not reported.
+func isDeadAlias(store FileStore, name string) bool {
+	if _, err := store.ReadLink(name); err != nil {
+		return false
+	}
+	_, err := store.Stat(name)
+	return errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrDropBoxAccess) && !errors.Is(err, ErrOutsideFileRoot)
+}
+
 func readFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	files, err := fileStore.ReadDir(path)
 	if err != nil {
@@ -65,9 +78,13 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			switch {
 			case errors.Is(err, errDropBoxDirectory):
 				fnwi.Type = fileTypeFLDR
-			case errors.Is(err, os.ErrNotExist), errors.Is(err, ErrDropBoxAccess), errors.Is(err, ErrOutsideFileRoot):
-				// An alias that leads nowhere, or where this client or the server may not go.
+			case errors.Is(err, ErrDropBoxAccess), errors.Is(err, ErrOutsideFileRoot):
+				// An alias that leads where this client or the server may not go.
 				continue
+			case errors.Is(err, os.ErrNotExist):
+				// An alias that leads nowhere is listed as one, as the original servers list it,
+				// so that it can be seen and deleted.
+				fnwi.Type = fileTypeAlias
 			case err != nil:
 				return fields, err
 			case target.IsDir():

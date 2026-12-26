@@ -127,7 +127,7 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 	reply := NewTransaction(
 		hotline.TranServerMsg,
 		targetID,
-		hotline.NewField(hotline.FieldData, msg.Data),
+		hotline.NewField(hotline.FieldData, cutText(msg.Data, maxPrivateMessageLen)),
 		hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 		hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 		hotline.NewField(hotline.FieldOptions, []byte{0, 1}),
@@ -135,7 +135,7 @@ func HandleSendInstantMsg(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Later versions of Hotline include the original message in the FieldQuotingMsg field so
 	//  the receiving client can display both the received message and what it is in reply to
-	if t.Field(hotline.FieldQuotingMsg).Data != nil {
+	if len(t.Field(hotline.FieldQuotingMsg).Data) > 0 {
 		reply.Fields = append(reply.Fields, hotline.NewField(hotline.FieldQuotingMsg, t.Field(hotline.FieldQuotingMsg).Data))
 	}
 
@@ -328,7 +328,10 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	subject := cc.Server.ChatMgr.GetSubject(chatID)
 
-	replyFields := []hotline.Field{hotline.NewField(hotline.FieldChatSubject, []byte(subject))}
+	var replyFields []hotline.Field
+	if subject != "" { // the original servers leave an empty subject out
+		replyFields = append(replyFields, hotline.NewField(hotline.FieldChatSubject, []byte(subject)))
+	}
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
 		b, err := hotline.User{
 			ID:    c.ID,
@@ -398,18 +401,17 @@ func HandleSetChatSubject(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return res
 	}
 
-	cc.Server.ChatMgr.SetSubject(chatID, string(t.Field(hotline.FieldChatSubject).Data))
+	subject := cutText(t.Field(hotline.FieldChatSubject).Data, maxChatSubjectLen)
+	cc.Server.ChatMgr.SetSubject(chatID, string(subject))
 
-	// Notify chat members of new subject.
+	// Notify chat members of new subject. As on the original servers, an empty one is told by
+	// leaving the field out.
+	fields := []hotline.Field{hotline.NewField(hotline.FieldChatID, chatID.Bytes())}
+	if len(subject) > 0 {
+		fields = append(fields, hotline.NewField(hotline.FieldChatSubject, subject))
+	}
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
-		res = append(res,
-			NewTransaction(
-				hotline.TranNotifyChatSubject,
-				c.ID,
-				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
-				hotline.NewField(hotline.FieldChatSubject, t.Field(hotline.FieldChatSubject).Data),
-			),
-		)
+		res = append(res, NewTransaction(hotline.TranNotifyChatSubject, c.ID, fields...))
 	}
 
 	return res

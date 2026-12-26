@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"bytes"
 	"unicode/utf8"
 
 	"github.com/jhalter/hotline"
@@ -16,18 +17,47 @@ const (
 	blankNickname = "***"
 )
 
-// nickname returns name as other users are shown it.
+// The lengths in bytes that the original servers cut text to, and the longest message board
+// post they accept.
+const (
+	maxChatSubjectLen    = 255
+	maxFileCommentLen    = 200
+	maxPrivateMessageLen = 4096
+	maxBoardPostLen      = 8192
+)
+
+// nickname returns name as other users are shown it. As on the original servers, each control
+// character becomes a "*": a carriage return in a name would start a line of its own in other
+// users' chat windows.
 func nickname(name []byte) []byte {
 	if len(name) == 0 {
 		return []byte(blankNickname)
 	}
-	if len(name) <= maxNicknameLen {
-		return name
+	name = cutText(name, maxNicknameLen)
+	for i, c := range name {
+		if c < 0x20 || c == 0x7f {
+			name = bytes.Clone(name)
+			for j := i; j < len(name); j++ {
+				if name[j] < 0x20 || name[j] == 0x7f {
+					name[j] = '*'
+				}
+			}
+			break
+		}
 	}
-	if utf8.Valid(name) {
-		return []byte(truncateUTF8(string(name), maxNicknameLen))
+	return name
+}
+
+// cutText returns no more than the first limit bytes of text, without splitting a character
+// where the text is UTF-8.
+func cutText(text []byte, limit int) []byte {
+	if len(text) <= limit {
+		return text
 	}
-	return name[:maxNicknameLen:maxNicknameLen]
+	if utf8.Valid(text) {
+		return []byte(truncateUTF8(string(text), limit))
+	}
+	return text[:limit:limit]
 }
 
 // nicknameBanned reports whether the client's name is banned, either as it is shown or as the

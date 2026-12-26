@@ -43,11 +43,20 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if errors.Is(err, ErrDropBoxAccess) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
+	if err == nil {
+		_, err = fw.DataFile()
+	}
+	if err != nil && isDeadAlias(cc.ReadFileStore(), fullFilePath) {
+		// All that the original servers tell of an alias whose item is gone.
+		return append(res, cc.NewReply(t,
+			hotline.NewField(hotline.FieldFileTypeString, []byte("Unattached Alias")),
+			hotline.NewField(hotline.FieldFileCreatorString, []byte("n/a")),
+			hotline.NewField(hotline.FieldFileType, []byte(fileTypeAlias)),
+			hotline.NewField(hotline.FieldFileName, fileName),
+		))
+	}
 	if err != nil {
 		cc.Logger.Error("get file info: open file", "err", err)
-		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
-	}
-	if _, err := fw.DataFile(); err != nil {
 		return cc.NewErrReply(t, cc.errText(ErrMsgFileInfoNotFoundTemplate, string(fileName)))
 	}
 
@@ -199,7 +208,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		if partial {
 			hlFile.unmarkIncomplete()
 		}
-		if err := hlFile.Ffo.Info.SetComment(t.Field(hotline.FieldFileComment).Data); err != nil {
+		if err := hlFile.Ffo.Info.SetComment(cutText(t.Field(hotline.FieldFileComment).Data, maxFileCommentLen)); err != nil {
 			cc.Logger.Error("set file info: set comment", "err", err)
 			return failed(err)
 		}
@@ -253,13 +262,24 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	hlFile, err := NewFile(cc.Server.FS, fullFilePath, 0)
+	var fi os.FileInfo
+	if err == nil {
+		fi, err = hlFile.DataFile()
+	}
+	if err != nil && isDeadAlias(cc.ReadFileStore(), fullFilePath) {
+		// An alias whose item is gone can still be deleted, as on the original servers. It is
+		// deleted with the right to delete files, there being no item to say otherwise.
+		if !cc.Authorize(hotline.AccessDeleteFile) {
+			return cc.NewErrReply(t, ErrMsgNotAllowedDeleteFiles)
+		}
+		if err := cc.Server.FS.Remove(fullFilePath); err != nil {
+			cc.Logger.Error("delete file: delete dead alias", "err", err)
+			return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileTemplate, string(fileName), failureReason(err)))
+		}
+		return append(res, cc.NewReply(t))
+	}
 	if err != nil {
 		cc.Logger.Error("delete file: open file", "err", err)
-		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
-	}
-
-	fi, err := hlFile.DataFile()
-	if err != nil {
 		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
 	}
 

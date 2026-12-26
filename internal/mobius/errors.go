@@ -142,6 +142,7 @@ const (
 	ErrMsgGetUserList             = "Error getting user list."
 	ErrMsgJoinChat                = "Error joining chat."
 	ErrMsgPostNews                = "Error posting news."
+	ErrMsgPostNewsTooBig          = "Your news post was not accepted because it was too big."
 	ErrMsgReadMessageBoard        = "Error reading message board."
 	ErrMsgNewsArticleTitleTooLong = "Cannot post news article because the title is too long."
 	ErrMsgNewsCategoryFull        = "Cannot post news article because this news category is full."

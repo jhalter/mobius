@@ -127,11 +127,15 @@ func newFile(fs FileStore, path string, dataOffset, rsrcOffset int64) (*File, er
 }
 
 // TotalSize returns the number of bytes left to send of the data and resource forks, for file
-// lists and file info. A size that does not fit in 32 bits is given as the largest that does.
+// lists and file info. Of an upload that has not finished, these are the bytes received so far. A size that does not fit in 32 bits is given as the largest that does.
 func (f *File) TotalSize() uint32 {
 	var s int64
 
 	info, err := f.fs.Stat(f.dataPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		// An upload that has not finished keeps its data fork under another name.
+		info, err = f.fs.Stat(f.incompletePath)
+	}
 	if err == nil {
 		s += info.Size() - f.dataOffset
 	}

@@ -69,11 +69,14 @@ func (a *Account) HasPassword() bool {
 
 // Read implements io.Reader interface for Account
 func (a *Account) Read(p []byte) (int, error) {
-	fields := []hotline.Field{
-		hotline.NewField(hotline.FieldUserName, []byte(a.Name)),
+	var fields []hotline.Field
+	if a.Name != "" { // the original servers leave an empty name out
+		fields = append(fields, hotline.NewField(hotline.FieldUserName, []byte(a.Name)))
+	}
+	fields = append(fields,
 		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(a.Login))),
 		hotline.NewField(hotline.FieldUserAccess, a.Access[:]),
-	}
+	)
 
 	if a.HasPassword() {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte("x")))

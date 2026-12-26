@@ -124,10 +124,11 @@ func HandleGetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// Never send the stored hash: it is crackable offline, and a client that sends the
 	// field back unchanged in SetUser would have the hash itself become the password.
-	fields := []hotline.Field{
-		hotline.NewField(hotline.FieldUserName, []byte(account.Name)),
-		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))),
+	var fields []hotline.Field
+	if account.Name != "" { // the original servers leave an empty name out
+		fields = append(fields, hotline.NewField(hotline.FieldUserName, []byte(account.Name)))
 	}
+	fields = append(fields, hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))))
 	if account.HasPassword() {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte(passwordPlaceholder)))
 	}

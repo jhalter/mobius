@@ -24,6 +24,10 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedPostMessageBoard)
 	}
 
+	if len(t.Field(hotline.FieldData).Data) > maxBoardPostLen {
+		return cc.NewErrReply(t, ErrMsgPostNewsTooBig)
+	}
+
 	cfg := cc.Server.liveConfig()
 	newsDateTemplate := NewsDateFormat
 	if cfg.NewsDateFormat != "" {
@@ -245,8 +249,11 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgArticleNotFound)
 	}
 
-	res = append(res, cc.NewReply(t,
-		hotline.NewField(hotline.FieldNewsArtTitle, []byte(art.Title)),
+	var fields []hotline.Field
+	if art.Title != "" { // the original servers leave an empty title out
+		fields = append(fields, hotline.NewField(hotline.FieldNewsArtTitle, []byte(art.Title)))
+	}
+	res = append(res, cc.NewReply(t, append(fields,
 		hotline.NewField(hotline.FieldNewsArtPoster, []byte(art.Poster)),
 		hotline.NewField(hotline.FieldNewsArtDate, art.Date[:]),
 		hotline.NewField(hotline.FieldNewsArtPrevArt, art.PrevArt[:]),
@@ -255,7 +262,7 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 		hotline.NewField(hotline.FieldNewsArt1stChildArt, art.FirstChildArt[:]),
 		hotline.NewField(hotline.FieldNewsArtDataFlav, []byte("text/plain")),
 		hotline.NewField(hotline.FieldNewsArtData, []byte(art.Data)),
-	))
+	)...))
 	return res
 }
 
@@ -452,6 +459,9 @@ func HandleGetMsgs(cc *ClientConn, t *Transaction) (res []Transaction) {
 		})
 	}
 
+	if len(newsData) == 0 {
+		return append(res, cc.NewReply(t)) // as the original servers reply while the board is empty
+	}
 	return append(res, cc.NewReply(t, hotline.NewField(hotline.FieldData, newsData)))
 }
 
