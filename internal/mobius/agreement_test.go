@@ -45,16 +45,17 @@ func TestNewAgreement(t *testing.T) {
 
 	t.Run("converts CRLF line endings", func(t *testing.T) {
 		dir := t.TempDir()
-		// The implementation first replaces \n, then \r\n.
-		// Writing raw \r\n: first pass turns \n -> \r, yielding \r\r,
-		// then second pass looks for \r\n which no longer exists.
-		err := os.WriteFile(filepath.Join(dir, agreementFile), []byte("line1\r\nline2"), 0644)
+		// A CR LF pair is one line break, as it is to the original servers.
+		err := os.WriteFile(filepath.Join(dir, agreementFile), []byte("line1\r\nline2\r\n\r\nline3\nline4\rline5"), 0644)
 		require.NoError(t, err)
 
 		ag, err := NewAgreement(dir, "\r")
 		require.NoError(t, err)
-		// \r\n -> first \n becomes \r -> "\r\r" then \r\n replacement finds nothing
-		assert.Equal(t, "line1\r\rline2", string(ag.data))
+		assert.Equal(t, "line1\rline2\r\rline3\rline4\rline5", string(ag.data))
+
+		require.NoError(t, os.WriteFile(filepath.Join(dir, agreementFile), []byte("a\r\nb"), 0644))
+		require.NoError(t, ag.Reload())
+		assert.Equal(t, "a\rb", string(ag.data))
 	})
 
 	t.Run("preserves content when line ending is newline", func(t *testing.T) {

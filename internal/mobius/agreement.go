@@ -25,9 +25,7 @@ func NewAgreement(path, lineEndings string) (*Agreement, error) {
 		return &Agreement{}, fmt.Errorf("read file: %w", err)
 	}
 
-	// Swap line breaks
-	agreement := strings.ReplaceAll(string(data), "\n", lineEndings)
-	agreement = strings.ReplaceAll(agreement, "\r\n", lineEndings)
+	agreement := swapLineBreaks(string(data), lineEndings)
 
 	return &Agreement{
 		data:        []byte(agreement),
@@ -45,9 +43,7 @@ func (a *Agreement) Reload() error {
 		return fmt.Errorf("read file: %w", err)
 	}
 
-	// Swap line breaks
-	agreement := strings.ReplaceAll(string(data), "\n", a.lineEndings)
-	agreement = strings.ReplaceAll(agreement, "\r\n", a.lineEndings)
+	agreement := swapLineBreaks(string(data), a.lineEndings)
 
 	a.data = []byte(agreement)
 
@@ -80,4 +76,12 @@ func (a *Agreement) AgreementBytes() []byte {
 	out := make([]byte, len(a.data))
 	copy(out, a.data)
 	return out
+}
+
+// swapLineBreaks gives every line of text the line ending the clients expect.
+// A CR LF pair is one line break, as it is to the original servers, so it is
+// taken as a whole before a line feed on its own.
+func swapLineBreaks(text, lineEndings string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	return strings.ReplaceAll(text, "\n", lineEndings)
 }
