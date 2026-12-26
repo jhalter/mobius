@@ -886,6 +886,7 @@ func TestHandlePostNewsArt(t *testing.T) {
 					0,
 					hotline.NewField(hotline.FieldNewsPath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x77, 0x77, 0x77}),
 					hotline.NewField(hotline.FieldNewsArtID, []byte{0x00, 0x00, 0x00, 0x00}),
+					hotline.NewField(hotline.FieldNewsArtData, []byte("text")),
 				),
 			},
 			wantRes: []Transaction{
@@ -923,6 +924,7 @@ func TestHandlePostNewsArt(t *testing.T) {
 					0,
 					hotline.NewField(hotline.FieldNewsPath, []byte{0x00, 0x01, 0x00, 0x00, 0x03, 0x77, 0x77, 0x77}),
 					hotline.NewField(hotline.FieldNewsArtID, []byte{0x00, 0x00, 0x00, 0x00}),
+					hotline.NewField(hotline.FieldNewsArtData, []byte("text")),
 				),
 			},
 			wantRes: []Transaction{
@@ -1115,6 +1117,7 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 			name: "with access returns news categories",
 			args: args{
 				cc: &ClientConn{
+					Version: []byte{0, 190},
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
@@ -1268,6 +1271,7 @@ func TestHandlePostNewsArt_CategoryFull(t *testing.T) {
 			hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("General")),
 			hotline.NewField(hotline.FieldNewsArtID, []byte{0, 0, 0, 0}),
 			hotline.NewField(hotline.FieldNewsArtTitle, []byte(long)),
+			hotline.NewField(hotline.FieldNewsArtData, []byte("text")),
 		)
 		res = HandlePostNewsArt(cc, &tran)
 		if res[0].ErrorCode != 0 {

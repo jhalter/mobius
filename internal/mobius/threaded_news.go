@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/jhalter/hotline"
@@ -54,7 +55,8 @@ func (n *ThreadedNewsYAML) CreateGrouping(newsPath []string, name string, t [2]b
 	if err != nil {
 		return err
 	}
-	if _, exists := cats[name]; exists {
+	// As on Hotline Server 1.9.1, a name that differs from another only in case is taken.
+	if _, exists := newsKey(cats, name); exists {
 		return fmt.Errorf("%w: %q", errNewsItemExists, name)
 	}
 	cats[name] = NewsGrouping{
@@ -127,8 +129,9 @@ func (n *ThreadedNewsYAML) GetArticle(newsPath []string, articleID uint32) *News
 	cats := n.ThreadedNews.Categories
 
 	for _, fp := range newsPath {
-		cat = cats[fp]
-		cats = cats[fp].SubCats
+		key, _ := newsKey(cats, fp)
+		cat = cats[key]
+		cats = cat.SubCats
 	}
 
 	art := cat.Articles[articleID]
@@ -161,10 +164,28 @@ func (n *ThreadedNewsYAML) GetCategories(paths []string) []NewsGrouping {
 func (n *ThreadedNewsYAML) getCatByPath(paths []string) map[string]NewsGrouping {
 	cats := n.ThreadedNews.Categories
 	for _, path := range paths {
-		cats = cats[path].SubCats
+		key, _ := newsKey(cats, path)
+		cats = cats[key].SubCats
 	}
 
 	return cats
+}
+
+// newsKey returns the name under which items holds the item called name. As on Hotline Server
+// 1.9.1 the case of a name does not matter. A name that matches exactly wins over one that
+// differs in case, which files of earlier versions may hold beside it.
+func newsKey(items map[string]NewsGrouping, name string) (string, bool) {
+	if _, ok := items[name]; ok {
+		return name, true
+	}
+	var found string
+	var ok bool
+	for key := range items {
+		if strings.EqualFold(key, name) && (!ok || key < found) {
+			found, ok = key, true
+		}
+	}
+	return found, ok
 }
 
 // errNotNewsCategory is returned when articles are listed in, posted to or deleted from a path that is
@@ -199,12 +220,14 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 		cat.Articles = make(map[uint32]*NewsArticle)
 	}
 
-	parentID := parentArticleID
-	if parentID != 0 && cat.Articles[parentID] == nil {
-		return fmt.Errorf("parent article %d does not exist", parentID)
+	// As on Hotline Server 1.9.1, a reply to an article that is not there starts a thread.
+	if cat.Articles[parentArticleID] == nil {
+		article.ParentArt = [4]byte{}
 	}
+	article.PrevArt, article.NextArt, article.FirstChildArt = [4]byte{}, [4]byte{}, [4]byte{}
 
-	nextID, _, err := nextNewsArticleID(cat.Articles)
+	oldCat := cat
+	nextID, err := cat.nextArticleID()
 	if err != nil {
 		return err
 	}
@@ -215,6 +238,7 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 		delete(cat.Articles, nextID)
 		return err
 	}
+	// The new article has no links yet, so it comes last among the replies to its parent.
 	linkArticles(cat.Articles)
 
 	cats[catName] = cat
@@ -222,7 +246,7 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 	if err := n.writeFile(); err != nil {
 		delete(cat.Articles, nextID)
 		linkArticles(cat.Articles)
-		cats[catName] = cat
+		cats[catName] = oldCat
 		return err
 	}
 
@@ -230,7 +254,7 @@ func (n *ThreadedNewsYAML) PostArticle(newsPath []string, parentArticleID uint32
 }
 
 // DeleteArticle deletes an article. With recursive, every reply below it goes too; otherwise its
-// replies move up to the article that it was itself a reply to, or to the top.
+// first reply takes its place: see articlesWithout.
 func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, recursive bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -247,8 +271,10 @@ func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, re
 		return fmt.Errorf("news article %d does not exist", articleID)
 	}
 
-	// Work on a copy, so that a failed write changes nothing.
+	// Work on a copy, so that a failed write changes nothing. The number of the article is not
+	// given again.
 	oldCat := cat
+	cat.LastArticleID = max(cat.LastArticleID, slices.Max(slices.Collect(maps.Keys(cat.Articles))))
 	cat.Articles = articlesWithout(oldCat.Articles, articleID, recursive)
 	cats[catName] = cat
 
@@ -260,78 +286,133 @@ func (n *ThreadedNewsYAML) DeleteArticle(newsPath []string, articleID uint32, re
 	return nil
 }
 
-// articlesWithout returns a copy of articles without the article id, linked up again as if it had
-// never been posted. See DeleteArticle for what becomes of its replies.
+// articlesWithout returns a copy of articles without the article id. With recursive its replies
+// go with it. Otherwise, as on Hotline Server 1.9.1, the thread stays one thread: the first reply
+// takes the article's place, and the other replies become replies to that one, after those it
+// already has.
 func articlesWithout(articles map[uint32]*NewsArticle, id uint32, recursive bool) map[uint32]*NewsArticle {
-	replies := map[uint32][]uint32{}
-	for replyID, art := range articles {
-		parentID := binary.BigEndian.Uint32(art.ParentArt[:])
-		replies[parentID] = append(replies[parentID], replyID)
-	}
-
-	deleted := map[uint32]bool{id: true}
-	if recursive {
-		for pending := []uint32{id}; len(pending) > 0; pending = pending[1:] {
-			for _, replyID := range replies[pending[0]] {
-				if !deleted[replyID] {
-					deleted[replyID] = true
-					pending = append(pending, replyID)
-				}
-			}
-		}
-	}
+	replies := threads(articles)
 
 	kept := make(map[uint32]*NewsArticle, len(articles))
 	for keptID, art := range articles {
-		if !deleted[keptID] {
-			artCopy := *art
-			kept[keptID] = &artCopy
-		}
+		artCopy := *art
+		kept[keptID] = &artCopy
 	}
 
-	// The parent may itself be missing: older versions left replies to deleted articles behind.
-	newParent := articles[id].ParentArt
-	if kept[binary.BigEndian.Uint32(newParent[:])] == nil {
-		newParent = [4]byte{}
+	parentID := binary.BigEndian.Uint32(kept[id].ParentArt[:])
+	if kept[parentID] == nil || parentID == id {
+		parentID = 0 // older versions left replies to deleted articles behind
 	}
-	for _, replyID := range replies[id] {
-		if art := kept[replyID]; art != nil {
-			art.ParentArt = newParent
+	place := slices.Index(replies[parentID], id)
+
+	if orphans := replies[id]; recursive || len(orphans) == 0 {
+		replies[parentID] = slices.Delete(replies[parentID], place, place+1)
+		for pending := []uint32{id}; len(pending) > 0; pending = pending[1:] {
+			if recursive {
+				pending = append(pending, replies[pending[0]]...)
+			}
+			delete(replies, pending[0])
+			delete(kept, pending[0])
 		}
+	} else {
+		heir := orphans[0]
+		replies[parentID][place] = heir
+		binary.BigEndian.PutUint32(kept[heir].ParentArt[:], parentID)
+		for _, orphan := range orphans[1:] {
+			binary.BigEndian.PutUint32(kept[orphan].ParentArt[:], heir)
+		}
+		replies[heir] = append(replies[heir], orphans[1:]...)
+		delete(replies, id)
+		delete(kept, id)
 	}
 
-	linkArticles(kept)
+	setLinks(kept, replies)
 	return kept
 }
 
-// linkArticles sets each article's links as Hotline Server 1.9.1 does: previous and next are the
-// neighbours among the articles with the same parent, in the order they were posted, and the first
-// child is the oldest reply. A reply whose parent is gone counts as a top-level article.
-func linkArticles(articles map[uint32]*NewsArticle) {
+// threads returns the replies to each article, and under 0 the articles that are replies to
+// none, in their order. The order is the one the articles' links give; an article the links do
+// not reach, such as one just posted, comes after those they do, by number. A reply whose parent
+// is gone counts as a reply to none.
+func threads(articles map[uint32]*NewsArticle) map[uint32][]uint32 {
+	byParent := map[uint32][]uint32{}
+	for _, id := range slices.Sorted(maps.Keys(articles)) {
+		parentID := binary.BigEndian.Uint32(articles[id].ParentArt[:])
+		if articles[parentID] == nil || parentID == id {
+			parentID = 0
+		}
+		byParent[parentID] = append(byParent[parentID], id)
+	}
+
+	replies := make(map[uint32][]uint32, len(byParent))
+	for parentID, ids := range byParent {
+		const sibling, listed = 1, 2
+		state := make(map[uint32]int, len(ids))
+		for _, id := range ids {
+			state[id] = sibling
+		}
+
+		// The first is the one the parent names, or else the one that follows none of the others.
+		var first uint32
+		if parent := articles[parentID]; parent != nil {
+			first = binary.BigEndian.Uint32(parent.FirstChildArt[:])
+		}
+		if state[first] == 0 {
+			for _, id := range ids {
+				if state[binary.BigEndian.Uint32(articles[id].PrevArt[:])] == 0 {
+					first = id
+					break
+				}
+			}
+		}
+
+		ordered := make([]uint32, 0, len(ids))
+		for id := first; state[id] == sibling; id = binary.BigEndian.Uint32(articles[id].NextArt[:]) {
+			ordered = append(ordered, id)
+			state[id] = listed
+		}
+		for _, id := range ids {
+			if state[id] == sibling {
+				ordered = append(ordered, id)
+			}
+		}
+		replies[parentID] = ordered
+	}
+	return replies
+}
+
+// setLinks sets each article's links from replies, the order threads returns: previous and next
+// are the neighbours among the replies to the same article, and the first child is the first
+// reply. An article whose parent is gone is given no parent.
+func setLinks(articles map[uint32]*NewsArticle, replies map[uint32][]uint32) {
 	for _, art := range articles {
 		art.PrevArt, art.NextArt, art.FirstChildArt = [4]byte{}, [4]byte{}, [4]byte{}
 	}
-
-	lastSibling := map[uint32]uint32{}
-	for _, id := range slices.Sorted(maps.Keys(articles)) {
-		art := articles[id]
-		parentID := binary.BigEndian.Uint32(art.ParentArt[:])
-		parent := articles[parentID]
-		if parent == nil || parent == art {
-			parentID, parent = 0, nil
+	for parentID, ids := range replies {
+		for i, id := range ids {
+			art := articles[id]
+			binary.BigEndian.PutUint32(art.ParentArt[:], parentID)
+			if i > 0 {
+				binary.BigEndian.PutUint32(art.PrevArt[:], ids[i-1])
+			} else if parentID != 0 {
+				binary.BigEndian.PutUint32(articles[parentID].FirstChildArt[:], id)
+			}
+			if i < len(ids)-1 {
+				binary.BigEndian.PutUint32(art.NextArt[:], ids[i+1])
+			}
 		}
-		if prevID, ok := lastSibling[parentID]; ok {
-			binary.BigEndian.PutUint32(art.PrevArt[:], prevID)
-			binary.BigEndian.PutUint32(articles[prevID].NextArt[:], id)
-		} else if parent != nil {
-			binary.BigEndian.PutUint32(parent.FirstChildArt[:], id)
-		}
-		lastSibling[parentID] = id
 	}
 }
 
-// linkGroupings links the articles of every category in groupings, bundles included. Files written
-// by earlier versions chained all of a category's articles together whatever their parent.
+// linkArticles puts the articles' links in order as Hotline Server 1.9.1 keeps them, with any
+// article they do not yet reach added after its siblings. Files written by earlier versions
+// chained all of a category's articles together whatever their parent: those come out in the
+// order of their numbers.
+func linkArticles(articles map[uint32]*NewsArticle) {
+	setLinks(articles, threads(articles))
+}
+
+// linkGroupings links the articles of every category in groupings, bundles included.
 func linkGroupings(groupings map[string]NewsGrouping) {
 	for _, g := range groupings {
 		if len(g.Articles) > 0 {

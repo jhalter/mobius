@@ -429,16 +429,17 @@ func TestThreadedNewsYAML_PostArticleRefusesNonCategories(t *testing.T) {
 	}
 }
 
-func TestThreadedNewsYAML_PostArticleRefusesReplyToMissingParent(t *testing.T) {
+// As on Hotline Server 1.9.1, a reply to an article that is not there starts a thread.
+func TestThreadedNewsYAML_ReplyToMissingParentStartsAThread(t *testing.T) {
 	tn := newTestThreadedNews(t)
-	before := readNewsFile(t, tn)
 
-	err := tn.PostArticle([]string{"General"}, 99, NewsArticle{Title: "Reply", Poster: "guest"})
-	require.Error(t, err)
+	require.NoError(t, tn.PostArticle([]string{"General"}, 99, NewsArticle{Title: "Reply", Poster: "guest"}))
 
-	assert.Equal(t, before, readNewsFile(t, tn))
-	assert.Nil(t, tn.GetArticle([]string{"General"}, 2))
-	assert.Equal(t, [4]byte{}, tn.GetArticle([]string{"General"}, 1).NextArt)
+	posted := tn.GetArticle([]string{"General"}, 2)
+	require.NotNil(t, posted)
+	assert.Equal(t, [4]byte{}, posted.ParentArt)
+	assert.Equal(t, [4]byte{0, 0, 0, 1}, posted.PrevArt)
+	assert.Equal(t, [4]byte{0, 0, 0, 2}, tn.GetArticle([]string{"General"}, 1).NextArt)
 }
 
 func TestThreadedNewsYAML_PostArticleRefusesLongTitleOrPoster(t *testing.T) {

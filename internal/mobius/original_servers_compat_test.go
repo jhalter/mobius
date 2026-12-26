@@ -1344,3 +1344,193 @@ func TestPlatformFlagsAreSentAsZero(t *testing.T) {
 		assert.Zero(t, f.Ffo.Info.PlatformFlags, name)
 	}
 }
+
+// newsOrder returns the IDs of the category's articles as the list gives them, with each one's
+// parent.
+func newsOrder(t *testing.T, tn *ThreadedNewsYAML, category string) (ids, parents []uint32) {
+	t.Helper()
+	list, err := tn.ListArticles([]string{category})
+	require.NoError(t, err)
+	for _, a := range list.Articles {
+		ids, parents = append(ids, a.ID), append(parents, a.ParentID)
+	}
+	return ids, parents
+}
+
+// newsCategoryOf makes a category with one article for each parent, numbered from 1.
+func newsCategoryOf(t *testing.T, tn *ThreadedNewsYAML, category string, parents ...uint32) {
+	t.Helper()
+	require.NoError(t, tn.CreateGrouping(nil, category, newsCategory))
+	for _, parent := range parents {
+		require.NoError(t, tn.PostArticle([]string{category}, parent, NewsArticle{Title: "t", Data: "text"}))
+	}
+}
+
+// As on Hotline Server 1.9.1, a category's articles are listed thread by thread.
+func TestNewsListGoesThreadByThread(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	// 1 [2 [3], 5], 4 [6], 7
+	newsCategoryOf(t, tn, "Top", 0, 1, 2, 0, 1, 4, 0)
+	ids, parents := newsOrder(t, tn, "Top")
+	assert.Equal(t, []uint32{1, 2, 3, 5, 4, 6, 7}, ids)
+	assert.Equal(t, []uint32{0, 1, 2, 1, 0, 4, 0}, parents)
+
+	require.NoError(t, tn.Reload())
+	ids, _ = newsOrder(t, tn, "Top")
+	assert.Equal(t, []uint32{1, 2, 3, 5, 4, 6, 7}, ids, "after a restart")
+}
+
+// When an article goes and its replies stay, the first reply takes its place and the others
+// become replies to that one, after the replies it has: the thread stays one thread.
+func TestNewsRepliesOfADeletedArticleStayOneThread(t *testing.T) {
+	tn := newTestThreadedNews(t)
+
+	// Parent 1 with replies 2 and 3, a reply 4 to 2, and another article 5.
+	newsCategoryOf(t, tn, "Flat", 0, 1, 1, 2, 0)
+	require.NoError(t, tn.DeleteArticle([]string{"Flat"}, 1, false))
+	ids, parents := newsOrder(t, tn, "Flat")
+	assert.Equal(t, []uint32{2, 4, 3, 5}, ids)
+	assert.Equal(t, []uint32{0, 2, 2, 0}, parents)
+
+	newsCategoryOf(t, tn, "Mid", 0, 1, 1, 2, 0)
+	require.NoError(t, tn.DeleteArticle([]string{"Mid"}, 2, false))
+	ids, parents = newsOrder(t, tn, "Mid")
+	assert.Equal(t, []uint32{1, 4, 3, 5}, ids, "the reply's reply stands where the reply stood")
+	assert.Equal(t, []uint32{0, 1, 1, 0}, parents)
+
+	// The order is not the order of the numbers, so it has to survive a restart.
+	require.NoError(t, tn.Reload())
+	ids, _ = newsOrder(t, tn, "Flat")
+	assert.Equal(t, []uint32{2, 4, 3, 5}, ids)
+	ids, _ = newsOrder(t, tn, "Mid")
+	assert.Equal(t, []uint32{1, 4, 3, 5}, ids)
+
+	newsCategoryOf(t, tn, "Deep", 0, 1, 1, 2, 0)
+	require.NoError(t, tn.DeleteArticle([]string{"Deep"}, 1, true))
+	ids, _ = newsOrder(t, tn, "Deep")
+	assert.Equal(t, []uint32{5}, ids, "with its replies")
+}
+
+// An article's number is never given to another, even after a restart.
+func TestNewsArticleNumbersAreNotGivenTwice(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	newsCategoryOf(t, tn, "Leaf", 0, 1, 1)
+	require.NoError(t, tn.DeleteArticle([]string{"Leaf"}, 3, false))
+	require.NoError(t, tn.DeleteArticle([]string{"Leaf"}, 2, false))
+	require.NoError(t, tn.Reload())
+
+	require.NoError(t, tn.PostArticle([]string{"Leaf"}, 1, NewsArticle{Title: "late", Data: "text"}))
+	ids, _ := newsOrder(t, tn, "Leaf")
+	assert.Equal(t, []uint32{1, 4}, ids)
+}
+
+// The case of a bundle's or category's name does not matter.
+func TestNewsNamesWithoutRegardToCase(t *testing.T) {
+	tn := newTestThreadedNews(t)
+
+	require.ErrorIs(t, tn.CreateGrouping(nil, "GENERAL", newsCategory), errNewsItemExists)
+	require.ErrorIs(t, tn.CreateGrouping(nil, "archive", newsBundle), errNewsItemExists)
+
+	require.NoError(t, tn.PostArticle([]string{"general"}, 0, NewsArticle{Title: "other case", Data: "text"}))
+	require.NotNil(t, tn.GetArticle([]string{"GENERAL"}, 2))
+	assert.Len(t, tn.NewsItem([]string{"General"}).Articles, 2, "one category, under the name it was made with")
+	assert.Len(t, tn.GetCategories([]string{"ARCHIVE"}), 1)
+
+	require.NoError(t, tn.DeleteNewsItem([]string{"ARCHIVE", "old news"}))
+	assert.Empty(t, tn.GetCategories([]string{"Archive"}))
+}
+
+// An article keeps the flavor and flags it was posted with, and is given only in that flavor.
+func TestNewsArticleFlavorAndFlags(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	cc := newsHandlerConn(tn, "poster", hotline.AccessNewsPostArt, hotline.AccessNewsReadArt)
+	path := hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath("General"))
+	only := func(replies []Transaction) *Transaction {
+		require.Len(t, replies, 1)
+		return &replies[0]
+	}
+	post := func(fields ...hotline.Field) *Transaction {
+		tran := NewTransaction(hotline.TranPostNewsArt, 0, append([]hotline.Field{path}, fields...)...)
+		return only(HandlePostNewsArt(cc, &tran))
+	}
+	read := func(id byte, fields ...hotline.Field) *Transaction {
+		tran := NewTransaction(hotline.TranGetNewsArtData, 0,
+			append([]hotline.Field{path, hotline.NewField(hotline.FieldNewsArtID, []byte{id})}, fields...)...)
+		return only(HandleGetNewsArtData(cc, &tran))
+	}
+	flavor := func(s string) hotline.Field { return hotline.NewField(hotline.FieldNewsArtDataFlav, []byte(s)) }
+	text := hotline.NewField(hotline.FieldNewsArtData, []byte("<b>body</b>"))
+
+	// Article 2: another flavor, flags in two bytes, and no parent field.
+	require.Zero(t, post(text, flavor("text/html"), hotline.NewField(hotline.FieldNewsArtFlags, []byte{0, 5})).ErrorCode)
+	// Article 3: no flavor is text/plain. Article 4: a flavor of 40 bytes is kept to 31.
+	require.Zero(t, post(text).ErrorCode)
+	require.Zero(t, post(text, flavor(strings.Repeat("f", 40))).ErrorCode)
+
+	// No text, no article.
+	assert.Equal(t, ErrMsgPostArticleInvalid, string(post(flavor("text/plain")).Field(hotline.FieldError).Data))
+	assert.Equal(t, ErrMsgPostArticleInvalid, string(post(hotline.NewField(hotline.FieldNewsArtData, nil)).Field(hotline.FieldError).Data))
+	require.Len(t, tn.NewsItem([]string{"General"}).Articles, 4)
+
+	assert.Equal(t, ErrMsgArticleNotFound, string(read(2, flavor("text/plain")).Field(hotline.FieldError).Data))
+	assert.Equal(t, ErrMsgArticleNotFound, string(read(2, flavor("TEXT/HTML")).Field(hotline.FieldError).Data))
+	assert.Equal(t, ErrMsgArticleNotFound, string(read(2, flavor("")).Field(hotline.FieldError).Data))
+	got := read(2, flavor("text/html"))
+	require.Zero(t, got.ErrorCode)
+	assert.Equal(t, "text/html", string(got.Field(hotline.FieldNewsArtDataFlav).Data))
+	assert.Equal(t, "<b>body</b>", string(got.Field(hotline.FieldNewsArtData).Data))
+	assert.Zero(t, read(2).ErrorCode, "a request that names no flavor is given the article")
+
+	assert.Zero(t, read(3, flavor("text/plain")).ErrorCode)
+	assert.Zero(t, read(4, flavor(strings.Repeat("f", 31))).ErrorCode)
+	assert.NotZero(t, read(4, flavor(strings.Repeat("f", 40))).ErrorCode)
+
+	// The list gives each article its flavor and flags.
+	listReq := NewTransaction(hotline.TranGetNewsArtNameList, 0, path)
+	data := only(HandleGetNewsArtNameList(cc, &listReq)).Field(hotline.FieldNewsArtListData).Data
+	var list hotline.NewsArticleList
+	require.NoError(t, list.UnmarshalBinary(data))
+	require.Len(t, list.Articles, 4)
+	assert.Equal(t, uint32(5), list.Articles[1].Flags)
+	assert.Equal(t, uint16(len("<b>body</b>")), list.Articles[1].ArticleSize)
+	assert.Equal(t, 1, bytes.Count(data, []byte("\x09text/html")))
+	assert.Equal(t, 2, bytes.Count(data, []byte("\x0atext/plain")))
+	assert.Equal(t, 1, bytes.Count(data, append([]byte{31}, strings.Repeat("f", 31)...)))
+
+	// And after a restart.
+	require.NoError(t, tn.Reload())
+	assert.Zero(t, read(2, flavor("text/html")).ErrorCode)
+	assert.Equal(t, uint32(5), tn.GetArticle([]string{"General"}, 2).Flags)
+}
+
+// Only a bundle has a list of items, and a client that gave no version is sent the older form.
+func TestNewsItemListForms(t *testing.T) {
+	tn := newTestThreadedNews(t)
+	cc := newsHandlerConn(tn, "reader", hotline.AccessNewsReadArt)
+	list := func(path ...string) *Transaction {
+		tran := NewTransaction(hotline.TranGetNewsCatNameList, 0)
+		if len(path) > 0 {
+			tran.Fields = append(tran.Fields, hotline.NewField(hotline.FieldNewsPath, encodeTestNewsPath(path...)))
+		}
+		replies := HandleGetNewsCatNameList(cc, &tran)
+		require.Len(t, replies, 1)
+		return &replies[0]
+	}
+
+	assert.Equal(t, ErrMsgNewsFolderNotFound, string(list("General").Field(hotline.FieldError).Data), "a category is no bundle")
+	assert.Equal(t, ErrMsgNewsFolderNotFound, string(list("nope").Field(hotline.FieldError).Data))
+
+	// No version: a byte for the kind, 1 for a bundle and 10 for a category, and the name.
+	var old []string
+	for _, f := range list().Fields {
+		require.Equal(t, hotline.FieldNewsCatListData, f.Type)
+		old = append(old, string(f.Data))
+	}
+	assert.Equal(t, []string{"\x01Archive", "\x0aGeneral"}, old)
+	assert.Equal(t, "\x0aOld News", string(list("archive").Field(hotline.FieldNewsCatListData).Data))
+
+	cc.Version = []byte{0, 190}
+	for _, f := range list().Fields {
+		assert.Equal(t, hotline.FieldNewsCatListData15, f.Type)
+	}
+}

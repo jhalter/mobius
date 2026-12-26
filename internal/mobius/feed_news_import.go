@@ -91,7 +91,7 @@ func (m *FeedNewsManager) importFeedArticles(
 			continue
 		}
 
-		articleID, _, err := nextNewsArticleID(working.Articles)
+		articleID, err := working.nextArticleID()
 		if err != nil {
 			return feedImportResult{}, err
 		}
@@ -143,10 +143,12 @@ func (n *ThreadedNewsYAML) feedCategoryLocked(newsPath []string) (map[string]New
 	}
 	categories := n.ThreadedNews.Categories
 	for i, segment := range newsPath {
-		category, ok := categories[segment]
+		// The case of a name does not matter: the item is returned under the name it has.
+		segment, ok := newsKey(categories, segment)
 		if !ok {
 			return nil, "", NewsGrouping{}, false
 		}
+		category := categories[segment]
 		if i == len(newsPath)-1 {
 			return categories, segment, category, true
 		}
@@ -185,26 +187,13 @@ func cloneNewsCategory(category NewsGrouping) NewsGrouping {
 	return clone
 }
 
-func nextNewsArticleID(articles map[uint32]*NewsArticle) (uint32, uint32, error) {
-	var previousID uint32
-	for id := range articles {
-		if id > previousID {
-			previousID = id
-		}
-	}
-	if previousID == math.MaxUint32 {
-		return 0, 0, errors.New("news category exhausted article IDs")
-	}
-	return previousID + 1, previousID, nil
-}
-
 func validateNewsArticleListSize(articles map[uint32]*NewsArticle) error {
 	category := NewsGrouping{Articles: articles}
 	list, err := category.articleList()
 	if err != nil {
 		return err
 	}
-	encoded, err := list.MarshalBinary()
+	encoded, err := encodeArticleList(list, func(id uint32) string { return articles[id].flavor() })
 	if err != nil {
 		return err
 	}

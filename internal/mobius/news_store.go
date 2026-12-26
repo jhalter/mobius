@@ -1,10 +1,10 @@
 package mobius
 
 import (
-	"cmp"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math"
-	"slices"
 
 	"github.com/jhalter/hotline"
 )
@@ -38,11 +38,14 @@ type ThreadedNews struct {
 // NewsGrouping is a stored news bundle or category. Bundles hold other groupings in SubCats;
 // categories hold articles, keyed by article ID.
 type NewsGrouping struct {
-	Type      [2]byte                 `yaml:"Type,flow"` // newsBundle or newsCategory
-	Name      string                  `yaml:"Name"`
-	Articles  map[uint32]*NewsArticle `yaml:"Articles"` // Optional, if Type is Category
-	SubCats   map[string]NewsGrouping `yaml:"SubCats"`
-	FeedState *NewsFeedCategoryState  `yaml:"FeedState,omitempty"`
+	Type     [2]byte                 `yaml:"Type,flow"` // newsBundle or newsCategory
+	Name     string                  `yaml:"Name"`
+	Articles map[uint32]*NewsArticle `yaml:"Articles"` // Optional, if Type is Category
+	SubCats  map[string]NewsGrouping `yaml:"SubCats"`
+	// LastArticleID is the highest number an article of the category has had. As on Hotline
+	// Server 1.9.1 a number is never given twice, so it is kept when that article is deleted.
+	LastArticleID uint32                 `yaml:"LastArticleID,omitempty"`
+	FeedState     *NewsFeedCategoryState `yaml:"FeedState,omitempty"`
 }
 
 // NewsFeedCategoryState is durable import metadata for a feed-mapped category. It is only
@@ -64,8 +67,37 @@ type NewsArticle struct {
 	NextArt       [4]byte `yaml:"NextArt,flow"`
 	ParentArt     [4]byte `yaml:"ParentArt,flow"`
 	FirstChildArt [4]byte `yaml:"FirstChildArtArt,flow"`
-	DataFlav      []byte  `yaml:"-"` // MIME type string. Always "text/plain".
+	DataFlav      []byte  `yaml:"-"` // Not stored: see Flavor.
 	Data          string  `yaml:"Data"`
+	// Flavor is the MIME type the article was posted with, when it is not text/plain.
+	Flavor string `yaml:"Flavor,omitempty"`
+	// Flags are the flags the article was posted with. The server gives them back in the article
+	// list and does nothing else with them.
+	Flags uint32 `yaml:"Flags,omitempty"`
+}
+
+// maxNewsFlavorBytes is the most Hotline Server 1.9.1 keeps of an article's flavor.
+const maxNewsFlavorBytes = 31
+
+// flavor returns the MIME type of the article.
+func (a *NewsArticle) flavor() string {
+	if a.Flavor == "" {
+		return hotline.NewsFlavor
+	}
+	return a.Flavor
+}
+
+// nextArticleID returns the number of the category's next article and counts it as given.
+func (g *NewsGrouping) nextArticleID() (uint32, error) {
+	last := g.LastArticleID
+	for id := range g.Articles {
+		last = max(last, id)
+	}
+	if last == math.MaxUint32 {
+		return 0, errors.New("news category exhausted article IDs")
+	}
+	g.LastArticleID = last + 1
+	return g.LastArticleID, nil
 }
 
 // listEntry returns the grouping's entry in a TranGetNewsCatNameList reply.
@@ -77,25 +109,57 @@ func (g NewsGrouping) listEntry() hotline.NewsItem {
 	}
 }
 
-// articleList returns the list of the category's articles, sorted by ID, for a
-// TranGetNewsArtNameList reply.
+// articleList returns the list of the category's articles for a TranGetNewsArtNameList reply.
+// As on Hotline Server 1.9.1 it goes thread by thread: each article is followed by its replies,
+// and each of those by its own, before the next article of the same level.
 func (g NewsGrouping) articleList() (hotline.NewsArticleList, error) {
 	newsArts := make([]hotline.NewsArticleInfo, 0, len(g.Articles))
-	for id, art := range g.Articles {
-		newsArts = append(newsArts, hotline.NewsArticleInfo{
-			ID:          id, // The map key is the article's ID.
-			TimeStamp:   art.Date,
-			ParentID:    binary.BigEndian.Uint32(art.ParentArt[:]),
-			Title:       art.Title,
-			Poster:      art.Poster,
-			ArticleSize: uint16(min(len(art.Data), math.MaxUint16)),
-		})
+	replies := threads(g.Articles)
+	var list func(parentID uint32)
+	list = func(parentID uint32) {
+		for _, id := range replies[parentID] {
+			art := g.Articles[id]
+			newsArts = append(newsArts, hotline.NewsArticleInfo{
+				ID:          id, // The map key is the article's ID.
+				TimeStamp:   art.Date,
+				ParentID:    parentID,
+				Flags:       art.Flags,
+				Title:       art.Title,
+				Poster:      art.Poster,
+				ArticleSize: uint16(min(len(art.Data), math.MaxUint16)),
+			})
+			list(id)
+		}
 	}
-
-	// Sorting by ID is what lets clients display the threading correctly.
-	slices.SortFunc(newsArts, func(a, b hotline.NewsArticleInfo) int {
-		return cmp.Compare(a.ID, b.ID)
-	})
+	list(0)
 
 	return hotline.NewsArticleList{Articles: newsArts}, nil
+}
+
+// encodeArticleList encodes list for field 321, each article with the flavor it was posted
+// with, which flavor gives for an article's ID.
+func encodeArticleList(list hotline.NewsArticleList, flavor func(id uint32) string) ([]byte, error) {
+	head := list
+	head.Articles = nil
+	b, err := head.MarshalBinary()
+	if err != nil {
+		return nil, err
+	}
+	binary.BigEndian.PutUint32(b[4:8], uint32(len(list.Articles)))
+
+	// An entry ends with its one flavor: the length of its name, the name, and the size of the text.
+	const plainTail = 1 + len(hotline.NewsFlavor) + 2
+	for i, art := range list.Articles {
+		entry, err := art.MarshalBinary()
+		if err != nil {
+			return nil, fmt.Errorf("news article %d: %w", i+1, err)
+		}
+		if f := flavor(art.ID); f != hotline.NewsFlavor && len(f) <= math.MaxUint8 {
+			entry = append(entry[:len(entry)-plainTail], byte(len(f)))
+			entry = append(entry, f...)
+			entry = binary.BigEndian.AppendUint16(entry, art.ArticleSize)
+		}
+		b = append(b, entry...)
+	}
+	return b, nil
 }

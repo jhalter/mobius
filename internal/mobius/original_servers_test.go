@@ -939,7 +939,8 @@ func TestDeleteArticleWithReplies(t *testing.T) {
 	}{
 		{"whole thread", 1, true, map[uint32][4]uint32{2: {}}},
 		{"part of a thread", 3, true, map[uint32][4]uint32{1: {0, 5, 0, 2}, 2: {0, 0, 1, 0}, 5: {1, 0, 0, 0}}},
-		{"parent only", 1, false, map[uint32][4]uint32{2: {0, 0, 0, 3}, 3: {0, 4, 2, 5}, 4: {3, 0, 0, 0}, 5: {0, 0, 3, 0}}},
+		// The first reply takes the parent's place, and the other reply becomes a reply to it.
+		{"parent only", 1, false, map[uint32][4]uint32{2: {0, 0, 3, 0}, 3: {0, 4, 0, 2}, 4: {3, 0, 0, 5}, 5: {3, 0, 4, 0}}},
 		{"middle only", 3, false, map[uint32][4]uint32{1: {0, 4, 0, 2}, 2: {0, 0, 1, 0}, 4: {1, 0, 0, 5}, 5: {1, 0, 4, 0}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

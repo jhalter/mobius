@@ -80,13 +80,26 @@ func HandleGetNewsCatNameList(cc *ClientConn, t *Transaction) (res []Transaction
 		return cc.NewErrReply(t, ErrMsgNewsFolderNotFound)
 	}
 
-	// Every stored item has a type, so one without is not there. The top level always exists.
-	if len(pathStrs) > 0 && cc.Server.ThreadedNewsMgr.NewsItem(pathStrs).Type == [2]byte{} {
+	// Only a bundle has a list, and the top level, which always exists. As on Hotline Server
+	// 1.9.1 a category is no more a folder than an item that is not there.
+	if len(pathStrs) > 0 && cc.Server.ThreadedNewsMgr.NewsItem(pathStrs).Type != newsBundle {
 		return cc.NewErrReply(t, ErrMsgNewsFolderNotFound)
 	}
 
+	// A client that gave no version at login is sent the older form of the list, as Hotline
+	// Server 1.9.1 sends it: a byte for the kind of item and its name.
+	oldForm := fieldNumber(cc.Version) == 0
+
 	var fields []hotline.Field
 	for _, cat := range cc.Server.ThreadedNewsMgr.GetCategories(pathStrs) {
+		if oldForm {
+			kind := byte(10)
+			if cat.Type == newsBundle {
+				kind = 1
+			}
+			fields = append(fields, hotline.NewField(hotline.FieldNewsCatListData, append([]byte{kind}, cat.Name...)))
+			continue
+		}
 		b, err := cat.listEntry().MarshalBinary()
 		if err != nil {
 			cc.Logger.Error("get news categories", "err", err)
@@ -200,7 +213,13 @@ func HandleGetNewsArtNameList(cc *ClientConn, t *Transaction) (res []Transaction
 		return cc.NewErrReply(t, ErrMsgNewsListInvalid)
 	}
 
-	b, err := nald.MarshalBinary()
+	// Each article is listed with the flavor it was posted with.
+	b, err := encodeArticleList(nald, func(id uint32) string {
+		if art := cc.Server.ThreadedNewsMgr.GetArticle(pathStrs, id); art != nil {
+			return art.flavor()
+		}
+		return hotline.NewsFlavor
+	})
 	if err != nil {
 		cc.Logger.Error("get news article list: read article list data", "err", err)
 		return cc.NewErrReply(t, ErrMsgNewsListInvalid)
@@ -239,17 +258,18 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgArticleCategoryNotFound)
 	}
 
-	convertedID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
-	if err != nil {
-		cc.Logger.Error("get news article: decode article ID", "err", err)
-		return cc.NewErrReply(t, ErrMsgArticleNotFound)
-	}
-
-	art := cc.Server.ThreadedNewsMgr.GetArticle(newsPath, uint32(convertedID))
+	art := cc.Server.ThreadedNewsMgr.GetArticle(newsPath, fieldNumber(t.Field(hotline.FieldNewsArtID).Data))
 	if art == nil {
 		if cc.Server.ThreadedNewsMgr.NewsItem(newsPath).Type != newsCategory {
 			return cc.NewErrReply(t, ErrMsgArticleCategoryNotFound)
 		}
+		return cc.NewErrReply(t, ErrMsgArticleNotFound)
+	}
+
+	// As on Hotline Server 1.9.1, an article is given only in the flavor it was posted with,
+	// named byte for byte. Unlike there, a request that names none is given the article: Mobius
+	// clients up to v0.10.0 sent none.
+	if asked := t.Field(hotline.FieldNewsArtDataFlav).Data; asked != nil && string(asked) != art.flavor() {
 		return cc.NewErrReply(t, ErrMsgArticleNotFound)
 	}
 
@@ -270,7 +290,7 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	res = append(res, cc.NewReply(t, append(fields,
 		hotline.NewField(hotline.FieldNewsArtPoster, []byte(art.Poster)),
-		hotline.NewField(hotline.FieldNewsArtDataFlav, []byte("text/plain")),
+		hotline.NewField(hotline.FieldNewsArtDataFlav, []byte(art.flavor())),
 		hotline.NewField(hotline.FieldNewsArtDate, art.Date[:]),
 	)...))
 	return res
@@ -389,10 +409,25 @@ func HandlePostNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgPostArticleCategoryNotFound)
 	}
 
-	parentArticleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
-	if err != nil {
-		cc.Logger.Error("post news article: decode parent article ID", "err", err)
+	// Without the field, or with the number of an article that is not there, the article starts
+	// a thread, as on Hotline Server 1.9.1.
+	parentArticleID := fieldNumber(t.Field(hotline.FieldNewsArtID).Data)
+
+	// An article has a text. Hotline Server 1.9.1 answers the same, though it goes on to list
+	// such a post.
+	if len(t.Field(hotline.FieldNewsArtData).Data) == 0 {
+		if cc.Server.ThreadedNewsMgr.NewsItem(pathStrs).Type != newsCategory {
+			return cc.NewErrReply(t, ErrMsgPostArticleCategoryNotFound)
+		}
 		return cc.NewErrReply(t, ErrMsgPostArticleInvalid)
+	}
+
+	// The flavor is kept as it was sent, up to the 31 bytes Hotline Server 1.9.1 keeps. A post
+	// without one is text/plain.
+	flavor := t.Field(hotline.FieldNewsArtDataFlav).Data
+	flavor = flavor[:min(len(flavor), maxNewsFlavorBytes)]
+	if string(flavor) == hotline.NewsFlavor {
+		flavor = nil
 	}
 
 	// The article list encodes the title with a 1-byte length, so a longer title would corrupt it.
@@ -403,13 +438,14 @@ func HandlePostNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	err = cc.Server.ThreadedNewsMgr.PostArticle(
 		pathStrs,
-		uint32(parentArticleID),
+		parentArticleID,
 		NewsArticle{
-			Title:    string(title),
-			Poster:   newsPosterName(cc.GetUserName()),
-			Date:     hotline.NewNewsTime(time.Now()),
-			DataFlav: []byte(hotline.NewsFlavor),
-			Data:     string(t.Field(hotline.FieldNewsArtData).Data),
+			Title:  string(title),
+			Poster: newsPosterName(cc.GetUserName()),
+			Date:   hotline.NewNewsTime(time.Now()),
+			Data:   string(t.Field(hotline.FieldNewsArtData).Data),
+			Flavor: string(flavor),
+			Flags:  fieldNumber(t.Field(hotline.FieldNewsArtFlags).Data),
 		},
 	)
 	if errors.Is(err, errNewsArticleListTooLarge) {
