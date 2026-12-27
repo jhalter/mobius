@@ -3,8 +3,6 @@ package mobius
 import (
 	"bufio"
 	"encoding/binary"
-	"fmt"
-	"io"
 	"math/rand"
 	"slices"
 
@@ -80,8 +78,6 @@ func (t *Transaction) UnmarshalBinary(b []byte) error {
 		return err
 	}
 	t.Type, t.ID, t.IsReply, t.ErrorCode, t.Fields = w.Type, w.ID, w.IsReply, w.ErrorCode, w.Fields
-	// Any flag but 0 marks a reply, as on Hotline Server 1.9.1.
-	t.IsReply = b[1] != 0
 	return nil
 }
 
@@ -113,30 +109,4 @@ func requestScanner(data []byte, atEOF bool) (advance int, token []byte, err err
 		return 0, nil, bufio.ErrTooLong
 	}
 	return hotline.TransactionScanner(data, atEOF)
-}
-
-// acceptHandshake reads a client's handshake and answers it as Hotline Server 1.9.1 does. One
-// for another protocol than TRTP gets no answer. One for TRTP that names another sub-protocol
-// than HOTL, a version other than 1 or a sub-version below 2 is answered with error code 1.
-// Both return hotline.ErrInvalidHandshake, and the connection is to be closed.
-func acceptHandshake(rw io.ReadWriter) error {
-	var h [12]byte
-	if _, err := io.ReadFull(rw, h[:]); err != nil {
-		return fmt.Errorf("read handshake: %w", err)
-	}
-	if string(h[:4]) != "TRTP" {
-		return hotline.ErrInvalidHandshake
-	}
-	answer := []byte{'T', 'R', 'T', 'P', 0, 0, 0, 0}
-	ok := string(h[4:8]) == "HOTL" && binary.BigEndian.Uint16(h[8:10]) == 1 && binary.BigEndian.Uint16(h[10:12]) >= 2
-	if !ok {
-		answer[7] = 1
-	}
-	if _, err := rw.Write(answer); err != nil {
-		return fmt.Errorf("send handshake response: %w", err)
-	}
-	if !ok {
-		return hotline.ErrInvalidHandshake
-	}
-	return nil
 }

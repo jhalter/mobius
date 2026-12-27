@@ -118,7 +118,8 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 // creatorName returns the name that Get Info shows for a file's creator. The original server shows
 // the name of the application, which for a text file is SimpleText (ttxt). TTXT is the code that
-// this server gives to files without a known extension.
+// this server gave to files without a known extension before it built against hotline v0.4.0, and
+// information forks stored then still hold it.
 func creatorName(info *hotline.InfoFork) string {
 	if strings.EqualFold(string(info.CreatorSignature), "ttxt") {
 		return "SimpleText"

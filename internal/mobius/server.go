@@ -880,7 +880,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	// cleared once the login transaction has been read.
 	setReadTimeout(rwc, s.loginTimeoutOrDefault())
 
-	if err := acceptHandshake(rwc); err != nil {
+	if err := hotline.AcceptHandshake(rwc); err != nil {
 		return fmt.Errorf("perform handshake: %w", err)
 	}
 	log.handshakeOK = true

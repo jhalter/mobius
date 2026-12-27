@@ -772,7 +772,7 @@ func TestHandleGetFileNameList(t *testing.T) {
 							func() []byte {
 								fnwi := hotline.FileNameWithInfo{
 									Type:    "TEXT",
-									Creator: "TTXT",
+									Creator: "ttxt",
 									Size:    0x400,
 									Name:    []byte("testfile-1k"),
 								}
