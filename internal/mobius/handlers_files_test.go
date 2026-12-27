@@ -19,6 +19,13 @@ func TestHandleGetFileInfo(t *testing.T) {
 		cc *ClientConn
 		t  Transaction
 	}
+	// The dates in the reply are the file's modification time, so the test sets it.
+	modified := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.Local)
+	if err := os.Chtimes(filepath.Join("test", "config", "Files", "testfile.txt"), modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	wantDate := hotline.NewFileTime(modified)
+
 	tests := []struct {
 		name    string
 		args    args
@@ -59,8 +66,8 @@ func TestHandleGetFileInfo(t *testing.T) {
 						hotline.NewField(hotline.FieldFileCreatorString, []byte("SimpleText")),
 						hotline.NewField(hotline.FieldFileSize, []byte{0x0, 0x17}),
 						hotline.NewField(hotline.FieldFileName, []byte("testfile.txt")),
-						hotline.NewField(hotline.FieldFileCreateDate, make([]byte, 8)),
-						hotline.NewField(hotline.FieldFileModifyDate, make([]byte, 8)),
+						hotline.NewField(hotline.FieldFileCreateDate, wantDate[:]),
+						hotline.NewField(hotline.FieldFileModifyDate, wantDate[:]),
 					},
 				},
 			},
@@ -107,13 +114,6 @@ func TestHandleGetFileInfo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gotRes := HandleGetFileInfo(tt.args.cc, &tt.args.t)
-
-			// Clear the file timestamp fields to work around problems running the tests in multiple timezones
-			// TODO: revisit how to test this by mocking the stat calls
-			if len(gotRes) > 0 && gotRes[0].ErrorCode == 0 {
-				gotRes[0].Fields[5].Data = make([]byte, 8)
-				gotRes[0].Fields[6].Data = make([]byte, 8)
-			}
 
 			if !TranAssertEqual(t, tt.wantRes, gotRes) {
 				t.Errorf("HandleGetFileInfo() gotRes = %v, want %v", gotRes, tt.wantRes)
