@@ -1479,7 +1479,8 @@ func TestNewsArticleFlavorAndFlags(t *testing.T) {
 	require.Zero(t, got.ErrorCode)
 	assert.Equal(t, "text/html", string(got.Field(hotline.FieldNewsArtDataFlav).Data))
 	assert.Equal(t, "<b>body</b>", string(got.Field(hotline.FieldNewsArtData).Data))
-	assert.Zero(t, read(2).ErrorCode, "a request that names no flavor is given the article")
+	assert.Equal(t, ErrMsgArticleNotFound, string(read(2).Field(hotline.FieldError).Data), "a request that names no flavor is refused")
+	assert.Equal(t, ErrMsgArticleNotFound, string(read(3).Field(hotline.FieldError).Data))
 
 	assert.Zero(t, read(3, flavor("text/plain")).ErrorCode)
 	assert.Zero(t, read(4, flavor(strings.Repeat("f", 31))).ErrorCode)

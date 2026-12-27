@@ -267,9 +267,8 @@ func HandleGetNewsArtData(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	// As on Hotline Server 1.9.1, an article is given only in the flavor it was posted with,
-	// named byte for byte. Unlike there, a request that names none is given the article: Mobius
-	// clients up to v0.10.0 sent none.
-	if asked := t.Field(hotline.FieldNewsArtDataFlav).Data; asked != nil && string(asked) != art.flavor() {
+	// named byte for byte. A request that names none is refused like one that names another.
+	if string(t.Field(hotline.FieldNewsArtDataFlav).Data) != art.flavor() {
 		return cc.NewErrReply(t, ErrMsgArticleNotFound)
 	}
 

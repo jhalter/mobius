@@ -263,7 +263,9 @@ func TestE2E_MissingNews(t *testing.T) {
 	assert.False(t, isError(c.roundTrip(newReq(hotline.TranGetNewsCatNameList))), "the top level always exists")
 	assert.False(t, isError(request(hotline.TranGetNewsCatNameList, []string{"TestBundle"})))
 	assert.False(t, isError(request(hotline.TranGetNewsArtNameList, []string{"TestCat"})))
-	assert.False(t, isError(request(hotline.TranGetNewsArtData, []string{"TestCat"}, id)))
+	plain := hotline.NewField(hotline.FieldNewsArtDataFlav, []byte(hotline.NewsFlavor))
+	assert.False(t, isError(request(hotline.TranGetNewsArtData, []string{"TestCat"}, id, plain)))
+	requireError(t, ErrMsgArticleNotFound, request(hotline.TranGetNewsArtData, []string{"TestCat"}, id))
 }
 
 // Ending a session on the server's side closes its connection, and the closed connection then ends
