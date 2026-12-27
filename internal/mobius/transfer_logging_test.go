@@ -84,7 +84,7 @@ func TestFileTransferLogging(t *testing.T) {
 					srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
 					ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 					var header bytes.Buffer
-					header.Write(transferHeader(t, ft.RefNum))
+					header.Write(bannerTransferHeader(t, ft.RefNum))
 					payload = header.Bytes()
 				}
 				var conn net.Conn = &transferLogConn{reader: bytes.NewReader(payload), writeErr: tc.writeErr}

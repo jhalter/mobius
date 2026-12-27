@@ -326,8 +326,9 @@ func TestHandleDownloadBanner(t *testing.T) {
 		// Verify transfer size field matches banner length
 		transferSizeField := gotRes[0].Field(hotline.FieldTransferSize)
 		assert.NotNil(t, transferSizeField)
-		gotSize := binary.BigEndian.Uint32(transferSizeField.Data)
-		assert.Equal(t, uint32(len("test-banner-data")), gotSize)
+		// In two bytes when it fits, and before the reference number, as on Hotline Server 1.9.1.
+		assert.Equal(t, binary.BigEndian.AppendUint16(nil, uint16(len("test-banner-data"))), transferSizeField.Data)
+		assert.Equal(t, hotline.FieldTransferSize, gotRes[0].Fields[0].Type)
 
 		// Verify refnum field is present
 		refNumField := gotRes[0].Field(hotline.FieldRefNum)

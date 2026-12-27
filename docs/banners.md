@@ -6,6 +6,9 @@ known to work in Hotline 1.8 clients.
 Banners must be JPEG or GIF, at most 262,140 bytes, and the standard size is 468 × 60 pixels.
 Images are served as provided, without conversion or image-content validation.
 
+As Hotline Server 1.9.1 does, Mobius tells only a client that logged in with version 151 or later
+of its banner, and sends the image only to a transfer connection that asks for a banner.
+
 ## A single banner
 
 `config.yaml` names one banner file, relative to the configuration directory:

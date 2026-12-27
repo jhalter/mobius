@@ -256,7 +256,7 @@ func TestBannerTransferSnapshot(t *testing.T) {
 			srv.SetBannerPool([]BannerImage{{Data: replacement, TypeCode: "JPEG"}})
 
 			var header, payload bytes.Buffer
-			header.Write(transferHeader(t, ft.RefNum))
+			header.Write(bannerTransferHeader(t, ft.RefNum))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // Skip the legacy transfer-close delay.
 			require.NoError(t, srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload}))
@@ -274,12 +274,12 @@ func TestBannerTransferSnapshot(t *testing.T) {
 
 func TestHandleTranAgreed_BannerURL(t *testing.T) {
 	const link = "https://example.com/"
-	bannerFields := func(config Config) []hotline.Field {
+	bannerFields := func(config Config, version uint16) []hotline.Field {
 		srv := &Server{Config: config, ClientMgr: NewMemClientMgr(), Logger: NewTestLogger()}
 		if config.BannerFile != "" {
 			srv.SetBanner([]byte("banner"))
 		}
-		cc := &ClientConn{Server: srv, Account: &Account{}, Logger: NewTestLogger()}
+		cc := &ClientConn{Server: srv, Account: &Account{}, Logger: NewTestLogger(), Version: version}
 		req := NewTransaction(hotline.TranAgreed, 0)
 		for _, tran := range HandleTranAgreed(cc, &req) {
 			if tran.Type == hotline.TranServerBanner {
@@ -292,6 +292,10 @@ func TestHandleTranAgreed_BannerURL(t *testing.T) {
 	assert.Equal(t, []hotline.Field{
 		hotline.NewField(hotline.FieldBannerType, []byte("JPEG")),
 		hotline.NewField(hotline.FieldBannerURL, []byte(link)),
-	}, bannerFields(Config{BannerFile: "banner.jpg", BannerURL: link}))
-	assert.Empty(t, bannerFields(Config{BannerURL: link}), "a link needs a banner")
+	}, bannerFields(Config{BannerFile: "banner.jpg", BannerURL: link}, 151))
+	assert.Empty(t, bannerFields(Config{BannerURL: link}, 151), "a link needs a banner")
+	// Hotline Server 1.9.1 tells no client before version 151 of its banner, nor one that
+	// logged in without a version.
+	assert.Empty(t, bannerFields(Config{BannerFile: "banner.jpg", BannerURL: link}, 150))
+	assert.Empty(t, bannerFields(Config{BannerFile: "banner.jpg", BannerURL: link}, 0))
 }

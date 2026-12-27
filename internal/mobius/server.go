@@ -1192,6 +1192,12 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		return fmt.Errorf("%w: a folder transfer asked for with the number of a %v", errFileTransferRequest, fileTransfer.Type)
 	}
 
+	// Hotline Server 1.9.1 sends the banner only to a connection that says it is for a banner.
+	if fileTransfer.Type == BannerDownload && header.Type != hotline.TransferTypeBanner {
+		s.FileTransferMgr.Done(fileTransfer)
+		return fmt.Errorf("%w: a banner asked for as a transfer of type %d", errFileTransferRequest, header.Type)
+	}
+
 	defer func() {
 		// The transfer stays in the user's info until its connection closes, as on the original
 		// servers, where a download that has been sent is listed at 100% while the client reads.

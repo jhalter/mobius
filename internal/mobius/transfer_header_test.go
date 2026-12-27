@@ -19,6 +19,14 @@ func transferHeader(t *testing.T, refNum [4]byte) []byte {
 	return b
 }
 
+// bannerTransferHeader is the header of a connection that fetches the banner.
+func bannerTransferHeader(t *testing.T, refNum [4]byte) []byte {
+	t.Helper()
+	b, err := hotline.TransferHeader{RefNum: refNum, Type: hotline.TransferTypeBanner}.MarshalBinary()
+	require.NoError(t, err)
+	return b
+}
+
 // The header that starts a transfer connection can arrive in pieces, since TCP keeps no message
 // boundaries.
 func TestHandleFileTransfer_HeaderInPieces(t *testing.T) {
@@ -32,7 +40,7 @@ func TestHandleFileTransfer_HeaderInPieces(t *testing.T) {
 	var payload bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Skip the legacy transfer-close delay.
-	err = srv.handleFileTransfer(ctx, readWriter{r: iotest.OneByteReader(bytes.NewReader(transferHeader(t, ft.RefNum))), w: &payload})
+	err = srv.handleFileTransfer(ctx, readWriter{r: iotest.OneByteReader(bytes.NewReader(bannerTransferHeader(t, ft.RefNum))), w: &payload})
 
 	require.NoError(t, err)
 	assert.Equal(t, "banner", payload.String())

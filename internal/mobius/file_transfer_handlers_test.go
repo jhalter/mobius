@@ -743,7 +743,7 @@ func TestHandleFileTransfer_OwnerGone(t *testing.T) {
 	srv.ClientMgr.Delete(cc.ID) // the session ends without RemovePending having run yet
 
 	var header, payload bytes.Buffer
-	header.Write(transferHeader(t, ft.RefNum))
+	header.Write(bannerTransferHeader(t, ft.RefNum))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Skip the legacy transfer-close delay.
 	err = srv.handleFileTransfer(ctx, readWriter{r: &header, w: &payload})
@@ -857,7 +857,7 @@ func TestHandleFileTransfer_Expired(t *testing.T) {
 	clock.advance(defaultPendingTransferTTL)
 
 	var header, payload bytes.Buffer
-	header.Write(transferHeader(t, ft.RefNum))
+	header.Write(bannerTransferHeader(t, ft.RefNum))
 	err = srv.handleFileTransfer(context.Background(), readWriter{r: &header, w: &payload})
 
 	assert.ErrorIs(t, err, errFileTransferReference)

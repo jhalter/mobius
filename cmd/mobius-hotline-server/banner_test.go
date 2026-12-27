@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"io"
 	"log/slog"
 	"net"
@@ -55,7 +54,7 @@ func TestStartupBannerFallback(t *testing.T) {
 			assert.Contains(t, logs.String(), "using default banner.gif")
 			assert.NoFileExists(t, filepath.Join(dir, "banner.gif"))
 
-			cc := &mobius.ClientConn{Server: srv, Account: &mobius.Account{}, Logger: logger}
+			cc := &mobius.ClientConn{Server: srv, Account: &mobius.Account{}, Logger: logger, Version: 190}
 			request := mobius.NewTransaction(hotline.TranAgreed, cc.ID)
 			var types []string
 			for _, response := range mobius.HandleTranAgreed(cc, &request) {
@@ -107,7 +106,7 @@ func TestBannerSessionReloadAndTransfer(t *testing.T) {
 	})
 	newSession := func() *mobius.ClientConn {
 		cc := &mobius.ClientConn{
-			Server: srv, Account: &mobius.Account{Login: "guest", Name: "Guest"}, Logger: logger,
+			Server: srv, Account: &mobius.Account{Login: "guest", Name: "Guest"}, Logger: logger, Version: 190,
 			ClientFileTransferMgr: mobius.NewClientFileTransferMgr(),
 		}
 		srv.ClientMgr.Add(cc) // transfers are only served to connected sessions
@@ -155,14 +154,17 @@ func TestBannerSessionReloadAndTransfer(t *testing.T) {
 		reply mobius.Transaction
 		want  []byte
 	}{{oldReply, jpeg}, {newReply, gif}, {requestDownload(oldSession), jpeg}, {requestDownload(newClient), gif}} {
-		assert.Equal(t, uint32(len(test.want)), binary.BigEndian.Uint32(test.reply.Field(hotline.FieldTransferSize).Data))
+		size, err := test.reply.Field(hotline.FieldTransferSize).DecodeInt()
+		require.NoError(t, err)
+		assert.Equal(t, len(test.want), size)
 		conn, err := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = conn.Close() })
 		require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
-		header := make([]byte, 16)
-		copy(header, "HTXF")
-		copy(header[4:8], test.reply.Field(hotline.FieldRefNum).Data)
+		header, err := hotline.TransferHeader{
+			RefNum: [4]byte(test.reply.Field(hotline.FieldRefNum).Data), Type: hotline.TransferTypeBanner,
+		}.MarshalBinary()
+		require.NoError(t, err)
 		_, err = conn.Write(header)
 		require.NoError(t, err)
 		payload := make([]byte, len(test.want))

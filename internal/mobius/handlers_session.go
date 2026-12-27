@@ -106,6 +106,10 @@ func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	return []Transaction{cc.NewReply(t, fields...)}
 }
 
+// bannerClientVersion is the lowest client version that Hotline Server 1.9.1 sends 122
+// ServerBanner to.
+const bannerClientVersion = 151
+
 // HandleTranAgreed notifies the server that the user accepted the server agreement.
 //
 // Fields used in the request:
@@ -174,7 +178,9 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 		NewTransaction(hotline.TranUserAccess, cc.ID, hotline.NewField(hotline.FieldUserAccess, cc.AccessBytes())),
 	)
 
-	if banner := cc.Banner(); banner.TypeCode != "" {
+	// Hotline Server 1.9.1 tells only a client of version 151 or later of its banner: the
+	// earlier ones have no place to show one.
+	if banner := cc.Banner(); banner.TypeCode != "" && cc.Version >= bannerClientVersion {
 		fields := []hotline.Field{hotline.NewField(hotline.FieldBannerType, []byte(banner.TypeCode))}
 		// For an image banner, the URL is the page that clicking it opens.
 		if banner.URL != "" {

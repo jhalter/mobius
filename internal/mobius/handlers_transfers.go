@@ -2,6 +2,7 @@ package mobius
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 
@@ -450,9 +451,10 @@ func HandleCancelDownload(cc *ClientConn, t *Transaction) (res []Transaction) {
 func HandleDownloadBanner(cc *ClientConn, t *Transaction) (res []Transaction) {
 	ft := cc.NewFileTransfer(BannerDownload, "", nil, nil, nil)
 
+	// The size first and in two bytes when it fits, as Hotline Server 1.9.1 writes it.
 	return append(res, cc.NewReply(t,
+		hotline.NewField(hotline.FieldTransferSize, beNum(binary.BigEndian.Uint32(ft.TransferSize))),
 		hotline.NewField(hotline.FieldRefNum, ft.RefNum[:]),
-		hotline.NewField(hotline.FieldTransferSize, ft.TransferSize),
 	))
 }
 
