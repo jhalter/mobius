@@ -513,12 +513,15 @@ func HandleNewFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderTemplate, folderName, failureReason(err)))
 	}
 
-	// TODO: check path and folder Name lengths
-
+	// A name is kept whole, where Hotline Server 1.9.1 cuts it to 31 bytes. One too long for the
+	// file system is refused below as a bad name.
 	if _, err := cc.Server.FS.Stat(newFolderPath); !os.IsNotExist(err) {
 		if errors.Is(err, syscall.ENOTDIR) {
 			// The path leads through a file, so there is no folder to make this one in.
 			return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderNotFoundTemplate, folderName))
+		}
+		if errors.Is(err, syscall.ENAMETOOLONG) {
+			return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderTemplate, folderName, failureReason(err)))
 		}
 		return cc.NewErrReply(t, cc.errText(ErrMsgCreateFolderConflictTemplate, folderName))
 	}

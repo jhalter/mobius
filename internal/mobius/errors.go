@@ -173,7 +173,7 @@ func failureReason(err error) string {
 		return "Not enough disk space.  Try deleting unwanted files to free up more space.\rID 4/101"
 	case errors.Is(err, errors.ErrUnsupported):
 		return "Disk does not support operation.\rID 4/110"
-	case errors.Is(err, ErrInvalidPath):
+	case errors.Is(err, ErrInvalidPath), errors.Is(err, syscall.ENAMETOOLONG):
 		return "A bad file or folder name was specified.\rID 4/119"
 	default:
 		return "An unknown file system error has occured.\rID 4/100"

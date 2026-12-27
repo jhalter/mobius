@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jhalter/hotline"
@@ -261,4 +262,28 @@ func TestResumeUploadKeepsOmittedSizeUnknown(t *testing.T) {
 	require.Len(t, transfers, 1)
 	assert.Nil(t, transfers[0].TransferSize)
 	assert.Contains(t, transfers[0].String(), "?%")
+}
+
+// A name too long for the file system is a bad name, not one that is taken or an unknown error.
+// One of more than 31 bytes that the file system takes is kept whole.
+func TestNewFolderNameLength(t *testing.T) {
+	cc := fieldValidationClient(t)
+	newFolder := func(name string) []Transaction {
+		req := NewTransaction(hotline.TranNewFolder, cc.ID, hotline.NewField(hotline.FieldFileName, []byte(name)))
+		return HandleNewFolder(cc, &req)
+	}
+
+	kept := strings.Repeat("k", 64)
+	res := newFolder(kept)
+	require.Len(t, res, 1)
+	require.Zero(t, res[0].ErrorCode)
+	require.DirExists(t, filepath.Join(cc.FileRoot(), kept))
+
+	long := strings.Repeat("n", 300)
+	res = newFolder(long)
+	require.Len(t, res, 1)
+	require.EqualValues(t, 1, res[0].ErrorCode)
+	require.Equal(t,
+		macText(ErrMsgCreateFolderTemplate, long, failureReason(ErrInvalidPath)),
+		string(res[0].Field(hotline.FieldError).Data))
 }
