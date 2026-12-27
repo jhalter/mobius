@@ -187,7 +187,10 @@ func TestTLSCertificateReloadServices(t *testing.T) {
 	require.Equal(t, []byte(hotline.ServerHandshake), reply)
 	reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranLogin,
 		hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte("guest"))),
-		hotline.NewField(hotline.FieldUserPassword, nil)))
+		hotline.NewField(hotline.FieldUserPassword, nil),
+		// With a name and an icon the session is let straight in, as a 1.2.3 client's is.
+		hotline.NewField(hotline.FieldUserName, []byte("reload")),
+		hotline.NewField(hotline.FieldUserIconID, []byte{0, 128})))
 	checkSession := func() {
 		t.Helper()
 		reply := reloadRoundTrip(t, session, hotline.NewTransaction(hotline.TranGetUserNameList))

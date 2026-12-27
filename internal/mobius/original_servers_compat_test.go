@@ -693,14 +693,6 @@ func TestE2E_AccessFollowsTheAgreement(t *testing.T) {
 	alice.waitFor(hotline.TranNotifyChangeUser)
 }
 
-// A client that never sends 121 Agreed is sent its access when it first uses the server.
-func TestE2E_AccessForAClientThatNeverAgrees(t *testing.T) {
-	s := startE2EServer(t)
-	waiting := connectWaiting(t, s)
-	waiting.roundTrip(newReq(hotline.TranGetFileNameList))
-	waiting.waitFor(hotline.TranUserAccess)
-}
-
 // A session is told of its access only when it changed, and everybody of the user only when the
 // access or the name changed. The reply to 353 comes before the notices.
 func TestE2E_AccountSaveTellsOnlyOfWhatChanged(t *testing.T) {

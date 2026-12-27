@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -325,7 +326,7 @@ func connectWaiting(t *testing.T, s *e2eServer) *e2eClient {
 	t.Helper()
 	c, err := hotline.Dial(t.Context(), s.addr, hotline.Config{Login: "guest", Logger: NewTestLogger()})
 	require.NoError(t, err)
-	ec := &e2eClient{t: t, client: c, incCh: make(chan hotline.Transaction, 64)}
+	ec := &e2eClient{t: t, client: c, incCh: make(chan hotline.Transaction, 64), waiting: true}
 	for _, tranType := range pushedTypes {
 		c.HandleFunc(tranType, ec.dispatch)
 	}
@@ -339,7 +340,11 @@ func connectWaiting(t *testing.T, s *e2eServer) *e2eClient {
 
 // received returns the types that the server has sent on its own so far, without the user's access.
 func (ec *e2eClient) received() []string {
-	ec.roundTrip(newReq(hotline.TranKeepAlive)) // everything sent before this has arrived
+	if ec.waiting {
+		time.Sleep(150 * time.Millisecond) // it may ask for nothing, so give what was sent time to arrive
+	} else {
+		ec.roundTrip(newReq(hotline.TranKeepAlive)) // everything sent before this has arrived
+	}
 	ec.mu.Lock()
 	defer ec.mu.Unlock()
 	var types []string
@@ -362,8 +367,7 @@ func userNames(t *testing.T, c *e2eClient) []string {
 	return names
 }
 
-// These are the rules of 1.9.1, except that it closes the connection of a client that makes other
-// requests before it accepts the agreement.
+// These are the rules of 1.9.1.
 func TestE2E_UserIsNotPresentBeforeAgreeing(t *testing.T) {
 	s := startE2EServer(t)
 	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
@@ -408,13 +412,64 @@ func TestE2E_WaitingUserLeavesUnannounced(t *testing.T) {
 	assert.Equal(t, before, alice.received())
 }
 
-// Nobody can use the server unseen by leaving the agreement unanswered.
-func TestE2E_UsingTheServerMakesAUserPresent(t *testing.T) {
+// Nobody can use the server unseen by leaving the agreement unanswered: as Hotline Server 1.9.1
+// does, Mobius hangs up, without an answer, on a client that asks for anything before it sends 121
+// Agreed. That holds for a login with no name and for one with a name and icon 0, and for the
+// banner and the keepalive as for any other request.
+func TestE2E_RequestBeforeAgreeingHangsUp(t *testing.T) {
 	s := startE2EServer(t)
 	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
-	waiting := connectWaiting(t, s)
-	waiting.roundTrip(newReq(hotline.TranGetFileNameList))
-	assert.Len(t, userNames(t, alice), 2)
+	aliceID := findUserID(t, alice.roundTrip(newReq(hotline.TranGetUserNameList)), "alice")
+	before := alice.received()
+
+	logins := map[string]hotline.Config{
+		"no name":             {Login: "guest"},
+		"a name and icon 0":   {Login: "guest", Username: "unseen", IconID: 0},
+		"a name and icon 128": {Login: "guest", Username: "seen", IconID: 128},
+	}
+	requests := []hotline.Transaction{
+		newReq(hotline.TranGetUserNameList),
+		newReq(hotline.TranGetFileNameList),
+		newReq(hotline.TranDownloadFile, hotline.NewField(hotline.FieldFileName, []byte("testfile.txt"))),
+		newReq(hotline.TranChatSend, hotline.NewField(hotline.FieldData, []byte("from nobody"))),
+		newReq(hotline.TranSendInstantMsg, hotline.NewField(hotline.FieldUserID, aliceID.Bytes()), hotline.NewField(hotline.FieldData, []byte("from nobody"))),
+		newReq(hotline.TranSetClientUserInfo, hotline.NewField(hotline.FieldUserName, []byte("somebody"))),
+		newReq(hotline.TranDownloadBanner),
+		newReq(hotline.TranKeepAlive),
+	}
+	for _, what := range []string{"no name", "a name and icon 0"} {
+		for _, request := range requests {
+			cfg := logins[what]
+			cfg.Logger = NewTestLogger()
+			c, err := hotline.Dial(t.Context(), s.addr, cfg)
+			require.NoError(t, err)
+			go func() { _ = c.Serve(t.Context()) }()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			_, err = c.Do(ctx, request)
+			cancel()
+			var refused *hotline.ReplyError
+			require.Error(t, err, "%v after a login with %s", request.Type, what)
+			require.False(t, errors.As(err, &refused), "%v after a login with %s was answered: %v", request.Type, what, err)
+			require.NotErrorIs(t, err, context.DeadlineExceeded, "%v after a login with %s left the connection open", request.Type, what)
+			_ = c.Close()
+		}
+	}
+	require.Eventually(t, func() bool { return len(s.srv.ClientMgr.List()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, before, alice.received(), "nobody was told of a user")
+	assert.Equal(t, []string{"alice"}, userNames(t, alice))
+
+	// A login with a name and an icon is the 1.2.3 client's: it is let straight in.
+	cfg := logins["a name and icon 128"]
+	cfg.Logger = NewTestLogger()
+	c, err := hotline.Dial(t.Context(), s.addr, cfg)
+	require.NoError(t, err)
+	go func() { _ = c.Serve(t.Context()) }()
+	t.Cleanup(func() { _ = c.Close() })
+	_, err = c.Do(t.Context(), newReq(hotline.TranGetFileNameList))
+	require.NoError(t, err)
+	joined := alice.waitFor(hotline.TranNotifyChangeUser)
+	assert.Equal(t, "seen", string(joined.Field(hotline.FieldUserName).Data))
 }
 
 func TestE2E_ChatNoticesAreForMembers(t *testing.T) {
@@ -679,11 +734,6 @@ func TestE2E_NicknamesAreCutAndNeverBlank(t *testing.T) {
 		require.False(t, isError(waiting.roundTrip(newReq(hotline.TranAgreed, name(sent)))))
 		assert.Equal(t, want, newName(), "agreed as %q", sent)
 	}
-
-	// Using the server without giving a name.
-	connectWaiting(t, s).roundTrip(newReq(hotline.TranGetFileNameList))
-	names := userNames(t, c)
-	assert.Equal(t, "***", names[len(names)-1])
 }
 
 // A name that is cut short for others is still the banned one.

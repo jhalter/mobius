@@ -130,9 +130,19 @@ func TestConnectionLoggingSession(t *testing.T) {
 			}
 			var fields []hotline.Field
 			if legacy {
-				fields = append(fields, hotline.NewField(hotline.FieldUserName, []byte("Tester")))
+				fields = append(fields, hotline.NewField(hotline.FieldUserName, []byte("Tester")), hotline.NewField(hotline.FieldUserIconID, []byte{0, 128}))
 			}
 			input := loginInput(t, "guest", "secret-password", fields...)
+			extra := 0
+			if !legacy {
+				// A client that sent no name and icon is let in by 121 Agreed.
+				srv.handlers[hotline.TranAgreed] = func(c *ClientConn, tr *Transaction) []Transaction {
+					c.arrive()
+					return []Transaction{c.NewReply(tr)}
+				}
+				input.Write(serializeTransaction(t, NewTransaction(hotline.TranAgreed, hotline.ClientID(0))))
+				extra = 1
+			}
 			for _, typ := range []hotline.TranType{hotline.TranGetUserNameList, hotline.TranChatSend, hotline.TranGetMsgs, hotline.TranType(0xffff)} {
 				input.Write(serializeTransaction(t, NewTransaction(typ, hotline.ClientID(0))))
 			}
@@ -172,8 +182,8 @@ func TestConnectionLoggingSession(t *testing.T) {
 			assert.Equal(t, "Connection closed", closed["msg"])
 			assert.Equal(t, "session", closed["stage"])
 			assert.Equal(t, true, closed["authenticated"])
-			assert.Equal(t, float64(4), closed["requests_received"])
-			assert.Equal(t, float64(2), closed["requests_handled"])
+			assert.Equal(t, float64(4+extra), closed["requests_received"])
+			assert.Equal(t, float64(2+extra), closed["requests_handled"])
 			assert.Equal(t, "truncated_transaction", closed["reason"])
 			assert.NotContains(t, string(output.written()), "secret-password")
 			assert.NotContains(t, string(output.written()), string(hotline.Obfuscate([]byte("secret-password"))))

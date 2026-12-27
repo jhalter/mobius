@@ -1146,6 +1146,14 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 			s.banForFlooding(c, flood.limit)
 			return nil
 		}
+		// As Hotline Server 1.9.1 does, hang up without an answer on a client that is yet to
+		// send 121 Agreed and asks for anything else: nobody uses the server unseen. A second
+		// login is refused by its handler, and a transaction marked as a reply is ignored.
+		if !c.isPresent() && !t.IsReply && t.Type != hotline.TranAgreed && t.Type != hotline.TranLogin {
+			log.reason = "request_before_agreed"
+			c.Logger.Info("Hanging up on a request before Agreed", "transaction_type", uint16(t.Type))
+			return nil
+		}
 		if c.handleTransaction(t) {
 			log.handled++
 		}

@@ -227,6 +227,10 @@ type e2eClient struct {
 	mu       sync.Mutex
 	incoming []hotline.Transaction    // unsolicited (IsReply==0) transactions
 	incCh    chan hotline.Transaction // signals a new unsolicited transaction
+
+	// waiting is set for a client that is yet to send 121 Agreed: the server hangs up on it if it
+	// asks for anything else.
+	waiting bool
 }
 
 // connectE2E logs in and starts the read loop. It auto-replies to the agreement prompt so the

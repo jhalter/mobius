@@ -344,9 +344,10 @@ func (cc *ClientConn) AccessBytes() []byte {
 func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == other.ID }
 
 // arrive makes the user present: listed, and sent what everyone is. A client that gives a name
-// when it logs in, as 1.2.3 does, is present at once. Others are once they accept the agreement,
-// or sooner if they make any request that uses the server, so that nobody can use it unseen.
-// Someone who has given no name by then is given one. It reports whether the user arrived just now.
+// and an icon when it logs in, as 1.2.3 does, is present at once. Others are once they send 121
+// Agreed; the server hangs up on one that asks for anything else first, so that nobody can use it
+// unseen. Someone who has given no name by then is given one. It reports whether the user arrived
+// just now.
 func (cc *ClientConn) arrive() (arrived bool) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
@@ -523,16 +524,6 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 	if handler, ok := cc.Server.handlers[transaction.Type]; ok {
 		if transaction.Type != hotline.TranKeepAlive {
 			logger.Info(operation)
-		}
-
-		switch transaction.Type {
-		case hotline.TranAgreed, hotline.TranDownloadBanner, hotline.TranKeepAlive:
-			// Clients send these while the user reads the agreement. HandleTranAgreed decides for itself.
-		default:
-			// A client that never sends 121 Agreed is sent its access now: it was sent none at login.
-			if cc.arrive() {
-				cc.Send(NewTransaction(hotline.TranUserAccess, cc.ID, hotline.NewField(hotline.FieldUserAccess, cc.AccessBytes())))
-			}
 		}
 
 		for _, t := range handler(cc, &transaction) {
