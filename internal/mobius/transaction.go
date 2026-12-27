@@ -140,15 +140,3 @@ func acceptHandshake(rw io.ReadWriter) error {
 	}
 	return nil
 }
-
-// userListInt returns a client-supplied icon or flags value as the 16 bits a user list entry
-// holds. Clients send these as 2 or 4 bytes; anything else counts as 0.
-func userListInt(b []byte) uint16 {
-	switch len(b) {
-	case 2:
-		return binary.BigEndian.Uint16(b)
-	case 4:
-		return binary.BigEndian.Uint16(b[2:])
-	}
-	return 0
-}

@@ -851,7 +851,7 @@ func TestServer_NewClientConn(t *testing.T) {
 
 	assert.NotNil(t, cc)
 	assert.Equal(t, "192.168.1.1:12345", cc.RemoteAddr)
-	assert.Equal(t, []byte{0, 0}, cc.Icon)
+	assert.Equal(t, uint16(0), cc.Icon)
 	assert.Equal(t, srv, cc.Server)
 	mockMgr.AssertExpectations(t)
 }

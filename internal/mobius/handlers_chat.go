@@ -308,7 +308,7 @@ func HandleInviteNewChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.NewReply(t,
 			hotline.NewField(hotline.FieldChatID, newChatID.Bytes()),
 			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
+			hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 		),
@@ -400,7 +400,7 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 				hotline.NewField(hotline.FieldChatID, chatID.Bytes()),
 				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-				hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
+				hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
 				hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 			),
 		)
@@ -415,7 +415,7 @@ func HandleJoinChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 	for _, c := range cc.Server.ChatMgr.Members(chatID) {
 		b, err := hotline.User{
 			ID:    c.ID,
-			Icon:  userListInt(c.GetIcon()),
+			Icon:  c.GetIcon(),
 			Flags: c.GetFlags(),
 			Name:  string(c.GetUserName()),
 		}.MarshalBinary()

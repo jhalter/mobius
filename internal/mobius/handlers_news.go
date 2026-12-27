@@ -88,7 +88,7 @@ func HandleGetNewsCatNameList(cc *ClientConn, t *Transaction) (res []Transaction
 
 	// A client that gave no version at login is sent the older form of the list, as Hotline
 	// Server 1.9.1 sends it: a byte for the kind of item and its name.
-	oldForm := fieldNumber(cc.Version) == 0
+	oldForm := cc.Version == 0
 
 	var fields []hotline.Field
 	for _, cat := range cc.Server.ThreadedNewsMgr.GetCategories(pathStrs) {

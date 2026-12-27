@@ -1118,7 +1118,8 @@ func TestHandleGetNewsCatNameList(t *testing.T) {
 			name: "with access returns news categories",
 			args: args{
 				cc: &ClientConn{
-					Version: []byte{0, 190},
+					Version:     190,
+					SentVersion: true,
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap

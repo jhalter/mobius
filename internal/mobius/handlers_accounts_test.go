@@ -213,7 +213,7 @@ func TestHandleDeleteUser(t *testing.T) {
 						}(),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
-							m.On("List").Return([]*ClientConn{}) // TODO
+							m.On("List").Return([]*ClientConn{})
 							return &m
 						}(),
 					},

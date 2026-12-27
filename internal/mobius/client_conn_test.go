@@ -497,7 +497,7 @@ func TestClientConn_handleTransaction(t *testing.T) {
 			ID:       hotline.ClientID(1),
 			Account:  &Account{},
 			UserName: []byte("test"),
-			Icon:     []byte{0, 0},
+			Icon:     0,
 			IdleTime: 50,
 			Logger:   NewTestLogger(),
 			Server: &Server{

@@ -830,7 +830,7 @@ func (s *Server) keepaliveHandler(ctx context.Context) {
 						hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
 						hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
 						hotline.NewField(hotline.FieldUserName, c.GetUserName()),
-						hotline.NewField(hotline.FieldUserIconID, c.GetIcon()),
+						hotline.NewField(hotline.FieldUserIconID, c.iconBytes()),
 					)
 				}
 			}
@@ -842,7 +842,6 @@ func (s *Server) keepaliveHandler(ctx context.Context) {
 
 func (s *Server) NewClientConn(conn io.ReadWriteCloser, remoteAddr string) *ClientConn {
 	clientConn := &ClientConn{
-		Icon:       []byte{0, 0}, // TODO: make array type
 		Connection: conn,
 		Server:     s,
 		RemoteAddr: remoteAddr,
@@ -991,7 +990,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	}()
 
 	encodedPassword := clientLogin.Field(hotline.FieldUserPassword).Data
-	c.Version = clientLogin.Field(hotline.FieldVersion).Data
+	c.setVersion(clientLogin.Field(hotline.FieldVersion).Data)
 
 	// If authentication fails, send an error reply
 	if !c.Authenticate(login, encodedPassword) {
@@ -1042,7 +1041,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	// A login with a name and an icon other than 0 is the 1.2.3 client's, which sends no 121
 	// Agreed: its user is let straight in. As on the original servers, any other login leaves the
 	// user out of sight until the client sends 121 Agreed.
-	c.awaitingAgreement = len(c.GetUserName()) == 0 || fieldNumber(c.GetIcon()) == 0
+	c.awaitingAgreement = len(c.GetUserName()) == 0 || c.GetIcon() == 0
 	c.agreed = !c.awaitingAgreement
 
 	admitted = true
@@ -1071,8 +1070,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	// client versions.  For 1.2.3 client, we do not send TranShowAgreement.  For other client versions, we send
 	// TranShowAgreement but with the NoServerAgreement field set to 1.
 	if c.Authorize(hotline.AccessNoAgreement) {
-		// If client version is nil, then the client uses the 1.2.3 login behavior
-		if c.Version != nil {
+		// A client that sent no version uses the 1.2.3 login behavior
+		if !c.oldClient() {
 			c.Send(NewTransaction(hotline.TranShowAgreement, c.ID, hotline.NewField(hotline.FieldNoServerAgreement, []byte{0, 1})))
 		}
 	} else {
@@ -1114,7 +1113,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 				hotline.TranNotifyChangeUser, 0,
 				hotline.NewField(hotline.FieldUserName, userName),
 				hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
-				hotline.NewField(hotline.FieldUserIconID, c.GetIcon()),
+				hotline.NewField(hotline.FieldUserIconID, c.iconBytes()),
 				hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
 			),
 		) {
@@ -1217,7 +1216,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 
 		// Wait a few seconds before closing the connection: this is a workaround for problems
 		// observed with Windows clients where the client must initiate close of the TCP connection before
-		// the server does.  This is gross and seems unnecessary.  TODO: Revisit?
+		// the server does.
 		// The wait ends as soon as the client does close, so that a finished transfer leaves the
 		// user's info then. It is skipped during shutdown, when it would only delay process exit,
 		// and for a cancelled download, whose connection is already closed.

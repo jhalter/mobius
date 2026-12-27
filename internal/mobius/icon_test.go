@@ -56,27 +56,22 @@ func TestSetIcon(t *testing.T) {
 	cc := &ClientConn{}
 
 	cc.SetIcon([]byte{0x01, 0x02})
-	assert.Equal(t, []byte{0x01, 0x02}, cc.GetIcon())
+	assert.Equal(t, uint16(0x0102), cc.GetIcon())
 
 	cc.SetIcon([]byte{0x00, 0x00, 0x03, 0x04})
-	assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "a 32-bit value keeps its low 16 bits")
+	assert.Equal(t, uint16(0x0304), cc.GetIcon(), "a 32-bit value keeps its low 16 bits")
 
 	cc.SetIcon(nil)
-	assert.Equal(t, []byte{0x03, 0x04}, cc.GetIcon(), "no field keeps the icon")
+	assert.Equal(t, uint16(0x0304), cc.GetIcon(), "no field keeps the icon")
 
 	cc.SetIcon([]byte{0x05})
-	assert.Equal(t, []byte{0, 0x05}, cc.GetIcon(), "one byte is a number too")
+	assert.Equal(t, uint16(0x0005), cc.GetIcon(), "one byte is a number too")
 
 	// As on the original servers, a field of any other size is the number 0. Its bytes are never
 	// stored as they come.
 	for _, odd := range [][]byte{{}, {0, 0, 6}, {0, 0x80, 0, 2, 0, 5, 'A'}} {
 		cc.SetIcon([]byte{0x03, 0x04})
 		cc.SetIcon(odd)
-		assert.Equal(t, []byte{0, 0}, cc.GetIcon(), "length %d", len(odd))
+		assert.Equal(t, uint16(0x0000), cc.GetIcon(), "length %d", len(odd))
 	}
-
-	field := []byte{0x07, 0x08}
-	cc.SetIcon(field)
-	field[0] = 0xFF
-	assert.Equal(t, []byte{0x07, 0x08}, cc.GetIcon(), "the icon does not alias the request buffer")
 }

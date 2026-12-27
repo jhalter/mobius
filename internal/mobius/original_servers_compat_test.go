@@ -630,7 +630,7 @@ func TestE2E_BroadcastIsPassedOnAs355(t *testing.T) {
 func TestBroadcastToAClientWithoutAVersion(t *testing.T) {
 	cc := fieldValidationClient(t)
 	cc.Account.Access.Set(hotline.AccessBroadcast)
-	cc.Version = []byte{0, 190}
+	cc.Version, cc.SentVersion = 190, true
 	cc.arrive()
 	old := cc.Server.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:2")
 	old.Account = &Account{}
@@ -1522,7 +1522,7 @@ func TestNewsItemListForms(t *testing.T) {
 	assert.Equal(t, []string{"\x01Archive", "\x0aGeneral"}, old)
 	assert.Equal(t, "\x0aOld News", string(list("archive").Field(hotline.FieldNewsCatListData).Data))
 
-	cc.Version = []byte{0, 190}
+	cc.Version, cc.SentVersion = 190, true
 	for _, f := range list().Fields {
 		assert.Equal(t, hotline.FieldNewsCatListData15, f.Type)
 	}

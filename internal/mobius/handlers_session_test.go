@@ -36,13 +36,13 @@ func TestHandleGetUserNameList(t *testing.T) {
 							m.On("List").Return([]*ClientConn{
 								{
 									ID:       1,
-									Icon:     []byte{0, 2},
+									Icon:     2,
 									Flags:    3,
 									UserName: []byte{0, 4},
 								},
 								{
 									ID:       2,
-									Icon:     []byte{0, 2},
+									Icon:     2,
 									Flags:    3,
 									UserName: []byte{0, 4},
 								},
@@ -458,11 +458,12 @@ func TestHandleTranAgreed(t *testing.T) {
 							bits.Set(hotline.AccessAnyName)
 							return bits
 						}()},
-					Icon:    []byte{0, 1},
-					Flags:   1,
-					Version: []byte{0, 1},
-					ID:      1,
-					Logger:  NewTestLogger(),
+					Icon:        1,
+					Flags:       1,
+					Version:     1,
+					SentVersion: true,
+					ID:          1,
+					Logger:      NewTestLogger(),
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -520,11 +521,12 @@ func TestHandleTranAgreed(t *testing.T) {
 							bits.Set(hotline.AccessAnyName)
 							return bits
 						}()},
-					Icon:    []byte{0, 1},
-					Flags:   1,
-					Version: []byte{0, 1},
-					ID:      1,
-					Logger:  NewTestLogger(),
+					Icon:        1,
+					Flags:       1,
+					Version:     1,
+					SentVersion: true,
+					ID:          1,
+					Logger:      NewTestLogger(),
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -581,11 +583,12 @@ func TestHandleTranAgreed(t *testing.T) {
 							bits.Set(hotline.AccessAnyName)
 							return bits
 						}()},
-					Icon:    []byte{0, 1},
-					Flags:   1,
-					Version: []byte{0, 1},
-					ID:      1,
-					Logger:  NewTestLogger(),
+					Icon:        1,
+					Flags:       1,
+					Version:     1,
+					SentVersion: true,
+					ID:          1,
+					Logger:      NewTestLogger(),
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -730,7 +733,7 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-						hotline.NewField(hotline.FieldUserIconID, []byte{}),
+						hotline.NewField(hotline.FieldUserIconID, []byte{0, 0}),
 						hotline.NewField(hotline.FieldUserFlags, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserName, []byte("NewName"))},
 				},
@@ -834,10 +837,11 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 							return bits
 						}(),
 					},
-					ID:       1,
-					UserName: []byte("Guest"),
-					Flags:    1,
-					Version:  []byte{0x01, 0x03},
+					ID:          1,
+					UserName:    []byte("Guest"),
+					Flags:       1,
+					Version:     0x0103,
+					SentVersion: true,
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -864,7 +868,7 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-						hotline.NewField(hotline.FieldUserIconID, []byte{}),
+						hotline.NewField(hotline.FieldUserIconID, []byte{0, 0}),
 						hotline.NewField(hotline.FieldUserFlags, []byte{0, 1}),
 						hotline.NewField(hotline.FieldUserName, []byte("Guest"))},
 				},
@@ -880,10 +884,11 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 							return bits
 						}(),
 					},
-					ID:       1,
-					UserName: []byte("Guest"),
-					Flags:    1,
-					Version:  []byte{0x01, 0x03},
+					ID:          1,
+					UserName:    []byte("Guest"),
+					Flags:       1,
+					Version:     0x0103,
+					SentVersion: true,
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
@@ -909,7 +914,7 @@ func TestHandleSetClientUserInfo(t *testing.T) {
 					Type:     301,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldUserID, []byte{0, 1}),
-						hotline.NewField(hotline.FieldUserIconID, []byte{}),
+						hotline.NewField(hotline.FieldUserIconID, []byte{0, 0}),
 						hotline.NewField(hotline.FieldUserFlags, []byte{0, 9}),
 						hotline.NewField(hotline.FieldUserName, []byte("Guest"))},
 				},
@@ -1064,11 +1069,12 @@ func TestHandleTranAgreed_NotifiesPresenceTracker(t *testing.T) {
 				return bits
 			}(),
 		},
-		ID:         1,
-		Version:    []byte{0, 1},
-		RemoteAddr: "192.168.1.1:12345",
-		Logger:     logger,
-		Server:     newPresenceTestServer(presence),
+		ID:          1,
+		Version:     1,
+		SentVersion: true,
+		RemoteAddr:  "192.168.1.1:12345",
+		Logger:      logger,
+		Server:      newPresenceTestServer(presence),
 	}
 
 	tr := NewTransaction(

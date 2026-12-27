@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"runtime/debug"
 	"slices"
@@ -37,9 +39,12 @@ type ClientConn struct {
 	Connection io.ReadWriteCloser
 	RemoteAddr string
 	ID         hotline.ClientID
-	Version    []byte // TODO: make fixed size of 2
+	// Version is the number in the login's Version field, and SentVersion whether the login had
+	// the field at all: see oldClient.
+	Version     uint16
+	SentVersion bool
 
-	Server *Server // TODO: consider adding methods to interact with server
+	Server *Server
 
 	// The following fields hold mutable session state guarded by mu.  They are read and written
 	// by multiple goroutines (the client's own transaction loop, other clients' handlers, and the
@@ -48,7 +53,7 @@ type ClientConn struct {
 	Account   *Account
 	Flags     hotline.UserFlags
 	UserName  []byte
-	Icon      []byte // TODO: make fixed size of 2
+	Icon      uint16
 	IdleTime  int
 	AutoReply []byte
 
@@ -259,17 +264,16 @@ func (cc *ClientConn) GetUserName() []byte {
 }
 
 // SetIcon sets the client's icon ID from a User Icon ID field. The user list holds exactly 2
-// bytes for it, so that is what is stored, whatever the client sent: its bytes are never stored
-// as they come, which would let a client write extra ones, such as a forged admin flag and name,
-// into the user list.
+// bytes for it, so the number is what is stored, whatever the client sent: its bytes are never
+// stored as they come, which would let a client write extra ones, such as a forged admin flag and
+// name, into the user list.
 func (cc *ClientConn) SetIcon(icon []byte) {
 	// A request without the field keeps the icon. One with the field sets the number in it, read
 	// as the original servers read one: from one, two or four bytes, and 0 from any other size.
 	if icon == nil {
 		return
 	}
-	n := uint16(fieldNumber(icon))
-	id := []byte{byte(n >> 8), byte(n)}
+	id := uint16(fieldNumber(icon))
 
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
@@ -277,12 +281,29 @@ func (cc *ClientConn) SetIcon(icon []byte) {
 	cc.Icon = id
 }
 
-// GetIcon returns the client's icon ID bytes.  Callers must not modify the returned slice.
-func (cc *ClientConn) GetIcon() []byte {
+// GetIcon returns the client's icon ID.
+func (cc *ClientConn) GetIcon() uint16 {
 	cc.mu.RLock()
 	defer cc.mu.RUnlock()
 
 	return cc.Icon
+}
+
+// iconBytes returns the client's icon ID as the 2 bytes of a User Icon ID field.
+func (cc *ClientConn) iconBytes() []byte {
+	return binary.BigEndian.AppendUint16(nil, cc.GetIcon())
+}
+
+// setVersion records the Version field of a login. As the original servers read a number, it is
+// taken from one, two or four bytes, and is 0 from any other size.
+func (cc *ClientConn) setVersion(field []byte) {
+	cc.SentVersion = field != nil
+	cc.Version = uint16(min(fieldNumber(field), math.MaxUint16))
+}
+
+// oldClient reports whether the client logged in without a version, as the 1.2.3 client does.
+func (cc *ClientConn) oldClient() bool {
+	return !cc.SentVersion
 }
 
 // SetAutoReply sets the client's away auto-reply message.
@@ -548,7 +569,7 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
 				hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-				hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
+				hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
 			)
 		}
 	}

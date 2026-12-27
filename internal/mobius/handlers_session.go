@@ -33,7 +33,7 @@ func HandleUserBroadcast(cc *ClientConn, t *Transaction) (res []Transaction) {
 	for _, c := range cc.Server.presentClients() {
 		switch {
 		case c == cc:
-		case c.Version == nil:
+		case c.oldClient():
 			res = append(res, NewTransaction(hotline.TranServerMsg, c.ID,
 				hotline.NewField(hotline.FieldData, text),
 				hotline.NewField(hotline.FieldChatOptions, []byte{0}),
@@ -91,7 +91,7 @@ func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	for _, c := range cc.Server.presentClients() {
 		b, err := hotline.User{
 			ID:    c.ID,
-			Icon:  userListInt(c.GetIcon()),
+			Icon:  c.GetIcon(),
 			Flags: c.GetFlags(),
 			Name:  string(c.GetUserName()),
 		}.MarshalBinary()
@@ -188,7 +188,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 			hotline.TranNotifyChangeUser, 0,
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
+			hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 		),
 	)...)
@@ -340,7 +340,7 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 			hotline.TranNotifyChangeUser,
 			c.ID,
 			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.GetIcon()),
+			hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
 			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
 			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
 		))

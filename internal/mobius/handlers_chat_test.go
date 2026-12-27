@@ -727,7 +727,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						}(),
 					},
 					UserName: []byte("UserA"),
-					Icon:     []byte{0, 1},
+					Icon:     1,
 					Flags:    0,
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
@@ -789,7 +789,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						}(),
 					},
 					UserName: []byte("UserA"),
-					Icon:     []byte{0, 1},
+					Icon:     1,
 					Flags:    0,
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
@@ -798,7 +798,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(2)).Return(&ClientConn{
 								ID:       2,
-								Icon:     []byte{0, 1},
+								Icon:     1,
 								UserName: []byte("UserB"),
 								Flags:    65535,
 							})
@@ -868,7 +868,7 @@ func TestHandleJoinChat(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("NewUser"),
 					ID:       3,
-					Icon:     []byte{0, 5},
+					Icon:     5,
 					Flags:    1,
 					Account: &Account{
 						Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255},
@@ -883,13 +883,13 @@ func TestHandleJoinChat(t *testing.T) {
 								{
 									UserName: []byte("User1"),
 									ID:       1,
-									Icon:     []byte{0, 2},
+									Icon:     2,
 									Flags:    0,
 								},
 								{
 									UserName: []byte("User2"),
 									ID:       2,
-									Icon:     []byte{0, 3},
+									Icon:     3,
 									Flags:    0,
 								},
 							})
@@ -900,19 +900,19 @@ func TestHandleJoinChat(t *testing.T) {
 								{
 									UserName: []byte("User1"),
 									ID:       1,
-									Icon:     []byte{0, 2},
+									Icon:     2,
 									Flags:    0,
 								},
 								{
 									UserName: []byte("User2"),
 									ID:       2,
-									Icon:     []byte{0, 3},
+									Icon:     3,
 									Flags:    0,
 								},
 								{
 									UserName: []byte("NewUser"),
 									ID:       3,
-									Icon:     []byte{0, 5},
+									Icon:     5,
 									Flags:    1,
 								},
 							})
@@ -986,7 +986,7 @@ func TestHandleJoinChat(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("OnlyUser"),
 					ID:       1,
-					Icon:     []byte{0, 1},
+					Icon:     1,
 					Flags:    0,
 					Account: &Account{
 						Access: hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255},
@@ -1200,7 +1200,7 @@ func TestHandleInviteToChat(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("Inviter"),
 					ID:       1,
-					Icon:     []byte{0, 2},
+					Icon:     2,
 					Flags:    3,
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {
@@ -1246,7 +1246,7 @@ func TestHandleInviteToChat(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("Inviter"),
 					ID:       1,
-					Icon:     []byte{0, 2},
+					Icon:     2,
 					Flags:    3,
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {
@@ -1359,7 +1359,7 @@ func TestHandleInviteToChat(t *testing.T) {
 				cc: &ClientConn{
 					UserName: []byte("Host"),
 					ID:       10,
-					Icon:     []byte{0, 15},
+					Icon:     15,
 					Flags:    20,
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {

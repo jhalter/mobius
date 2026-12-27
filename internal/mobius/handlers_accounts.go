@@ -116,7 +116,7 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 				hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
 				hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
 				hotline.NewField(hotline.FieldUserName, c.GetUserName()),
-				hotline.NewField(hotline.FieldUserIconID, c.GetIcon()),
+				hotline.NewField(hotline.FieldUserIconID, c.iconBytes()),
 			))
 		}
 	}

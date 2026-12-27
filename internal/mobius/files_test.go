@@ -83,7 +83,6 @@ func TestCalcTotalSize(t *testing.T) {
 			want:    []byte{0x00, 0x00, 0x18, 0x00},
 			wantErr: false,
 		},
-		// TODO: Add more test cases.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

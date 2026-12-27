@@ -363,7 +363,7 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 	// A damaged info fork counts as none too. The file itself is fine.
 	if len(infoFork) == 0 || f.infoErr != nil {
 		f.Ffo.Info = hotline.InfoFork{
-			Platform:         hotline.PlatformAMAC, // TODO: Remove hardcode to support "MWIN" Platform (maybe?)
+			Platform:         hotline.PlatformAMAC,
 			TypeSignature:    ft.TypeCode,
 			CreatorSignature: ft.CreatorCode,
 			PlatformFlags:    0,     // as the original servers send it
