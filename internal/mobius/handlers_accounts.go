@@ -111,14 +111,7 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 		if oldName == string(newName) && before.Access == account.Access {
 			continue
 		}
-		for _, other := range cc.Server.presentClients() {
-			notices = append(notices, NewTransaction(hotline.TranNotifyChangeUser, other.ID,
-				hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
-				hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
-				hotline.NewField(hotline.FieldUserName, c.GetUserName()),
-				hotline.NewField(hotline.FieldUserIconID, c.iconBytes()),
-			))
-		}
+		notices = append(notices, c.userChangeNotices(false)...)
 	}
 	return notices
 }

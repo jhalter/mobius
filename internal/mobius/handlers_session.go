@@ -80,15 +80,15 @@ func HandleGetClientInfoText(cc *ClientConn, t *Transaction) (res []Transaction)
 	))
 }
 
-// HandleGetUserNameList requests the list of all users connected to the current server.
+// HandleGetUserNameList returns the public user list.
 //
 // Fields used in the request: None
 //
 // Fields used in the reply:
-//   - 300 User name with info  Repeated - User information for each present user
+//   - 300 User name with info  Repeated - User information for each listed user
 func HandleGetUserNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 	var fields []hotline.Field
-	for _, c := range cc.Server.presentClients() {
+	for _, c := range cc.Server.listedClients() {
 		b, err := hotline.User{
 			ID:    c.ID,
 			Icon:  c.GetIcon(),
@@ -183,17 +183,7 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 		res = append(res, NewTransaction(hotline.TranServerBanner, cc.ID, fields...))
 	}
 
-	res = append(res, cc.NotifyOthers(
-		NewTransaction(
-			hotline.TranNotifyChangeUser, 0,
-			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
-			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
-		),
-	)...)
-
-	return res
+	return append(res, cc.userChangeNotices(true)...)
 }
 
 // HandleDisconnectUser disconnects a user from the current server.
@@ -335,18 +325,7 @@ func HandleSetClientUserInfo(cc *ClientConn, t *Transaction) (res []Transaction)
 	cc.SetFlag(hotline.UserFlagRefusePChat, opts.IsSet(hotline.UserOptRefuseChat))
 	cc.SetAutoReply(autoReplyText(opts, t.Field(hotline.FieldAutomaticResponse).Data))
 
-	for _, c := range cc.Server.presentClients() {
-		res = append(res, NewTransaction(
-			hotline.TranNotifyChangeUser,
-			c.ID,
-			hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-			hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
-			hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
-			hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-		))
-	}
-
-	return res
+	return cc.userChangeNotices(false)
 }
 
 // HandleKeepAlive responds to client keepalive messages to maintain the connection.

@@ -17,8 +17,27 @@ at startup while the default password is still set.
 
 Create, edit, and delete accounts from a Hotline client while logged in as an account with account
 administration permissions. Accounts are stored as one YAML file per account in the `Users`
-directory of the configuration directory. Avoid editing these files by hand, except to set
-`FileRoot`.
+directory of the configuration directory. Edit these files by hand only to set
+`HideFromUserList` or `FileRoot`.
+
+## Hide an account from the user list
+
+To let a bot or service connect without announcing each login and logout, set `HideFromUserList`
+in its account file in `Users`. Put it at the top level alongside `Login` and `Access`.
+
+```yaml
+HideFromUserList: true
+```
+
+Restart the server after editing the file. The default is `false`. The legacy `ShowInList`
+access bit has no effect on visibility.
+
+Mobius omits every session on this account from the Hotline user list and the user count
+sent to trackers. Clients receive no notices when these sessions join, change names or
+icons, go idle, return, or leave.
+
+Sessions still appear in server logs and the administration API and count toward connection
+limits.
 
 ## Separate file libraries for accounts
 

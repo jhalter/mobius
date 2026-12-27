@@ -759,7 +759,7 @@ func (s *Server) registerWithAllTrackers() {
 
 	for _, t := range cfg.Trackers {
 		tr := &hotline.TrackerRegistration{
-			UserCount:   uint16(min(len(s.presentClients()), math.MaxUint16)),
+			UserCount:   uint16(min(len(s.listedClients()), math.MaxUint16)),
 			PassID:      s.TrackerPassID,
 			Name:        cfg.Name,
 			Description: cfg.Description,
@@ -825,13 +825,7 @@ func (s *Server) keepaliveHandler(ctx context.Context) {
 		case <-ticker.C:
 			for _, c := range s.presentClients() {
 				if c.incrementIdleTime(idleCheckInterval) {
-					c.SendAll(
-						hotline.TranNotifyChangeUser,
-						hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
-						hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
-						hotline.NewField(hotline.FieldUserName, c.GetUserName()),
-						hotline.NewField(hotline.FieldUserIconID, c.iconBytes()),
-					)
+					c.notifyAwayChange()
 				}
 			}
 
@@ -1106,18 +1100,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 			s.Presence.UserRenamed(login, "", string(userName), ipAddr)
 		}
 
-		// Notify other clients on the server that the new user has logged in.  For 1.5+ clients we don't have this
-		// information yet, so we do it in TranAgreed instead
-		for _, t := range c.NotifyOthers(
-			NewTransaction(
-				hotline.TranNotifyChangeUser, 0,
-				hotline.NewField(hotline.FieldUserName, userName),
-				hotline.NewField(hotline.FieldUserID, c.ID.Bytes()),
-				hotline.NewField(hotline.FieldUserIconID, c.iconBytes()),
-				hotline.NewField(hotline.FieldUserFlags, c.FlagBytes()),
-			),
-		) {
-			c.Server.Send(t)
+		for _, t := range c.userChangeNotices(true) {
+			s.Send(t)
 		}
 	}
 
@@ -1361,6 +1345,17 @@ func (s *Server) presentClients() []*ClientConn {
 		}
 	}
 	return present
+}
+
+// listedClients is the public roster used by Hotline clients and tracker registrations.
+func (s *Server) listedClients() []*ClientConn {
+	var listed []*ClientConn
+	for _, c := range s.ClientMgr.List() {
+		if c.isListed() {
+			listed = append(listed, c)
+		}
+	}
+	return listed
 }
 
 // presentClient returns the client with the given ID if its user is present, and otherwise nil.

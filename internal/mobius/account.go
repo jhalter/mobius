@@ -8,32 +8,35 @@ import (
 )
 
 type Account struct {
-	Login    string               `yaml:"Login"`
-	Name     string               `yaml:"Name"`
-	Password string               `yaml:"Password"`
-	Access   hotline.AccessBitmap `yaml:"Access"`
-	FileRoot string               `yaml:"FileRoot"`
+	Login            string               `yaml:"Login"`
+	Name             string               `yaml:"Name"`
+	Password         string               `yaml:"Password"`
+	Access           hotline.AccessBitmap `yaml:"Access"`
+	FileRoot         string               `yaml:"FileRoot"`
+	HideFromUserList bool                 `yaml:"HideFromUserList,omitempty"`
 
 	readOffset int // Internal offset to track read progress
 }
 
 // accountYAML is the layout of an account file.
 type accountYAML struct {
-	Login    string     `yaml:"Login"`
-	Name     string     `yaml:"Name"`
-	Password string     `yaml:"Password"`
-	Access   yamlAccess `yaml:"Access"`
-	FileRoot string     `yaml:"FileRoot"`
+	Login            string     `yaml:"Login"`
+	Name             string     `yaml:"Name"`
+	Password         string     `yaml:"Password"`
+	Access           yamlAccess `yaml:"Access"`
+	FileRoot         string     `yaml:"FileRoot"`
+	HideFromUserList bool       `yaml:"HideFromUserList,omitempty"`
 }
 
 // MarshalYAML writes the account in the account file layout, with access as named flags.
 func (a Account) MarshalYAML() (any, error) {
 	return accountYAML{
-		Login:    a.Login,
-		Name:     a.Name,
-		Password: a.Password,
-		Access:   yamlAccess(a.Access),
-		FileRoot: a.FileRoot,
+		Login:            a.Login,
+		Name:             a.Name,
+		Password:         a.Password,
+		Access:           yamlAccess(a.Access),
+		FileRoot:         a.FileRoot,
+		HideFromUserList: a.HideFromUserList,
 	}, nil
 }
 
@@ -44,11 +47,12 @@ func (a *Account) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 	*a = Account{
-		Login:    f.Login,
-		Name:     f.Name,
-		Password: f.Password,
-		Access:   hotline.AccessBitmap(f.Access),
-		FileRoot: f.FileRoot,
+		Login:            f.Login,
+		Name:             f.Name,
+		Password:         f.Password,
+		Access:           hotline.AccessBitmap(f.Access),
+		FileRoot:         f.FileRoot,
+		HideFromUserList: f.HideFromUserList,
 	}
 	return nil
 }

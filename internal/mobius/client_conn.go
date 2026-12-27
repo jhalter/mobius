@@ -364,11 +364,10 @@ func (cc *ClientConn) AccessBytes() []byte {
 
 func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == other.ID }
 
-// arrive makes the user present: listed, and sent what everyone is. A client that gives a name
+// arrive makes the user present and able to receive broadcasts. A client that gives a name
 // and an icon when it logs in, as 1.2.3 does, is present at once. Others are once they send 121
-// Agreed; the server hangs up on one that asks for anything else first, so that nobody can use it
-// unseen. Someone who has given no name by then is given one. It reports whether the user arrived
-// just now.
+// Agreed. The server hangs up on one that asks for anything else first. Someone who has given
+// no name by then is given one. It reports whether the user arrived just now.
 func (cc *ClientConn) arrive() (arrived bool) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
@@ -391,6 +390,47 @@ func (cc *ClientConn) isPresent() bool {
 	defer cc.mu.RUnlock()
 
 	return !cc.awaitingAgreement
+}
+
+// isListed reports whether this session appears in the public user list. Hidden users still
+// receive chat, news and other users' notices like anyone else who is present.
+func (cc *ClientConn) isListed() bool {
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+
+	return !cc.awaitingAgreement && (cc.Account == nil || !cc.Account.HideFromUserList)
+}
+
+// userChangeFields describes this user in a 301 notification.
+func (cc *ClientConn) userChangeFields() []hotline.Field {
+	return []hotline.Field{
+		hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
+		hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
+		hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
+		hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
+	}
+}
+
+// userChangeNotices announces a new user to everyone else, or a change to an existing
+// user to everyone including that user. Either notice adds the user to clients' lists.
+func (cc *ClientConn) userChangeNotices(joining bool) (notices []Transaction) {
+	if !cc.isListed() {
+		return nil
+	}
+	fields := cc.userChangeFields()
+	for _, other := range cc.Server.presentClients() {
+		if joining && cc.isSameClient(other) {
+			continue
+		}
+		notices = append(notices, NewTransaction(hotline.TranNotifyChangeUser, other.ID, fields...))
+	}
+	return notices
+}
+
+func (cc *ClientConn) notifyAwayChange() {
+	if cc.isListed() {
+		cc.SendAll(hotline.TranNotifyChangeUser, cc.userChangeFields()...)
+	}
 }
 
 // incrementIdleTime adds interval seconds to the client's idle time.  It returns true if this
@@ -564,13 +604,7 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 		// Reset the user idle timer.  If the user was previously marked as away, notify other
 		// connected clients that the user is no longer away.
 		if cc.clearIdleAndAway() {
-			cc.SendAll(
-				hotline.TranNotifyChangeUser,
-				hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()),
-				hotline.NewField(hotline.FieldUserFlags, cc.FlagBytes()),
-				hotline.NewField(hotline.FieldUserName, cc.GetUserName()),
-				hotline.NewField(hotline.FieldUserIconID, cc.iconBytes()),
-			)
+			cc.notifyAwayChange()
 		}
 	}
 	return handled
@@ -626,7 +660,7 @@ func (cc *ClientConn) disconnect() {
 
 	// Nobody was told of a user who never arrived, nor of a connection whose login was refused:
 	// that one was never given an ID.
-	if cc.ID != 0 && cc.isPresent() {
+	if cc.ID != 0 && cc.isListed() {
 		for _, t := range cc.NotifyOthers(NewTransaction(hotline.TranNotifyDeleteUser, 0, hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()))) {
 			cc.Server.Send(t)
 		}
