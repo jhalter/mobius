@@ -34,6 +34,12 @@ The server reads client requests of up to 64 KiB (65,536 bytes, header included)
 sends a larger one is disconnected, and the event has `reason=transaction_too_large`. The limit
 does not apply to file transfers, which use their own connection.
 
+A request may arrive in parts, each behind a header of its own, and is handled once its parts are all
+there. The parts held of unfinished requests count toward the same 64 KiB, and a connection may have
+16 requests unfinished at once; a client that exceeds either is disconnected with
+`reason=transaction_too_large` or `reason=too_many_unfinished_transactions`. A part that says it
+holds no data ends the connection with `reason=empty_transaction_part`.
+
 A client that exceeds `MaxTransactionsPerMinute` is banned with a `Banning client for flooding`
 WARN event, and its connection closes with `reason=transaction_flood`.
 

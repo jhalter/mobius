@@ -1,7 +1,6 @@
 package mobius
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -65,7 +64,7 @@ func TestConnectionLoggingBeforeLogin(t *testing.T) {
 			reason: "truncated_transaction", level: "WARN", buffered: 3, expected: 22},
 		{name: "partial body", payload: sampleTransactionBytes[:22], wantErr: io.ErrUnexpectedEOF,
 			reason: "truncated_transaction", level: "WARN", buffered: 22, expected: len(sampleTransactionBytes)},
-		{name: "oversized", payload: oversized, wantErr: bufio.ErrTooLong,
+		{name: "oversized", payload: oversized, wantErr: errTransactionRead,
 			reason: "transaction_too_large", level: "WARN"},
 		{name: "invalid size", payload: make([]byte, 20), wantErr: errTransactionRead,
 			reason: "invalid_transaction_size", level: "WARN", buffered: 20, expected: 20},

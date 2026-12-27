@@ -901,7 +901,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	reader := &transactionReader{Reader: rwc}
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 4096), maxRequestSize)
-	scanner.Split(requestScanner)
+	scanner.Split(newRequestAssembler().Split)
 
 	if !scanner.Scan() {
 		if err := reader.scanError(scanner); err != nil {
@@ -1149,7 +1149,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 
 // maxRequestSize is the largest transaction, in bytes including its header, that the server reads
 // from a client. A client that sends a larger one is disconnected, and the close is logged with
-// the reason transaction_too_large.
+// the reason transaction_too_large. It also bounds the parts held of requests that a client has
+// begun and not finished: see newRequestAssembler.
 //
 // Client requests are small: the largest in practice is a news article or message board post.
 // File contents travel over the separate transfer connection, which this does not limit.

@@ -1,8 +1,6 @@
 package mobius
 
 import (
-	"bufio"
-	"encoding/binary"
 	"math/rand"
 	"slices"
 
@@ -99,14 +97,4 @@ func findField(id hotline.FieldType, fields []hotline.Field) *hotline.Field {
 		}
 	}
 	return nil
-}
-
-// requestScanner splits a client's stream into transactions as hotline.TransactionScanner does,
-// and gives up with bufio.ErrTooLong as soon as a header announces a transaction larger than
-// maxRequestSize, without waiting for its body: Hotline Server 1.9.1 hangs up at that point too.
-func requestScanner(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if len(data) >= 16 && int64(binary.BigEndian.Uint32(data[12:16]))+20 > maxRequestSize {
-		return 0, nil, bufio.ErrTooLong
-	}
-	return hotline.TransactionScanner(data, atEOF)
 }
