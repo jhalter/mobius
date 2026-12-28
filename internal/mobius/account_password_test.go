@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -75,4 +76,29 @@ func TestE2E_PasswordPlaceholderLeavesPasswordUnchanged(t *testing.T) {
 		require.False(t, isError(reply))
 		assert.True(t, passwordIs("new-secret"))
 	})
+}
+
+// As on Hotline Server 1.9.1 the first 31 bytes of a password count, when it is saved and when a
+// client logs in. A password of any length is saved: none is too long to hash.
+func TestPasswordIsCutTo31Bytes(t *testing.T) {
+	cc := fieldValidationClient(t)
+	accounts := cc.Server.AccountManager
+	long := bytes.Repeat([]byte("0123456789"), 10) // more than bcrypt takes
+
+	hash := HashAndSalt(long)
+	require.NotEmpty(t, hash)
+	require.NoError(t, accounts.Create(Account{Login: "cut", Password: hash}))
+
+	assert.True(t, cc.Authenticate("cut", long))
+	assert.True(t, cc.Authenticate("cut", long[:maxPasswordLen]))
+	assert.True(t, cc.Authenticate("cut", append(bytes.Clone(long[:maxPasswordLen]), "another end"...)))
+	assert.False(t, cc.Authenticate("cut", long[:maxPasswordLen-1]))
+
+	// An account saved before passwords were cut still takes its whole password, and no less.
+	whole, err := bcrypt.GenerateFromPassword(long[:40], bcrypt.MinCost)
+	require.NoError(t, err)
+	require.NoError(t, accounts.Create(Account{Login: "whole", Password: string(whole)}))
+
+	assert.True(t, cc.Authenticate("whole", long[:40]))
+	assert.False(t, cc.Authenticate("whole", long[:maxPasswordLen]))
 }

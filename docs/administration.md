@@ -15,6 +15,10 @@ A new configuration has two accounts:
 Change the `admin` password before you open the server to anyone else. The server logs a warning
 at startup while the default password is still set.
 
+As on the original servers, the first 31 bytes of a password count: what a client sends beyond
+them is ignored, when a password is set and at login. An account whose longer password was set
+on an earlier version still logs in with that password in full.
+
 Create, edit, and delete accounts from a Hotline client while logged in as an account with account
 administration permissions. Accounts are stored as one YAML file per account in the `Users`
 directory of the configuration directory. Edit these files by hand only to set

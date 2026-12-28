@@ -615,7 +615,12 @@ func (cc *ClientConn) handleTransaction(transaction Transaction) (handled bool) 
 
 func (cc *ClientConn) Authenticate(login string, password []byte) bool {
 	if account := cc.Server.AccountManager.Get(login); account != nil {
-		return bcrypt.CompareHashAndPassword([]byte(account.Password), password) == nil
+		if bcrypt.CompareHashAndPassword([]byte(account.Password), cutPassword(password)) == nil {
+			return true
+		}
+		// An account saved before passwords were cut has its password whole.
+		return len(password) > maxPasswordLen &&
+			bcrypt.CompareHashAndPassword([]byte(account.Password), password) == nil
 	}
 
 	return false

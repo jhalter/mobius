@@ -93,9 +93,19 @@ func (a *Account) Read(p []byte) (int, error) {
 	return readFrom(p, &a.readOffset, buf)
 }
 
-// HashAndSalt generates a password hash from a users obfuscated plaintext password
+// maxPasswordLen is how many bytes of a password count, as on Hotline Server 1.9.1: what a client
+// sends beyond them is cut off, when an account is saved and when a client logs in.
+const maxPasswordLen = 31
+
+// cutPassword returns the bytes of pwd that count.
+func cutPassword(pwd []byte) []byte {
+	return pwd[:min(len(pwd), maxPasswordLen)]
+}
+
+// HashAndSalt generates a password hash from a users obfuscated plaintext password, of which the
+// first maxPasswordLen bytes count.
 func HashAndSalt(pwd []byte) string {
-	hash, _ := bcrypt.GenerateFromPassword(pwd, bcrypt.MinCost)
+	hash, _ := bcrypt.GenerateFromPassword(cutPassword(pwd), bcrypt.MinCost)
 
 	return string(hash)
 }
