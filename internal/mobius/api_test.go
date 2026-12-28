@@ -193,10 +193,11 @@ func newTestAPIServer(t *testing.T, apiKey string) (*APIServer, *mockBanMgr, *mo
 	counter := &mockCounter{}
 
 	hlServer := &Server{
-		BanList:   banMgr,
-		ClientMgr: clientMgr,
-		Stats:     counter,
-		Logger:    slog.Default(),
+		AccountManager: &mockAccountMgr{},
+		BanList:        banMgr,
+		ClientMgr:      clientMgr,
+		Stats:          counter,
+		Logger:         slog.Default(),
 	}
 
 	srv := &APIServer{
@@ -355,6 +356,21 @@ func TestOnlineHandler(t *testing.T) {
 		body := strings.TrimSpace(rr.Body.String())
 		assert.True(t, body == "null" || body == "[]", "expected null or empty array, got: %s", body)
 	})
+}
+
+func TestUsernameBanUsesStoredLogin(t *testing.T) {
+	api, bans, _, _ := newTestAPIServer(t, "")
+	accounts := emptyAccountManager(t.TempDir())
+	require.NoError(t, accounts.Create(Account{Login: "Bob"}))
+	api.hlServer.AccountManager = accounts
+	for _, action := range []string{"ban", "unban"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/"+action, strings.NewReader(`{"username":"BOB"}`))
+		rr := httptest.NewRecorder()
+		api.mux.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+	}
+	assert.Equal(t, "Bob", bans.banUsernameArg)
+	assert.Equal(t, "Bob", bans.unbanUsernameArg)
 }
 
 func TestBanHandler(t *testing.T) {

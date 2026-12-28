@@ -854,6 +854,15 @@ func (s *Server) refuseLogin(rwc io.ReadWriter, login *Transaction, message stri
 	return nil
 }
 
+// storedLogin resolves the spelling used by sessions and username bans. A ban
+// may also name a login for which there is no account.
+func (s *Server) storedLogin(login string) string {
+	if account := s.AccountManager.Get(login); account != nil {
+		return account.Login
+	}
+	return login
+}
+
 // handleNewConnection takes a new net.Conn and performs the initial login sequence
 func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser, remoteAddr string) (err error) {
 	req, _ := ctx.Value(contextKeyReq).(requestCtx)
@@ -925,13 +934,16 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	if login == "" {
 		login = hotline.GuestAccount
 	}
+	requestedLogin := login
+	login = s.storedLogin(login)
 	log.login = login
 
 	// Check if remoteAddr is present in the ban list, we do this after we have the login name
 	ipAddr, _, _ := net.SplitHostPort(remoteAddr)
 
-	// Check if user is banned
-	if s.BanList != nil && s.BanList.IsUsernameBanned(login) {
+	// Older bans may have been saved under the spelling supplied by the client.
+	if s.BanList != nil && (s.BanList.IsUsernameBanned(login) ||
+		(requestedLogin != login && s.BanList.IsUsernameBanned(requestedLogin))) {
 		log.reason = "banned_username"
 		_ = s.BanList.Add(ipAddr, nil)
 		log.logger.Debug("Refusing banned user", "login", login)

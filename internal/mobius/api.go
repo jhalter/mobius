@@ -142,6 +142,7 @@ func (srv *APIServer) BanHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Username != "" {
+		req.Username = srv.hlServer.storedLogin(req.Username)
 		if err := srv.hlServer.BanList.BanUsername(req.Username); err != nil {
 			http.Error(w, "failed to ban username", http.StatusInternalServerError)
 			return
@@ -187,7 +188,13 @@ func (srv *APIServer) UnbanHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Username != "" {
+		// Also remove a legacy ban saved under the supplied spelling.
+		login := srv.hlServer.storedLogin(req.Username)
 		if err := srv.hlServer.BanList.UnbanUsername(req.Username); err != nil {
+			http.Error(w, "failed to unban username", http.StatusInternalServerError)
+			return
+		}
+		if login != req.Username && srv.hlServer.BanList.UnbanUsername(login) != nil {
 			http.Error(w, "failed to unban username", http.StatusInternalServerError)
 			return
 		}
