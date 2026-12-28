@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,6 +95,68 @@ func writeInfoFork(t *testing.T, dir, name string) {
 
 func rsrcPath(dir, name string) string {
 	return filepath.Join(dir, fmt.Sprintf(RsrcForkNameTemplate, name))
+}
+
+// openWriters is a store that counts the writers it has given out and that are not closed yet.
+type openWriters struct {
+	FileStore
+	open atomic.Int32
+}
+
+type countedWriter struct {
+	io.WriteCloser
+	closed sync.Once
+	open   *atomic.Int32
+}
+
+func (w *countedWriter) Close() error {
+	w.closed.Do(func() { w.open.Add(-1) })
+	return w.WriteCloser.Close()
+}
+
+func (s *openWriters) OpenFile(name string, flag int, perm fs.FileMode) (io.WriteCloser, error) {
+	w, err := s.FileStore.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	s.open.Add(1)
+	return &countedWriter{WriteCloser: w, open: &s.open}, nil
+}
+
+// An upload leaves no writer open, however it ends: a store that writes in the background would
+// go on waiting for each.
+func TestUploadHandlerClosesItsWriters(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	whole := flatFileBytes("greeting.txt", []byte("the quick brown fox"), []byte("resource-fork-bytes"))
+
+	for name, sent := range map[string][]byte{
+		"a whole upload":                 whole,
+		"one cut short in the resource":  whole[:len(whole)-4],
+		"one cut short in the data fork": whole[:len(whole)-30],
+		"one that sends nothing":         nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &openWriters{FileStore: tempStore()}
+			dst := filepath.Join(t.TempDir(), "greeting.txt")
+			ft := &FileTransfer{bytesSentCounter: &WriteCounter{}}
+
+			err := UploadHandler(readWriter{r: bytes.NewReader(sent)}, dst, ft, store, logger, true)
+
+			assert.Equal(t, len(sent) == len(whole), err == nil)
+			assert.Zero(t, store.open.Load())
+		})
+	}
+
+	t.Run("one whose resource fork cannot be opened", func(t *testing.T) {
+		store := &openWriters{FileStore: tempStore()}
+		dir := t.TempDir()
+		dst := filepath.Join(dir, "greeting.txt")
+		require.NoError(t, os.Mkdir(rsrcPath(dir, "greeting.txt"), 0o755)) // a folder where the fork goes
+		ft := &FileTransfer{bytesSentCounter: &WriteCounter{}}
+
+		require.Error(t, UploadHandler(readWriter{r: bytes.NewReader(whole)}, dst, ft, store, logger, true))
+		assert.Zero(t, store.open.Load())
+	})
 }
 
 func TestUploadHandler(t *testing.T) {

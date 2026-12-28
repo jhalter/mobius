@@ -591,50 +591,53 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 		return fmt.Errorf("open temp file for uploade: %w", err)
 	}
 
+	// Every writer is closed however the upload ends: one left open holds a descriptor, and on a
+	// store that writes in the background, what writes for it. After a failed receive that also
+	// saves what has come, for the upload to go on from.
+	files := []io.Closer{file}
+	closeAll := func() error {
+		var errs []error
+		for _, f := range files {
+			errs = append(errs, f.Close())
+		}
+		return errors.Join(errs...)
+	}
+
 	f, err := NewFile(fileStore, fullPath, 0)
 	if err != nil {
-		return err
+		return errors.Join(err, closeAll())
 	}
 
 	rLogger.Debug("File upload started", "dstFile", fullPath)
 
 	var rForkWriter, iForkWriter = io.Discard, io.Discard
-	var forkClosers []io.Closer
 	if preserveForks {
 		rFork, err := f.rsrcForkWriter(rsrcOffset)
 		if err != nil {
-			return err
+			return errors.Join(err, closeAll())
 		}
-		rForkWriter = rFork
-		forkClosers = append(forkClosers, rFork)
+		files, rForkWriter = append(files, rFork), rFork
 
 		iFork, err := f.InfoForkWriter()
 		if err != nil {
-			return err
+			return errors.Join(err, closeAll())
 		}
-		iForkWriter = iFork
-		forkClosers = append(forkClosers, iFork)
+		files, iForkWriter = append(files, iFork), iFork
 	}
 
-	if err := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+	receiveErr := hotline.ReceiveFile(rwc, hotline.ForkWriters{
 		Data: io.MultiWriter(file, fileTransfer.bytesSentCounter),
 		Rsrc: io.MultiWriter(rForkWriter, fileTransfer.bytesSentCounter),
 		Info: iForkWriter,
-	}); err != nil {
-		_ = file.Close() // Close on error
-		return fmt.Errorf("receive file: %v", err)
+	})
+	// The writers are closed before the file is renamed: a store that keeps what it is given
+	// only when the writer closes has nothing to rename until then.
+	closeErr := closeAll()
+	if receiveErr != nil {
+		return fmt.Errorf("receive file: %w", errors.Join(receiveErr, closeErr))
 	}
-
-	// Close the data fork and the resource/info fork writers before renaming.
-	// Closing the fork writers is required for backends that only commit on
-	// Close (e.g. an object store); leaving them open also leaks descriptors.
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close file: %v", err)
-	}
-	for _, c := range forkClosers {
-		if err := c.Close(); err != nil {
-			return fmt.Errorf("close fork: %v", err)
-		}
+	if closeErr != nil {
+		return fmt.Errorf("close file: %w", closeErr)
 	}
 
 	// Rename the temporary upload file to the final file name.
