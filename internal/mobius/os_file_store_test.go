@@ -420,3 +420,25 @@ func TestAccountRootIsServed(t *testing.T) {
 	_, err = srv.FS.Stat(filepath.Join(l.outside, "secret.txt"))
 	assert.ErrorIs(t, err, ErrOutsideFileRoot)
 }
+
+// An account's root inside the library is part of the library: an item moves into it, and it is
+// deleted, as any other folder is.
+func TestOSFileStoreNestedRoots(t *testing.T) {
+	library := t.TempDir()
+	home := filepath.Join(library, "home", "alice")
+	require.NoError(t, os.MkdirAll(home, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(library, "a.txt"), []byte("a"), 0o644))
+
+	store := NewOSFileStore(library)
+	store.AllowRoot(home) // as when alice logs in
+	_, err := store.Stat(home)
+	require.NoError(t, err)
+
+	require.NoError(t, store.Rename(filepath.Join(library, "a.txt"), filepath.Join(home, "a.txt")))
+	assert.FileExists(t, filepath.Join(home, "a.txt"))
+	require.NoError(t, store.Rename(filepath.Join(home, "a.txt"), filepath.Join(library, "b.txt")))
+	assert.FileExists(t, filepath.Join(library, "b.txt"))
+
+	require.NoError(t, store.RemoveAll(home))
+	assert.NoDirExists(t, home)
+}

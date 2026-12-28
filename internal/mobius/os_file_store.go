@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -147,7 +148,8 @@ func relIn(dir, name string) (string, bool) {
 
 // find returns the served folder that the absolute path name is in, by the folder's path as
 // configured or with aliases followed, and the path of name inside that folder. Of nested folders
-// it returns the innermost.
+// it returns the outermost: an account's root inside the library is part of the library, and an
+// item moved or deleted across the edge between them is moved or deleted within one folder.
 //
 // Choosing a folder here grants nothing by itself: what is then read or changed is whatever the
 // os.Root of that folder finds at the path.
@@ -172,14 +174,14 @@ func (s *OSFileStore) findKnown(name string) (*servedRoot, string, bool) {
 	var (
 		found    *servedRoot
 		foundRel string
-		length   = -1
+		length   = math.MaxInt
 	)
 	for _, r := range roots {
 		r.mu.Lock()
 		real := r.real
 		r.mu.Unlock()
 		for _, dir := range []string{r.given, real} {
-			if rel, ok := relIn(dir, name); ok && len(dir) > length {
+			if rel, ok := relIn(dir, name); ok && len(dir) < length {
 				found, foundRel, length = r, rel, len(dir)
 			}
 		}
@@ -202,12 +204,12 @@ func (s *OSFileStore) locate(op, name string) (*servedRoot, string, error) {
 	return nil, "", &fs.PathError{Op: op, Path: name, Err: ErrOutsideFileRoot}
 }
 
-// findLinked returns the innermost folder that an alias has led to which the absolute path name
+// findLinked returns the outermost folder that an alias has led to which the absolute path name
 // is in, and the path of name inside it.
 func (s *OSFileStore) findLinked(name string) (found *servedRoot, foundRel string, ok bool) {
-	length := -1
+	length := math.MaxInt
 	s.linked.Range(func(dir, r any) bool {
-		if rel, in := relIn(dir.(string), name); in && len(dir.(string)) > length {
+		if rel, in := relIn(dir.(string), name); in && len(dir.(string)) < length {
 			found, foundRel, length = r.(*servedRoot), rel, len(dir.(string))
 		}
 		return true
