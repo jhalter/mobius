@@ -35,6 +35,15 @@ func formatChat(prefix, message string) []byte {
 	return out
 }
 
+// membersIfJoined returns the members of a private chat only if cc is one of them.
+func (cc *ClientConn) membersIfJoined(id hotline.ChatID) []*ClientConn {
+	members := cc.Server.ChatMgr.Members(id)
+	if !slices.ContainsFunc(members, cc.isSameClient) {
+		return nil
+	}
+	return members
+}
+
 // HandleChatSend sends a chat message to the chat.
 //
 // Access: Send Chat (10)
@@ -83,7 +92,7 @@ func HandleChatSend(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 	if privChatID != 0 {
 		// Send the message to the members of the private chat who may read chat.
-		for _, c := range cc.Server.ChatMgr.Members(privChatID) {
+		for _, c := range cc.membersIfJoined(privChatID) {
 			if !c.Authorize(hotline.AccessReadChat) {
 				continue
 			}
@@ -259,7 +268,10 @@ func (cc *ClientConn) answerFrom(other *ClientConn, refuses bool, refusal uint16
 // time, which serves nobody, and a request has room to name a user thousands of times: that many
 // invitations at once would fill the user's send queue and end their connection.
 func (cc *ClientConn) inviteToChat(t *Transaction, chatID hotline.ChatID) (res []Transaction) {
-	members := cc.Server.ChatMgr.Members(chatID)
+	members := cc.membersIfJoined(chatID)
+	if len(members) == 0 {
+		return nil
+	}
 	invited := make(map[hotline.ClientID]bool)
 	for _, f := range t.Fields {
 		if f.Type != hotline.FieldUserID {
@@ -336,10 +348,8 @@ func HandleInviteToChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedCreateChat)
 	}
 
-	// Nobody is invited to a chat that is not there, which includes one that closed when its last
-	// member left.
 	chatID, ok := chatIDFrom(t.Field(hotline.FieldChatID).Data)
-	if !ok || len(cc.Server.ChatMgr.Members(chatID)) == 0 {
+	if !ok {
 		return nil
 	}
 
@@ -451,8 +461,8 @@ func HandleLeaveChat(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return res
 	}
 
-	members := cc.Server.ChatMgr.Members(chatID)
-	if !slices.ContainsFunc(members, cc.isSameClient) {
+	members := cc.membersIfJoined(chatID)
+	if len(members) == 0 {
 		return res // Members would be told that someone who was never there has left.
 	}
 	cc.Server.ChatMgr.Leave(chatID, cc.ID)
@@ -490,6 +500,11 @@ func HandleSetChatSubject(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return res
 	}
 
+	members := cc.membersIfJoined(chatID)
+	if len(members) == 0 {
+		return nil
+	}
+
 	subject := cutText(t.Field(hotline.FieldChatSubject).Data, maxChatSubjectLen)
 	cc.Server.ChatMgr.SetSubject(chatID, string(subject))
 
@@ -499,7 +514,7 @@ func HandleSetChatSubject(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if len(subject) > 0 {
 		fields = append(fields, hotline.NewField(hotline.FieldChatSubject, subject))
 	}
-	for _, c := range cc.Server.ChatMgr.Members(chatID) {
+	for _, c := range members {
 		res = append(res, NewTransaction(hotline.TranNotifyChatSubject, c.ID, fields...))
 	}
 

@@ -11,6 +11,32 @@ import (
 	"golang.org/x/text/encoding/charmap"
 )
 
+func TestPrivateChatRequiresMembership(t *testing.T) {
+	var access hotline.AccessBitmap
+	access.Set(hotline.AccessSendChat)
+	access.Set(hotline.AccessReadChat)
+	access.Set(hotline.AccessOpenChat)
+	srv := &Server{ClientMgr: NewMemClientMgr(), ChatMgr: NewMemChatManager()}
+	connect := func() *ClientConn {
+		cc := &ClientConn{Server: srv, Account: &Account{Access: access}}
+		srv.ClientMgr.Add(cc)
+		return cc
+	}
+	host, outsider, target := connect(), connect(), connect()
+	id := srv.ChatMgr.New(host)
+	srv.ChatMgr.SetSubject(id, "original")
+	chat := hotline.NewField(hotline.FieldChatID, id.Bytes())
+
+	send := NewTransaction(hotline.TranChatSend, 0, chat, hotline.NewField(hotline.FieldData, []byte("hi")))
+	invite := NewTransaction(hotline.TranInviteToChat, 0, chat, hotline.NewField(hotline.FieldUserID, target.ID.Bytes()))
+	subject := NewTransaction(hotline.TranSetChatSubject, 0, chat, hotline.NewField(hotline.FieldChatSubject, []byte("changed")))
+
+	assert.Empty(t, HandleChatSend(outsider, &send))
+	assert.Empty(t, HandleInviteToChat(outsider, &invite))
+	assert.Empty(t, HandleSetChatSubject(outsider, &subject))
+	assert.Equal(t, "original", srv.ChatMgr.GetSubject(id))
+}
+
 func TestHandleSetChatSubject(t *testing.T) {
 	type args struct {
 		cc *ClientConn
@@ -25,6 +51,7 @@ func TestHandleSetChatSubject(t *testing.T) {
 			name: "sends chat subject to private chat members",
 			args: args{
 				cc: &ClientConn{
+					ID:       1,
 					UserName: []byte{0x00, 0x01},
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
@@ -547,6 +574,7 @@ func TestHandleChatSend(t *testing.T) {
 			name: "only sends private chat msg to members of private chat",
 			args: args{
 				cc: &ClientConn{
+					ID: 1,
 					Account: &Account{
 						Access: func() hotline.AccessBitmap {
 							var bits hotline.AccessBitmap
@@ -743,7 +771,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						ChatMgr: func() *MockChatManager {
 							m := MockChatManager{}
 							m.On("New", mock.AnythingOfType("*mobius.ClientConn")).Return(hotline.ChatID(1392376839))
-							m.On("Members", hotline.ChatID(1392376839)).Return([]*ClientConn(nil))
+							m.On("Members", hotline.ChatID(1392376839)).Return([]*ClientConn{{ID: 1}})
 							return &m
 						}(),
 					},
@@ -807,7 +835,7 @@ func TestHandleInviteNewChat(t *testing.T) {
 						ChatMgr: func() *MockChatManager {
 							m := MockChatManager{}
 							m.On("New", mock.AnythingOfType("*mobius.ClientConn")).Return(hotline.ChatID(1392376839))
-							m.On("Members", hotline.ChatID(1392376839)).Return([]*ClientConn(nil))
+							m.On("Members", hotline.ChatID(1392376839)).Return([]*ClientConn{{ID: 1}})
 							return &m
 						}(),
 					},
@@ -1210,7 +1238,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
-						ChatMgr: openChat(),
+						ChatMgr: openChat(1),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(5)).Return(&ClientConn{ID: 5, UserName: []byte("Invitee")})
@@ -1256,7 +1284,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
-						ChatMgr: openChat(),
+						ChatMgr: openChat(1),
 						ClientMgr: func() *MockClientMgr {
 							target := &ClientConn{ID: 5, UserName: []byte("Invitee")}
 							target.SetFlag(hotline.UserFlagRefusePChat, true)
@@ -1302,7 +1330,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
-						ChatMgr: openChat(),
+						ChatMgr: openChat(1),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(5)).Return((*ClientConn)(nil))
@@ -1369,7 +1397,7 @@ func TestHandleInviteToChat(t *testing.T) {
 						}(),
 					},
 					Server: &Server{
-						ChatMgr: openChat(),
+						ChatMgr: openChat(10),
 						ClientMgr: func() *MockClientMgr {
 							m := MockClientMgr{}
 							m.On("Get", hotline.ClientID(99)).Return(&ClientConn{ID: 99})
@@ -1449,9 +1477,9 @@ func TestHandleChatSendReadsA2ByteChatID(t *testing.T) {
 	assert.Equal(t, chatID.Bytes(), private[0].Field(hotline.FieldChatID).Data)
 }
 
-// openChat returns a chat manager in which every chat has one member, user 99.
-func openChat() *MockChatManager {
+// openChat returns a chat manager in which the inviter belongs to every chat.
+func openChat(inviter hotline.ClientID) *MockChatManager {
 	m := MockChatManager{}
-	m.On("Members", mock.Anything).Return([]*ClientConn{{ID: 99}})
+	m.On("Members", mock.Anything).Return([]*ClientConn{{ID: inviter}})
 	return &m
 }
