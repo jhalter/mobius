@@ -513,3 +513,22 @@ func TestFeedNewsManager_ReloadDuringFetch(t *testing.T) {
 	assert.Len(t, reopened.NewsItem(path).Articles, 1)
 	assert.Equal(t, replacement, feedState(t, reopened, path...).SourceURL)
 }
+
+// A feed's category is found whatever the case of its name in the configuration or in a client's
+// request, as any category is.
+func TestFeedNewsManager_CategoryNameInAnotherCase(t *testing.T) {
+	base := newTestThreadedNews(t)
+	addTestNewsCategory(t, base, "Afterglow Releases")
+	requests := 0
+	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "afterglow releases"), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return testFeedResponse(http.StatusOK, feedFixture(t, "afterglow-appcast.xml"), nil), nil
+	}), "utf8")
+
+	for i, name := range []string{"Afterglow Releases", "AFTERGLOW RELEASES"} {
+		list, err := manager.ListArticles([]string{name})
+		require.NoError(t, err)
+		assert.Equal(t, 1, len(list.Articles))
+		assert.Equal(t, i+1, requests)
+	}
+}

@@ -70,12 +70,17 @@ func buildNewsFeeds(base *ThreadedNewsYAML, feeds []NewsFeedConfig, encoding str
 	mappings := make(map[string]*configuredNewsFeed, len(feeds))
 	for _, config := range normalized.NewsFeeds {
 		wirePath := encodeFeedPath(config.CategoryPath, encoding)
+		if err := base.validateFeedCategory(wirePath); err != nil {
+			return nil, fmt.Errorf("NewsFeeds category %q: %w", strings.Join(config.CategoryPath, "/"), err)
+		}
+		// A category is found whatever the case of its name, so the feed is kept by the name
+		// the category has: the path a client asks for is looked up the same way.
+		base.mu.Lock()
+		wirePath = base.storedPathLocked(wirePath)
+		base.mu.Unlock()
 		key := newsPathKey(wirePath)
 		if _, exists := mappings[key]; exists {
 			return nil, fmt.Errorf("NewsFeeds categories collide after %s encoding", encoding)
-		}
-		if err := base.validateFeedCategory(wirePath); err != nil {
-			return nil, fmt.Errorf("NewsFeeds category %q: %w", strings.Join(config.CategoryPath, "/"), err)
 		}
 		mappings[key] = &configuredNewsFeed{config: config, wirePath: wirePath}
 	}
@@ -118,8 +123,8 @@ func (m *FeedNewsManager) reloadFeedsLocked(feeds []NewsFeedConfig) error {
 }
 
 func (m *FeedNewsManager) ListArticles(newsPath []string) (hotline.NewsArticleList, error) {
-	key := newsPathKey(newsPath)
 	m.base.mu.Lock()
+	key := newsPathKey(m.base.storedPathLocked(newsPath))
 	feed := m.feeds[key]
 	m.base.mu.Unlock()
 	if feed == nil {

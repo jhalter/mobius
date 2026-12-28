@@ -31,6 +31,22 @@ func (n *ThreadedNewsYAML) validateFeedCategory(newsPath []string) error {
 	return nil
 }
 
+// storedPathLocked returns newsPath with each name as the news tree has it, whatever its case in
+// newsPath. A path that leads to nothing is returned as it is.
+func (n *ThreadedNewsYAML) storedPathLocked(newsPath []string) []string {
+	stored := make([]string, 0, len(newsPath))
+	items := n.ThreadedNews.Categories
+	for _, name := range newsPath {
+		key, ok := newsKey(items, name)
+		if !ok {
+			return newsPath
+		}
+		stored = append(stored, key)
+		items = items[key].SubCats
+	}
+	return stored
+}
+
 func (n *ThreadedNewsYAML) feedValidators(newsPath []string, sourceURL string) (feedHTTPValidators, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
