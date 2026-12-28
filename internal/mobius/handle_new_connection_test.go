@@ -132,6 +132,25 @@ func TestServer_handleNewConnection_successfulLogin(t *testing.T) {
 	assert.Empty(t, srv.ClientMgr.List())
 }
 
+func TestServer_handleNewConnection_replyMarkedLogin(t *testing.T) {
+	for _, flag := range []byte{1, 2} {
+		srv := newLoginTestServer(map[string]*Account{
+			"alice": accountWithPassword(t, "alice", "password"),
+		})
+		presence := &stubPresence{}
+		srv.Presence = presence
+		conn := &scriptedConn{in: loginInput(t, "alice", "password")}
+		conn.in.Bytes()[len(hotline.ClientHandshake)+1] = flag
+
+		err := srv.handleNewConnection(t.Context(), conn, "192.0.2.1:1234")
+		srv.connWG.Wait()
+		assert.ErrorIs(t, err, errInvalidTransaction, "reply flag %d", flag)
+		assert.Equal(t, []byte(hotline.ServerHandshake), conn.written())
+		assert.Empty(t, presence.connected)
+		assert.Zero(t, srv.Stats.Get(StatConnectionCounter))
+	}
+}
+
 func TestServer_handleNewConnection_legacyLoginFlowNotifiesPresence(t *testing.T) {
 	srv := newLoginTestServer(map[string]*Account{
 		// AccessAnyName lets the client keep the name it supplied at login.

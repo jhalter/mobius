@@ -90,6 +90,16 @@ func TestE2E_Login(t *testing.T) {
 	})
 }
 
+func TestE2E_SecondLogin(t *testing.T) {
+	s := startE2EServer(t)
+	c := connectWaiting(t, s)
+	requireError(t, ErrMsgUnknownTransaction, c.roundTrip(newReq(hotline.TranLogin)))
+	agree := newReq(hotline.TranAgreed, hotline.NewField(hotline.FieldUserName, []byte("alice")))
+	require.False(t, isError(c.roundTrip(agree)))
+	requireError(t, ErrMsgUnknownTransaction, c.roundTrip(newReq(hotline.TranLogin)))
+	assert.Equal(t, []string{"alice"}, userNames(t, c))
+}
+
 func TestE2E_Chat(t *testing.T) {
 	s := startE2EServer(t)
 

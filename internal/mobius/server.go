@@ -926,8 +926,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	}
 
 	// Hotline Server 1.9.1 hangs up on a connection whose first request is not a login.
-	if clientLogin.Type != hotline.TranLogin {
-		return fmt.Errorf("first transaction is type %d, not a login: %w", clientLogin.Type, errInvalidTransaction)
+	if clientLogin.IsReply || clientLogin.Type != hotline.TranLogin {
+		return fmt.Errorf("expected a login request (type %d, reply %t): %w", clientLogin.Type, clientLogin.IsReply, errInvalidTransaction)
 	}
 
 	login := clientLogin.Field(hotline.FieldUserLogin).DecodeObfuscatedString()
@@ -1141,9 +1141,9 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 			s.banForFlooding(c, flood.limit)
 			return nil
 		}
-		// As Hotline Server 1.9.1 does, hang up without an answer on a client that is yet to
-		// send 121 Agreed and asks for anything else: nobody uses the server unseen. A second
-		// login is refused by its handler, and a transaction marked as a reply is ignored.
+		// Before 121 Agreed, let handleTransaction ignore replies and give a second
+		// login the usual unknown-transaction reply. Hang up without an answer on
+		// any other request, as Hotline Server 1.9.1 does.
 		if !c.isPresent() && !t.IsReply && t.Type != hotline.TranAgreed && t.Type != hotline.TranLogin {
 			log.reason = "request_before_agreed"
 			c.Logger.Info("Hanging up on a request before Agreed", "transaction_type", uint16(t.Type))
