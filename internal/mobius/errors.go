@@ -169,7 +169,7 @@ func failureReason(err error) string {
 		return "Specified file or folder does not exist.\rID 4/102"
 	case errors.Is(err, os.ErrPermission):
 		return "User does not have permission to change the specified file or folder.\rID 4/118"
-	case errors.Is(err, syscall.ENOSPC):
+	case errors.Is(err, errNoSpace):
 		return "Not enough disk space.  Try deleting unwanted files to free up more space.\rID 4/101"
 	case errors.Is(err, errors.ErrUnsupported):
 		return "Disk does not support operation.\rID 4/110"

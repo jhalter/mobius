@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -253,7 +252,7 @@ func (s *OSFileStore) follow(op, name string, r *servedRoot, rel string, last bo
 			continue
 		}
 		if hops++; hops > maxAliasHops {
-			return nil, "", &fs.PathError{Op: op, Path: name, Err: syscall.ELOOP}
+			return nil, "", &fs.PathError{Op: op, Path: name, Err: errAliasLoop}
 		}
 		target, err := root.Readlink(next)
 		if err != nil {
@@ -508,7 +507,7 @@ func (s *OSFileStore) Rename(oldpath string, newpath string) error {
 	}
 	rename := func() error {
 		if from != to {
-			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: errCrossDevice}
 		}
 		root, _, err := from.open()
 		if err != nil {
