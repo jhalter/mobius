@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"io"
 	"os"
 	"path"
 	"testing"
@@ -455,4 +456,92 @@ func TestYAMLAccountManager_ListIsOrderedByLogin(t *testing.T) {
 		}
 		assert.Equal(t, []string{"admin", "alice", "Bob", "carol", "Dave", "zed"}, logins)
 	}
+}
+
+func TestNewYAMLAccountManager_RejectsMissingLogin(t *testing.T) {
+	for _, contents := range []string{"", "Name: Guest\n", "Login: \"\"\n"} {
+		dir := t.TempDir()
+		name := path.Join(dir, "broken.yaml")
+		require.NoError(t, os.WriteFile(name, []byte(contents), 0600))
+
+		_, err := NewYAMLAccountManager(dir)
+		require.ErrorIs(t, err, ErrInvalidLogin)
+		assert.ErrorContains(t, err, "broken.yaml")
+		assert.NoFileExists(t, path.Join(dir, ".yaml"), "migration must not write an unnamed account")
+	}
+}
+
+func TestYAMLAccountManager_ReplacesAccountFile(t *testing.T) {
+	for _, login := range []string{"guest", "renamed", "Guest"} {
+		t.Run(login, func(t *testing.T) {
+			dir := t.TempDir()
+			am := &YAMLAccountManager{accountDir: dir, accounts: map[string]Account{}}
+			account := Account{Login: "guest", Name: "Original"}
+			require.NoError(t, am.Create(account))
+			name := path.Join(dir, "guest.yaml")
+			require.NoError(t, os.Chmod(name, 0600))
+			before, err := os.ReadFile(name)
+			require.NoError(t, err)
+
+			// A reader that opened the file before the update must still see the original YAML.
+			reader, err := os.Open(name)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, reader.Close()) }()
+			original, err := reader.Stat()
+			require.NoError(t, err)
+
+			account.Name = "Updated"
+			require.NoError(t, am.Update(account, login))
+			got, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			assert.Equal(t, string(before), string(got))
+
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Equal(t, login+".yaml", entries[0].Name())
+			info, err := entries[0].Info()
+			require.NoError(t, err)
+			assert.Equal(t, original.Mode().Perm(), info.Mode().Perm())
+
+			reloaded, err := NewYAMLAccountManager(dir)
+			require.NoError(t, err)
+			account.Login = login
+			assert.Equal(t, &account, reloaded.Get(login))
+		})
+	}
+}
+
+func TestYAMLAccountManager_ProtectsUncachedFile(t *testing.T) {
+	dir := t.TempDir()
+	am := &YAMLAccountManager{accountDir: dir, accounts: map[string]Account{}}
+	guest := Account{Login: "guest"}
+	require.NoError(t, am.Create(guest))
+	name := path.Join(dir, "other.yaml")
+	require.NoError(t, os.WriteFile(name, []byte("Login: other\n"), 0600))
+
+	assert.ErrorIs(t, am.Create(Account{Login: "other"}), ErrAccountExists)
+	assert.ErrorIs(t, am.Update(guest, "other"), ErrAccountExists)
+	assert.Equal(t, []Account{guest}, am.List())
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Equal(t, "Login: other\n", string(data))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2)
+}
+
+func TestYAMLAccountManager_RollsBackFailedRename(t *testing.T) {
+	dir := t.TempDir()
+	guest := Account{Login: "guest"}
+	am := &YAMLAccountManager{accountDir: dir, accounts: map[string]Account{"guest": guest}}
+
+	// A directory can be renamed, but the staged file cannot replace it.
+	require.NoError(t, os.Mkdir(path.Join(dir, "guest.yaml"), 0700))
+	require.Error(t, am.Update(guest, "renamed"))
+	assert.Equal(t, []Account{guest}, am.List())
+	assert.DirExists(t, path.Join(dir, "guest.yaml"))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
 }

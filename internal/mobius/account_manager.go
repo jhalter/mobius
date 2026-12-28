@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -85,6 +86,10 @@ func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 			return nil, fmt.Errorf("unmarshal: %v", err)
 		}
 
+		if account.Login == "" {
+			return nil, fmt.Errorf("%s: %w (missing Login)", filePath, ErrInvalidLogin)
+		}
+
 		// Check the account file contents for a field name that only appears in the new AccessBitmap flag format.
 		// If not present, re-save the file to migrate it from the old array of ints format to new bool flag format.
 		accountMgr.accounts[account.Login] = account
@@ -164,24 +169,8 @@ func (am *YAMLAccountManager) Create(account Account) error {
 		return err
 	}
 
-	// Create account file, returning an error if one already exists.
-	file, err := os.OpenFile(accountPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return ErrAccountExists
-		}
-		return fmt.Errorf("create account file: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-
-	b, err := yaml.Marshal(account)
-	if err != nil {
-		return fmt.Errorf("marshal account to YAML: %v", err)
-	}
-
-	_, err = file.Write(b)
-	if err != nil {
-		return fmt.Errorf("write account file: %w", err)
+	if err := writeAccountFile(account, "", accountPath); err != nil {
+		return err
 	}
 
 	am.accounts[account.Login] = account
@@ -220,8 +209,68 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 		if newPath, err = am.accountFile(newLogin); err != nil {
 			return err
 		}
-		// os.Rename silently replaces an existing file. A case-only rename on a
-		// case-insensitive file system resolves to the same file and is allowed.
+		account.Login = newLogin
+	}
+
+	if err := writeAccountFile(account, oldPath, newPath); err != nil {
+		return err
+	}
+
+	delete(am.accounts, stored)
+	am.accounts[account.Login] = account
+	return nil
+}
+
+// writeAccountFile stages a complete account beside its destination. A crash during
+// the write can only leave a .tmp file, which the account loader ignores.
+// An empty oldPath means the destination must be created exclusively.
+func writeAccountFile(account Account, oldPath, newPath string) error {
+	data, err := yaml.Marshal(account)
+	if err != nil {
+		return fmt.Errorf("marshal account to YAML: %w", err)
+	}
+
+	mode := os.FileMode(0644)
+	if oldPath != "" {
+		info, err := os.Stat(oldPath)
+		if err == nil {
+			mode = info.Mode().Perm()
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("stat account file: %w", err)
+		}
+	}
+
+	tmp := filepath.Join(filepath.Dir(newPath), ".account-"+rand.Text()+".tmp")
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return fmt.Errorf("create temporary account file: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp) }()
+
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("write account file: %w", err)
+	}
+
+	return publishAccountFile(tmp, oldPath, newPath)
+}
+
+func publishAccountFile(tmp, oldPath, newPath string) error {
+	if oldPath == "" {
+		// Link publishes the finished file without overwriting an uncached account.
+		if err := os.Link(tmp, newPath); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return ErrAccountExists
+			}
+			return fmt.Errorf("create account file: %w", err)
+		}
+		return nil
+	}
+
+	if oldPath != newPath {
+		// A case-only rename on a case-insensitive file system resolves to the same file.
 		if newInfo, err := os.Stat(newPath); err == nil {
 			oldInfo, err := os.Stat(oldPath)
 			if err != nil || !os.SameFile(oldInfo, newInfo) {
@@ -231,26 +280,17 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 			return fmt.Errorf("check account file: %w", err)
 		}
 
+		// Move the intact original first so a crash cannot leave two active logins.
 		if err := os.Rename(oldPath, newPath); err != nil {
-			return fmt.Errorf("error renaming account file: %w", err)
+			return fmt.Errorf("rename account file: %w", err)
 		}
-
-		delete(am.accounts, account.Login)
-		account.Login = newLogin
-		am.accounts[newLogin] = account
 	}
-
-	out, err := yaml.Marshal(&account)
-	if err != nil {
-		return err
+	if err := os.Rename(tmp, newPath); err != nil {
+		if oldPath != newPath {
+			err = errors.Join(err, os.Rename(newPath, oldPath))
+		}
+		return fmt.Errorf("replace account file: %w", err)
 	}
-
-	if err := os.WriteFile(newPath, out, 0644); err != nil {
-		return fmt.Errorf("error writing account file: %w", err)
-	}
-
-	am.accounts[account.Login] = account
-
 	return nil
 }
 
