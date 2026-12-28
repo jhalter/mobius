@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,105 +50,114 @@ func ValidateLogin(login string) error {
 // YAMLAccountManager implements AccountManager interface using YAML files for persistence.
 // It maintains an in-memory cache of accounts and synchronizes with YAML files on disk.
 type YAMLAccountManager struct {
-	accounts   map[string]Account
+	accounts   map[string]storedAccount // indexed by loginKey
 	accountDir string
 
 	mu sync.Mutex
+}
+
+// Keep the actual source path. A legacy file need not be named after its Login.
+type storedAccount struct {
+	Account
+	path string
+}
+
+func emptyAccountManager(dir string) *YAMLAccountManager {
+	return &YAMLAccountManager{accountDir: dir, accounts: make(map[string]storedAccount)}
 }
 
 // NewYAMLAccountManager creates a new YAML-based account manager that loads existing
 // accounts from .yaml files in the specified directory. It also performs migration
 // from old access flag format to new AccessBitmap format when needed.
 func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
-	accountMgr := YAMLAccountManager{
-		accountDir: accountDir,
-		accounts:   make(map[string]Account),
-	}
-
-	matches, err := filepath.Glob(path.Join(accountDir, "*.yaml"))
+	am := emptyAccountManager(accountDir)
+	entries, err := os.ReadDir(accountDir)
 	if err != nil {
 		return nil, fmt.Errorf("list account files: %w", err)
 	}
 
-	if len(matches) == 0 {
-		return nil, fmt.Errorf("no accounts found in directory: %s", accountDir)
-	}
-
-	for _, filePath := range matches {
+	var migrations []storedAccount
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		filePath := filepath.Join(accountDir, entry.Name())
 		var account Account
 		fileContents, err := os.ReadFile(filePath)
 		if err != nil {
-			return nil, fmt.Errorf("read file: %v", err)
+			return nil, fmt.Errorf("read account: %w", err)
 		}
 
 		if err := yaml.Unmarshal(fileContents, &account); err != nil {
-			return nil, fmt.Errorf("unmarshal: %v", err)
+			return nil, fmt.Errorf("unmarshal %s: %w", filePath, err)
 		}
 
 		if account.Login == "" {
 			return nil, fmt.Errorf("%s: %w (missing Login)", filePath, ErrInvalidLogin)
 		}
 
-		// Check the account file contents for a field name that only appears in the new AccessBitmap flag format.
-		// If not present, re-save the file to migrate it from the old array of ints format to new bool flag format.
-		accountMgr.accounts[account.Login] = account
+		key := loginKey(account.Login)
+		if other, ok := am.accounts[key]; ok {
+			return nil, fmt.Errorf("%w: conflicting logins %q in %s and %q in %s (logins must be unique regardless of case)",
+				ErrAccountExists, other.Login, other.path, account.Login, filePath)
+		}
 
+		stored := storedAccount{account, filePath}
+		am.accounts[key] = stored
 		if !strings.Contains(string(fileContents), "    DownloadFile:") {
-			if err := accountMgr.Update(account, account.Login); err != nil {
-				return nil, fmt.Errorf("migrate account to new access flag format: %v", err)
-			}
+			migrations = append(migrations, stored)
 		}
 	}
+	if len(am.accounts) == 0 {
+		return nil, fmt.Errorf("no accounts found in directory: %s", accountDir)
+	}
 
-	return &accountMgr, nil
+	// Validate the entire directory before rewriting any old access bitmaps.
+	for _, stored := range migrations {
+		if err := writeAccountFile(stored.Account, stored.path, stored.path); err != nil {
+			return nil, fmt.Errorf("migrate account %s to new access flag format: %w", stored.path, err)
+		}
+	}
+	return am, nil
 }
 
-// accountFile returns the YAML file for login inside the account directory. Logins accepted
-// before ValidateLogin existed are cleaned rather than rejected, so existing accounts keep
-// working, but a name that would still leave the directory is refused.
-//
-// The original clients send a login in the Macintosh's text encoding, so one with an accented
-// letter is not UTF-8, which macOS refuses in a file name. Such a login is read as Mac Roman for
-// the name of its file; the login itself is kept as it was sent.
-func (am *YAMLAccountManager) accountFile(login string) (string, error) {
-	if !utf8.ValidString(login) {
-		decoded, err := charmap.Macintosh.NewDecoder().String(login)
-		if err != nil {
-			return "", ErrInvalidLogin
-		}
-		login = decoded
+// Original clients send Mac Roman. Decode non-UTF-8 logins for comparison and
+// filenames, keeping the original bytes in Account.Login for replies and YAML.
+func loginText(login string) string {
+	if utf8.ValidString(login) {
+		return login
 	}
-	name := strings.TrimPrefix(path.Join("/", login), "/") + ".yaml"
-	if strings.ContainsAny(name, `/\`) || !filepath.IsLocal(name) {
+	var b strings.Builder
+	for i := 0; i < len(login); i++ {
+		b.WriteRune(charmap.Macintosh.DecodeByte(login[i]))
+	}
+	return b.String()
+}
+
+// loginKey uses the same case equivalence as strings.EqualFold. SimpleFold
+// cycles through equivalent runes in increasing order, wrapping to the smallest.
+func loginKey(login string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, loginText(login))
+}
+
+// accountFile returns the destination for a new or renamed account.
+func (am *YAMLAccountManager) accountFile(login string) (string, error) {
+	if err := ValidateLogin(login); err != nil {
+		return "", err
+	}
+	name := loginText(login) + ".yaml"
+	if !filepath.IsLocal(name) {
 		return "", ErrInvalidLogin
 	}
 	return filepath.Join(am.accountDir, name), nil
-}
-
-// loginInUse reports whether another account already uses login, ignoring case: on
-// case-insensitive file systems both logins would name the same file.
-func (am *YAMLAccountManager) loginInUse(login, except string) bool {
-	for existing := range am.accounts {
-		if existing != except && strings.EqualFold(existing, login) {
-			return true
-		}
-	}
-	return false
-}
-
-// find returns the login an account is kept under for a login a client names. The original
-// servers find an account whatever the case of the login: ADMIN logs in to admin. The exact
-// spelling wins, for accounts made before logins that differ only in case were refused.
-func (am *YAMLAccountManager) find(login string) (string, bool) {
-	if _, ok := am.accounts[login]; ok {
-		return login, true
-	}
-	for existing := range am.accounts {
-		if strings.EqualFold(existing, login) {
-			return existing, true
-		}
-	}
-	return "", false
 }
 
 // Create adds a new account by writing it to a YAML file and updating the in-memory cache.
@@ -158,22 +166,20 @@ func (am *YAMLAccountManager) Create(account Account) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	if err := ValidateLogin(account.Login); err != nil {
-		return err
-	}
-	if am.loginInUse(account.Login, "") {
-		return ErrAccountExists
-	}
 	accountPath, err := am.accountFile(account.Login)
 	if err != nil {
 		return err
+	}
+	key := loginKey(account.Login)
+	if _, exists := am.accounts[key]; exists {
+		return ErrAccountExists
 	}
 
 	if err := writeAccountFile(account, "", accountPath); err != nil {
 		return err
 	}
 
-	am.accounts[account.Login] = account
+	am.accounts[key] = storedAccount{account, accountPath}
 
 	return nil
 }
@@ -186,38 +192,36 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 	defer am.mu.Unlock()
 
 	// Refuse to recreate an account that was deleted after the caller read it.
-	stored, ok := am.find(account.Login)
+	oldKey := loginKey(account.Login)
+	stored, ok := am.accounts[oldKey]
 	if !ok {
 		return ErrAccountNotFound
 	}
-	account.Login = stored
 
-	oldPath, err := am.accountFile(account.Login)
-	if err != nil {
-		return err
-	}
-	newPath := oldPath
-
-	// If the login has changed, rename the account file.
-	if account.Login != newLogin {
-		if err := ValidateLogin(newLogin); err != nil {
+	// Only a change between the supplied old and new logins requests a rename.
+	// An edit may have addressed the account under a different spelling.
+	newKey, newPath := oldKey, stored.path
+	if newLogin == account.Login {
+		account.Login = stored.Login
+	} else {
+		var err error
+		newPath, err = am.accountFile(newLogin)
+		if err != nil {
 			return err
 		}
-		if am.loginInUse(newLogin, account.Login) {
+		newKey = loginKey(newLogin)
+		if _, exists := am.accounts[newKey]; exists && newKey != oldKey {
 			return ErrAccountExists
-		}
-		if newPath, err = am.accountFile(newLogin); err != nil {
-			return err
 		}
 		account.Login = newLogin
 	}
 
-	if err := writeAccountFile(account, oldPath, newPath); err != nil {
+	if err := writeAccountFile(account, stored.path, newPath); err != nil {
 		return err
 	}
 
-	delete(am.accounts, stored)
-	am.accounts[account.Login] = account
+	delete(am.accounts, oldKey)
+	am.accounts[newKey] = storedAccount{account, newPath}
 	return nil
 }
 
@@ -300,13 +304,11 @@ func (am *YAMLAccountManager) Get(login string) *Account {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	stored, ok := am.find(login)
+	stored, ok := am.accounts[loginKey(login)]
 	if !ok {
 		return nil
 	}
-	account := am.accounts[stored]
-
-	return &account
+	return &stored.Account
 }
 
 // List returns all accounts from the in-memory cache, ordered by login as a Macintosh volume
@@ -316,8 +318,8 @@ func (am *YAMLAccountManager) List() []Account {
 	defer am.mu.Unlock()
 
 	var accounts []Account
-	for _, account := range am.accounts {
-		accounts = append(accounts, account)
+	for _, stored := range am.accounts {
+		accounts = append(accounts, stored.Account)
 	}
 	slices.SortFunc(accounts, func(a, b Account) int {
 		if c := strings.Compare(strings.ToLower(a.Login), strings.ToLower(b.Login)); c != 0 {
@@ -334,20 +336,16 @@ func (am *YAMLAccountManager) Delete(login string) error {
 	am.mu.Lock()
 	defer am.mu.Unlock()
 
-	login, ok := am.find(login)
+	key := loginKey(login)
+	stored, ok := am.accounts[key]
 	if !ok {
 		return ErrAccountNotFound
 	}
-	accountPath, err := am.accountFile(login)
-	if err != nil {
-		return err
+	if err := os.Remove(stored.path); err != nil {
+		return fmt.Errorf("delete account file: %w", err)
 	}
 
-	if err := os.Remove(accountPath); err != nil {
-		return fmt.Errorf("delete account file: %v", err)
-	}
-
-	delete(am.accounts, login)
+	delete(am.accounts, key)
 
 	return nil
 }

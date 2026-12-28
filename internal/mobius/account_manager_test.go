@@ -69,6 +69,38 @@ func TestNewYAMLAccountManager(t *testing.T) {
 	})
 }
 
+func TestNewYAMLAccountManager_RejectsConflictsBeforeMigration(t *testing.T) {
+	for _, login := range []string{"bob", "Bob"} {
+		t.Run(login, func(t *testing.T) {
+			dir := t.TempDir()
+			// Use distinct filenames even on filesystems that ignore case.
+			files := map[string]string{
+				"Alice.yaml": "Login: Alice\n",
+				"Bob.yaml":   "Login: Bob\n",
+				"other.yaml": "Login: " + login + "\n",
+			}
+			for name, contents := range files {
+				require.NoError(t, os.WriteFile(path.Join(dir, name), []byte(contents), 0600))
+			}
+
+			_, err := NewYAMLAccountManager(dir)
+			require.ErrorIs(t, err, ErrAccountExists)
+			assert.ErrorContains(t, err, "Bob.yaml")
+			assert.ErrorContains(t, err, "other.yaml")
+			assert.ErrorContains(t, err, `"Bob"`)
+			assert.ErrorContains(t, err, `"`+login+`"`)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Len(t, entries, len(files))
+			for name, contents := range files {
+				data, err := os.ReadFile(path.Join(dir, name))
+				require.NoError(t, err)
+				assert.Equal(t, contents, string(data))
+			}
+		})
+	}
+}
+
 func TestYAMLAccountManager_PreservesRelativeFileRoot(t *testing.T) {
 	tempDir := t.TempDir()
 	copyTestFiles(t, tempDir)
@@ -425,7 +457,7 @@ func TestYAMLAccountManager_List(t *testing.T) {
 // The original servers find an account whatever the case of the login asked for: ADMIN logs in
 // to admin, and the account can be opened, changed and deleted under any spelling.
 func TestYAMLAccountManager_FindsLoginInAnyCase(t *testing.T) {
-	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	am := emptyAccountManager(t.TempDir())
 	require.NoError(t, am.Create(Account{Login: "Guest", Name: "Guest account"}))
 
 	got := am.Get("GUEST")
@@ -436,16 +468,29 @@ func TestYAMLAccountManager_FindsLoginInAnyCase(t *testing.T) {
 	// An update under another spelling changes the account and does not rename it.
 	require.NoError(t, am.Update(Account{Login: "gUEST", Name: "Renamed"}, "gUEST"))
 	assert.Equal(t, "Renamed", am.Get("guest").Name)
-	assert.Len(t, am.List(), 1)
+	assert.Equal(t, []Account{{Login: "Guest", Name: "Renamed"}}, am.List())
 
 	require.NoError(t, am.Delete("guest"))
 	assert.Nil(t, am.Get("Guest"))
 	assert.ErrorIs(t, am.Delete("guest"), ErrAccountNotFound)
 }
 
+func TestYAMLAccountManager_FoldsAccentedLogins(t *testing.T) {
+	am := emptyAccountManager(t.TempDir())
+	// Mac Roman é and è are distinct even though neither byte is valid UTF-8.
+	require.NoError(t, am.Create(Account{Login: "caf\x8e"}))
+	require.NoError(t, am.Create(Account{Login: "caf\x8f"}))
+	assert.ErrorIs(t, am.Create(Account{Login: "CAFÉ"}), ErrAccountExists)
+
+	reloaded, err := NewYAMLAccountManager(am.accountDir)
+	require.NoError(t, err)
+	assert.Equal(t, &Account{Login: "caf\x8e"}, reloaded.Get("CAFÉ"))
+	assert.Equal(t, &Account{Login: "caf\x8f"}, reloaded.Get("CAFÈ"))
+}
+
 // The list was read from a map, so its order changed from one request to the next.
 func TestYAMLAccountManager_ListIsOrderedByLogin(t *testing.T) {
-	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	am := emptyAccountManager(t.TempDir())
 	for _, login := range []string{"zed", "Bob", "alice", "carol", "Dave", "admin"} {
 		require.NoError(t, am.Create(Account{Login: login}))
 	}
@@ -475,7 +520,7 @@ func TestYAMLAccountManager_ReplacesAccountFile(t *testing.T) {
 	for _, login := range []string{"guest", "renamed", "Guest"} {
 		t.Run(login, func(t *testing.T) {
 			dir := t.TempDir()
-			am := &YAMLAccountManager{accountDir: dir, accounts: map[string]Account{}}
+			am := emptyAccountManager(dir)
 			account := Account{Login: "guest", Name: "Original"}
 			require.NoError(t, am.Create(account))
 			name := path.Join(dir, "guest.yaml")
@@ -514,7 +559,7 @@ func TestYAMLAccountManager_ReplacesAccountFile(t *testing.T) {
 
 func TestYAMLAccountManager_ProtectsUncachedFile(t *testing.T) {
 	dir := t.TempDir()
-	am := &YAMLAccountManager{accountDir: dir, accounts: map[string]Account{}}
+	am := emptyAccountManager(dir)
 	guest := Account{Login: "guest"}
 	require.NoError(t, am.Create(guest))
 	name := path.Join(dir, "other.yaml")
@@ -534,7 +579,8 @@ func TestYAMLAccountManager_ProtectsUncachedFile(t *testing.T) {
 func TestYAMLAccountManager_RollsBackFailedRename(t *testing.T) {
 	dir := t.TempDir()
 	guest := Account{Login: "guest"}
-	am := &YAMLAccountManager{accountDir: dir, accounts: map[string]Account{"guest": guest}}
+	am := emptyAccountManager(dir)
+	am.accounts[loginKey(guest.Login)] = storedAccount{guest, path.Join(dir, "guest.yaml")}
 
 	// A directory can be renamed, but the staged file cannot replace it.
 	require.NoError(t, os.Mkdir(path.Join(dir, "guest.yaml"), 0700))

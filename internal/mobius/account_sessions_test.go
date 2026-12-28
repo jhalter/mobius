@@ -41,7 +41,7 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 	admin := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 	clients := []*e2eClient{
 		connectE2ENamed(t, s.addr, "first", "editable", ""),
-		connectE2ENamed(t, s.addr, "second", "editable", ""),
+		connectE2ENamed(t, s.addr, "second", "EDITABLE", ""),
 	}
 	for _, c := range clients {
 		require.False(t, isError(c.roundTrip(newReq(hotline.TranGetUserNameList))))
@@ -57,7 +57,7 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 		failLater                bool
 	}{
 		{"rename and revoke before a later batch error", "editable", "renamed", hotline.AccessBitmap{}, true},
-		{"grant permissions to the renamed account", "renamed", "renamed", enabled, false},
+		{"grant permissions and change only the login case", "renamed", "Renamed", enabled, false},
 	} {
 		t.Log(step.name)
 		fields := []hotline.Field{accountUpdateField(t, step.oldLogin, step.newLogin, step.access)}
@@ -89,6 +89,14 @@ func TestE2E_AccountPermissionUpdates(t *testing.T) {
 		reply = admin.roundTrip(newReq(hotline.TranDownloadFile, hotline.NewField(hotline.FieldFileName, []byte("testfile.txt"))))
 		assert.False(t, isError(reply))
 	}
+
+	// Repeating a different spelling in both fields is an edit, not a rename.
+	edit := accountUpdateField(t, "RENAMED", "RENAMED", enabled)
+	require.False(t, isError(admin.roundTrip(newReq(hotline.TranUpdateUser, edit))))
+	assert.Equal(t, "Renamed", s.srv.AccountManager.Get("renamed").Login)
+	for _, id := range ids {
+		assert.Equal(t, "Renamed", s.srv.ClientMgr.Get(id).GetAccount().Login)
+	}
 }
 
 type failingAccountUpdateManager struct {
@@ -100,7 +108,7 @@ func (failingAccountUpdateManager) Update(Account, string) error {
 }
 
 func TestHandleUpdateUserPreservesSessionsOnSaveFailure(t *testing.T) {
-	am := &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	am := emptyAccountManager(t.TempDir())
 	account := Account{Login: "editable"}
 	account.Access.Set(hotline.AccessDownloadFile)
 	require.NoError(t, am.Create(account))

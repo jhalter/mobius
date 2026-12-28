@@ -452,9 +452,10 @@ func TestE2E_AccountAdmin(t *testing.T) {
 		require.False(t, isError(create), "admin should be allowed to create a user")
 
 		get := admin.roundTrip(newReq(hotline.TranGetUser,
-			hotline.NewField(hotline.FieldUserLogin, []byte("newbie")),
+			hotline.NewField(hotline.FieldUserLogin, []byte("NEWBIE")),
 		))
 		require.False(t, isError(get))
+		assert.Equal(t, "newbie", get.Field(hotline.FieldUserLogin).DecodeObfuscatedString())
 		name := get.Field(hotline.FieldUserName)
 		require.NotNil(t, name)
 		assert.Equal(t, "New Bie", string(name.Data))

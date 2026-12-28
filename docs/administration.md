@@ -20,6 +20,14 @@ administration permissions. Accounts are stored as one YAML file per account in 
 directory of the configuration directory. Edit these files by hand only to set
 `HideFromUserList` or `FileRoot`.
 
+Logins are case-insensitive. If you create `Bob`, users can sign in as `bob` or `BOB`.
+Mobius keeps the spelling `Bob` until you rename the account. Display names are independent
+of logins.
+
+If two files have the same `Login` ignoring case, Mobius stops at startup and reports both
+files before migrating any accounts. To keep both accounts, give one a distinct `Login` and
+rename its file to match. If one file is a backup, move it outside `Users`.
+
 ## Hide an account from the user list
 
 To let a bot or service connect without announcing each login and logout, set `HideFromUserList`

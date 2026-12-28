@@ -158,7 +158,7 @@ func HandleGetUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if account.Name != "" { // the original servers leave an empty name out
 		fields = append(fields, hotline.NewField(hotline.FieldUserName, []byte(account.Name)))
 	}
-	fields = append(fields, hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(login))))
+	fields = append(fields, hotline.NewField(hotline.FieldUserLogin, hotline.Obfuscate([]byte(account.Login))))
 	if account.HasPassword() {
 		fields = append(fields, hotline.NewField(hotline.FieldUserPassword, []byte(passwordPlaceholder)))
 	}
@@ -318,8 +318,12 @@ func HandleUpdateUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 		// Check if accountToUpdate has an existing account.  If so, we know we are updating an existing user.
 		if acc := cc.Server.AccountManager.Get(accountToUpdate); acc != nil {
+			if userLogin == accountToUpdate {
+				// The client sent the same old and new login, so keep the stored spelling.
+				userLogin = acc.Login
+			}
 			accountToUpdate = acc.Login // as the account is kept, whatever case the client wrote
-			if loginToRename != "" {
+			if userLogin != accountToUpdate {
 				cc.Logger.Info("RenameUser", "prevLogin", accountToUpdate, "newLogin", userLogin)
 			} else {
 				cc.Logger.Info("UpdateUser", "login", accountToUpdate)

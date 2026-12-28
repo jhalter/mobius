@@ -19,7 +19,7 @@ func fieldValidationClient(t *testing.T) *ClientConn {
 	srv, err := NewServer(WithLogger(NewTestLogger()))
 	require.NoError(t, err)
 	srv.Config.FileRoot = t.TempDir()
-	srv.AccountManager = &YAMLAccountManager{accountDir: t.TempDir(), accounts: map[string]Account{}}
+	srv.AccountManager = emptyAccountManager(t.TempDir())
 	cc := srv.NewClientConn(nopReadWriteCloser{}, "127.0.0.1:1")
 	cc.Logger = srv.Logger
 	cc.Account = &Account{Login: "admin"}
