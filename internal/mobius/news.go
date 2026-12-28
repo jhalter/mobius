@@ -61,12 +61,10 @@ func (f *FlatNews) Post(post []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	// Prepend the new post to the existing news posts.
-	f.data = slices.Concat(post, f.data)
-
+	data := slices.Concat(post, f.data)
 	tempFilePath := f.filePath + ".tmp"
 
-	if err := os.WriteFile(tempFilePath, f.data, 0644); err != nil {
+	if err := os.WriteFile(tempFilePath, data, 0644); err != nil {
 		return fmt.Errorf("write to temporary file: %v", err)
 	}
 
@@ -75,5 +73,6 @@ func (f *FlatNews) Post(post []byte) error {
 		return fmt.Errorf("rename temporary file to final file: %v", err)
 	}
 
+	f.data = data
 	return nil
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewFlatNews(t *testing.T) {
@@ -310,6 +312,34 @@ func TestFlatNews_Post(t *testing.T) {
 			if string(fileData) != tt.expectedData {
 				t.Errorf("Expected file data %q, got %q", tt.expectedData, string(fileData))
 			}
+		})
+	}
+}
+
+func TestFlatNews_FailedPost(t *testing.T) {
+	for _, tt := range []struct{ name, suffix string }{
+		{"write temporary file", ".tmp"},
+		{"rename temporary file", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "MessageBoard.txt")
+			require.NoError(t, os.WriteFile(path, []byte("old"), 0644))
+			board, err := NewFlatNews(path)
+			require.NoError(t, err)
+
+			// A directory blocks either the write or the rename, even as root.
+			if tt.suffix == "" {
+				require.NoError(t, os.Remove(path))
+			}
+			require.NoError(t, os.Mkdir(path+tt.suffix, 0755))
+			require.Error(t, board.Post([]byte("failed\r")))
+			require.Equal(t, "old", string(board.Bytes()))
+
+			require.NoError(t, os.Remove(path+tt.suffix))
+			require.NoError(t, board.Post([]byte("new\r")))
+			saved, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "new\rold", string(saved))
 		})
 	}
 }
