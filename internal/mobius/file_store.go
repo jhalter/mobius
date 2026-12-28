@@ -34,3 +34,9 @@ type FileStore interface {
 	RemoveAll(path string) error
 	Symlink(oldname, newname string) error
 }
+
+// A forkRewriter is a store that cannot add to a resource fork it holds, only write it anew. A
+// client that resumes an upload to one is told to send the fork from its start.
+type forkRewriter interface {
+	rewritesForks()
+}

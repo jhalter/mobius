@@ -467,10 +467,11 @@ func wholeFileSize(f *File) uint32 {
 
 // uploadResumeData tells a client where to go on with an upload whose partial data fork is
 // dataSize bytes: as Hotline Server 1.9.1 does, for both forks, each with the bytes that are here,
-// so that the client sends only the rest of the resource fork too.
+// so that the client sends only the rest of the resource fork too. A store that cannot add to a
+// resource fork has the client send all of it.
 func uploadResumeData(store FileStore, fullPath string, dataSize int64, preserveForks bool) *hotline.FileResumeData {
 	var rsrcSize int64
-	if preserveForks {
+	if _, rewrites := store.(forkRewriter); preserveForks && !rewrites {
 		if f, err := NewFile(store, fullPath, 0); err == nil {
 			rsrcSize = f.rsrcForkSize()
 		}

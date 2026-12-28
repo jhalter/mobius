@@ -182,6 +182,9 @@ func (f *File) infoForkName() string {
 func (f *File) rsrcForkWriter(offset int64) (io.WriteCloser, error) {
 	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	if offset > 0 {
+		if _, rewrites := f.fs.(forkRewriter); rewrites {
+			return nil, fmt.Errorf("the store cannot add to a resource fork, but the upload goes on at %d: %s", offset, f.rsrcPath)
+		}
 		if size := f.rsrcForkSize(); size != offset {
 			return nil, fmt.Errorf("resource fork is %d bytes, but the upload goes on at %d: %s", size, offset, f.rsrcPath)
 		}

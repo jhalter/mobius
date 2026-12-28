@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -511,4 +512,22 @@ func TestR2FileStore_Integration(t *testing.T) {
 		t.Skip("R2_BUCKET not set; skipping R2 integration test")
 	}
 	t.Skip("integration harness intentionally left as a manual/env-gated exercise; see plan verification section")
+}
+
+// R2 writes a resource fork anew, so a client that resumes an upload is told to send all of it:
+// the rest alone would replace the part that is here.
+func TestR2FileStore_ResumedUploadSendsWholeResourceFork(t *testing.T) {
+	store, _ := newTestR2Store(t)
+	full := "/files/a.sit"
+	require.NoError(t, store.WriteFile("/files/"+fmt.Sprintf(RsrcForkNameTemplate, "a.sit"), []byte("RSRC"), 0o644))
+
+	resume := uploadResumeData(store, full, 3, true)
+	require.Len(t, resume.Forks, 2)
+	assert.Equal(t, uint32(3), resume.Forks[0].Offset)
+	assert.Zero(t, resume.Forks[1].Offset)
+
+	f, err := NewFile(store, full, 0)
+	require.NoError(t, err)
+	_, err = f.rsrcForkWriter(4)
+	assert.Error(t, err)
 }

@@ -42,6 +42,7 @@ type R2FileStore struct {
 }
 
 var _ FileStore = (*R2FileStore)(nil)
+var _ forkRewriter = (*R2FileStore)(nil)
 
 // s3API is the subset of *s3.Client that R2FileStore calls. Narrowing it to an interface lets tests
 // inject a fake without a network or real bucket.
@@ -302,6 +303,9 @@ func (s *R2FileStore) OpenFile(name string, flag int, perm fs.FileMode) (io.Writ
 	// to R2. There is no append use of R2 keys — only the staged .incomplete path uses O_APPEND.
 	return s.newUploadWriter(s.key(name)), nil
 }
+
+// rewritesForks marks the store as a forkRewriter: OpenFile starts every resource fork anew.
+func (s *R2FileStore) rewritesForks() {}
 
 func (s *R2FileStore) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	if isIncomplete(name) {
