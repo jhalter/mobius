@@ -251,11 +251,16 @@ func (cc *ClientConn) answerFrom(other *ClientConn, refuses bool, refusal uint16
 }
 
 // inviteToChat returns the invitation to a private chat for each user named in the request's 103
-// fields, the same user twice if named twice, and what cc is told of those who refuse private
-// chats or answer automatically. As on the original servers, a user who is gone, or is in the
-// chat already, is passed over without an error.
+// fields, and what cc is told of those who refuse private chats or answer automatically. As on
+// the original servers, a user who is gone, or is in the chat already, is passed over without an
+// error.
+//
+// A user named more than once is invited once. Hotline Server 1.9.1 invites them once for each
+// time, which serves nobody, and a request has room to name a user thousands of times: that many
+// invitations at once would fill the user's send queue and end their connection.
 func (cc *ClientConn) inviteToChat(t *Transaction, chatID hotline.ChatID) (res []Transaction) {
 	members := cc.Server.ChatMgr.Members(chatID)
+	invited := make(map[hotline.ClientID]bool)
 	for _, f := range t.Fields {
 		if f.Type != hotline.FieldUserID {
 			continue
@@ -268,6 +273,10 @@ func (cc *ClientConn) inviteToChat(t *Transaction, chatID hotline.ChatID) (res [
 		if target == nil || slices.Contains(members, target) {
 			continue
 		}
+		if invited[target.ID] {
+			continue
+		}
+		invited[target.ID] = true
 		refuses := target.IsFlagSet(hotline.UserFlagRefusePChat)
 		res = append(res, cc.answerFrom(target, refuses, optRefuseChat, "private chats")...)
 		if refuses {

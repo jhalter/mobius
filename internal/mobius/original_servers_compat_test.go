@@ -567,13 +567,13 @@ func TestE2E_InvitationsAsTheOriginalServers(t *testing.T) {
 		return hotline.NewField(hotline.FieldUserID, findUserID(t, list, name).Bytes())
 	}
 
-	// Every user named is invited, one named twice is invited twice.
+	// Every user named is invited, one named twice only once: 1.9.1 invites them twice.
 	invite := alice.roundTrip(newReq(hotline.TranInviteNewChat, user("bob"), user("carol"), user("carol")))
 	require.False(t, isError(invite))
 	chat := hotline.NewField(hotline.FieldChatID, invite.Field(hotline.FieldChatID).Data)
 	bob.waitFor(hotline.TranInviteToChat)
 	carol.waitFor(hotline.TranInviteToChat)
-	carol.waitFor(hotline.TranInviteToChat)
+	assert.NotContains(t, carol.received(), hotline.TranInviteToChat.String())
 
 	// Nobody is invited to a chat they are in, to a chat that is not there, or without a chat.
 	require.False(t, isError(bob.roundTrip(newReq(hotline.TranJoinChat, chat))))
@@ -593,6 +593,29 @@ func TestE2E_InvitationsAsTheOriginalServers(t *testing.T) {
 	require.NoError(t, alice.client.Send(t.Context(), newReq(hotline.TranInviteToChat, user("bob"), user("carol"), chat)))
 	carol.waitFor(hotline.TranInviteToChat)
 	assert.NotContains(t, bob.received(), hotline.TranInviteToChat.String())
+}
+
+// A request that names a user far more often than any client would invites them once and leaves
+// them connected: that many invitations at once would overrun their send queue.
+func TestE2E_OneInvitationForAUserNamedOften(t *testing.T) {
+	s := startE2EServer(t)
+	alice := connectE2ENamed(t, s.addr, "alice", e2eAdminLogin, e2eAdminPass)
+	bob := connectE2ENamed(t, s.addr, "bob", e2eAdminLogin, e2eAdminPass)
+	list := alice.roundTrip(newReq(hotline.TranGetUserNameList))
+
+	var fields []hotline.Field
+	for range 2000 {
+		fields = append(fields, hotline.NewField(hotline.FieldUserID, findUserID(t, list, "bob").Bytes()))
+	}
+	require.False(t, isError(alice.roundTrip(newReq(hotline.TranInviteNewChat, fields...))))
+
+	var invitations int
+	for _, kind := range bob.received() { // bob still answers
+		if kind == hotline.TranInviteToChat.String() {
+			invitations++
+		}
+	}
+	assert.Equal(t, 1, invitations)
 }
 
 // kick › broadcast: 1.9.1 passes it on as 355 with the sender's ID and name to everyone else,
