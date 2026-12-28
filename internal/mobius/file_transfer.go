@@ -337,9 +337,8 @@ func (cc *ClientConn) NewFolderUploadTransfer(fileroot string, fileName, filePat
 func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, itemCount int, configure ...func(*FileTransfer)) *FileTransfer {
 	// Keep known sizes in canonical 32-bit form; nil means the size is unknown.
 	var transferSize []byte
-	if value, err := (&hotline.Field{Data: size}).DecodeUint32(); err == nil {
-		transferSize = make([]byte, 4)
-		binary.BigEndian.PutUint32(transferSize, value)
+	if len(size) == 1 || len(size) == 2 || len(size) == 4 {
+		transferSize = binary.BigEndian.AppendUint32(nil, fieldNumber(size))
 	}
 	ft := &FileTransfer{
 		FileName:         fileName,

@@ -284,16 +284,12 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 	// As on Hotline Server 1.9.1, a folder upload that announces no items, or leaves the count
 	// out, makes the folder and is done: the reply has no reference number. The transfer size
-	// may be left out.
-	// A field that is there has to be a number, though.
+	// may be left out, and as on that server it is accepted whatever the size of its field: one
+	// that is no number of one, two or four bytes leaves the size unknown.
+	// An item count that is there has to be a number, though.
 	countField := t.Field(hotline.FieldFolderItemCount).Data
 	if countField != nil && len(countField) != 1 && len(countField) != 2 && len(countField) != 4 {
 		return cc.NewErrReply(t, ErrMsgUploadFolder)
-	}
-	if t.Field(hotline.FieldTransferSize).Data != nil {
-		if _, err := t.Field(hotline.FieldTransferSize).DecodeUint32(); err != nil {
-			return cc.NewErrReply(t, ErrMsgUploadFolder)
-		}
 	}
 	itemCount := int(fieldNumber(countField))
 	if itemCount == 0 {
@@ -343,13 +339,10 @@ func HandleUploadFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if fieldNumber(transferOptions) != 1 {
 		transferOptions = nil
 	}
-	// Resume requests may omit the total size; the resume offset is not a substitute.
+	// Resume requests may omit the total size; the resume offset is not a substitute. As on
+	// Hotline Server 1.9.1, the upload is accepted whatever the size of the field: one that is no
+	// number of one, two or four bytes leaves the size unknown.
 	transferSize := t.Field(hotline.FieldTransferSize).Data
-	if transferSize != nil {
-		if _, err := t.Field(hotline.FieldTransferSize).DecodeUint32(); err != nil {
-			return cc.NewErrReply(t, ErrMsgUploadFile)
-		}
-	}
 
 	var fp hotline.FilePath
 	if filePath != nil {

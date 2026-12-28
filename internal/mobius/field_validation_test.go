@@ -204,15 +204,17 @@ func TestUploadFolderValidatesItemCount(t *testing.T) {
 	}
 }
 
-func TestUploadsValidateTransferSize(t *testing.T) {
+// As on Hotline Server 1.9.1, an upload is accepted whatever the size of its transfer size field.
+// A number of one, two or four bytes is kept; anything else leaves the size unknown.
+func TestUploadsReadTransferSize(t *testing.T) {
 	for _, folder := range []bool{false, true} {
 		for _, tc := range []struct {
-			name  string
-			data  []byte
-			valid bool
+			name string
+			data []byte
+			want []byte
 		}{
-			{"absent", nil, true}, {"empty", []byte{}, false}, {"one byte", []byte{1}, false},
-			{"three bytes", []byte{0, 0, 1}, false}, {"two bytes", []byte{0, 42}, true}, {"four bytes", []byte{0, 0, 0, 42}, true},
+			{"absent", nil, nil}, {"empty", []byte{}, nil}, {"one byte", []byte{42}, []byte{0, 0, 0, 42}},
+			{"three bytes", []byte{0, 0, 42}, nil}, {"two bytes", []byte{0, 42}, []byte{0, 0, 0, 42}}, {"four bytes", []byte{0, 0, 0, 42}, []byte{0, 0, 0, 42}},
 		} {
 			kind, transferType, handler := hotline.TranUploadFile, FileUpload, HandleUploadFile
 			if folder {
@@ -227,18 +229,9 @@ func TestUploadsValidateTransferSize(t *testing.T) {
 				replies := handler(cc, &req)
 				require.Len(t, replies, 1)
 				transfers := cc.ClientFileTransferMgr.Get(transferType)
-				if !tc.valid {
-					assert.NotEqual(t, uint32(0), replies[0].ErrorCode)
-					assert.Empty(t, transfers)
-					return
-				}
 				require.Equal(t, uint32(0), replies[0].ErrorCode)
 				require.Len(t, transfers, 1)
-				if tc.data == nil {
-					assert.Nil(t, transfers[0].TransferSize)
-				} else {
-					assert.Equal(t, []byte{0, 0, 0, 42}, transfers[0].TransferSize)
-				}
+				assert.Equal(t, tc.want, transfers[0].TransferSize)
 				infoReq := NewTransaction(hotline.TranGetClientInfoText, cc.ID, hotline.NewField(hotline.FieldUserID, cc.ID.Bytes()))
 				info := HandleGetClientInfoText(cc, &infoReq)
 				require.Len(t, info, 1)
