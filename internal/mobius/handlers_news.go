@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -43,8 +42,7 @@ func HandleTranOldPostNews(cc *ClientConn, t *Transaction) (res []Transaction) {
 	newsPost := fmt.Sprintf(newsTemplate+"\r", cc.GetUserName(), time.Now().Format(newsDateTemplate), t.Field(hotline.FieldData).Data)
 	newsPost = strings.ReplaceAll(newsPost, "\n", "\r")
 
-	_, err := cc.Server.MessageBoard.Write([]byte(newsPost))
-	if err != nil {
+	if err := cc.Server.MessageBoard.Post([]byte(newsPost)); err != nil {
 		cc.Logger.Error("error writing news post", "err", err)
 		return cc.NewErrReply(t, ErrMsgPostNews)
 	}
@@ -486,13 +484,7 @@ func HandleGetMsgs(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgNotAllowedReadMessageBoard)
 	}
 
-	_, _ = cc.Server.MessageBoard.Seek(0, 0)
-
-	newsData, err := io.ReadAll(cc.Server.MessageBoard)
-	if err != nil {
-		cc.Logger.Error("Error reading messageboard", "err", err)
-		return cc.NewErrReply(t, ErrMsgReadMessageBoard)
-	}
+	newsData := cc.Server.MessageBoard.Bytes()
 
 	// A reply field holds 64 KiB. New posts are added at the top, so a longer board is cut at the
 	// end of the last post that fits, which drops the oldest ones.

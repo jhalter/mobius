@@ -2,7 +2,6 @@ package mobius
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,91 +172,65 @@ func TestFlatNews_Reload(t *testing.T) {
 	}
 }
 
-func TestFlatNews_Read(t *testing.T) {
-	tests := []struct {
-		name          string
-		fileContent   string
-		bufferSize    int
-		expectedReads []readResult
-	}{
-		{
-			name:        "read all at once",
-			fileContent: "test content\nwith newlines",
-			bufferSize:  100,
-			expectedReads: []readResult{
-				{data: "test content\rwith newlines", n: 26, err: nil},
-				{data: "", n: 0, err: io.EOF},
-			},
-		},
-		{
-			name:        "read in chunks",
-			fileContent: "hello world",
-			bufferSize:  5,
-			expectedReads: []readResult{
-				{data: "hello", n: 5, err: nil},
-				{data: " worl", n: 5, err: nil},
-				{data: "d", n: 1, err: nil},
-				{data: "", n: 0, err: io.EOF},
-			},
-		},
-		{
-			name:        "read empty file",
-			fileContent: "",
-			bufferSize:  10,
-			expectedReads: []readResult{
-				{data: "", n: 0, err: io.EOF},
-			},
-		},
-		{
-			name:        "small buffer large content",
-			fileContent: "abcdefghij",
-			bufferSize:  3,
-			expectedReads: []readResult{
-				{data: "abc", n: 3, err: nil},
-				{data: "def", n: 3, err: nil},
-				{data: "ghi", n: 3, err: nil},
-				{data: "j", n: 1, err: nil},
-				{data: "", n: 0, err: io.EOF},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tempDir := t.TempDir()
-			filePath := filepath.Join(tempDir, "test.txt")
-
+// The board is given whole, and as the caller's own copy.
+func TestFlatNews_Bytes(t *testing.T) {
+	for name, tt := range map[string]struct{ fileContent, want string }{
+		"line feeds become carriage returns": {"test content\nwith newlines", "test content\rwith newlines"},
+		"an empty board":                     {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			filePath := filepath.Join(t.TempDir(), "test.txt")
 			if err := os.WriteFile(filePath, []byte(tt.fileContent), 0644); err != nil {
 				t.Fatalf("Failed to create test file: %v", err)
 			}
-
 			flatNews, err := NewFlatNews(filePath)
 			if err != nil {
 				t.Fatalf("Failed to create FlatNews: %v", err)
 			}
 
-			for i, expected := range tt.expectedReads {
-				buf := make([]byte, tt.bufferSize)
-				n, err := flatNews.Read(buf)
-
-				if err != expected.err {
-					t.Errorf("Read %d: expected error %v, got %v", i, expected.err, err)
-				}
-
-				if n != expected.n {
-					t.Errorf("Read %d: expected n %d, got %d", i, expected.n, n)
-				}
-
-				actualData := string(buf[:n])
-				if actualData != expected.data {
-					t.Errorf("Read %d: expected data %q, got %q", i, expected.data, actualData)
+			got := flatNews.Bytes()
+			if string(got) != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+			if len(got) > 0 {
+				got[0] = 'X'
+				if again := flatNews.Bytes(); string(again) != tt.want {
+					t.Errorf("a change to the copy reached the board: %q", again)
 				}
 			}
 		})
 	}
 }
 
-func TestFlatNews_Write(t *testing.T) {
+// Readers at the same time each get the whole board, whatever is posted meanwhile.
+func TestFlatNews_BytesFromManyReadersAtOnce(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "test.txt")
+	board := strings.Repeat("0123456789", 20000) // longer than one read of it would take
+	if err := os.WriteFile(filePath, []byte(board), 0644); err != nil {
+		t.Fatalf("Failed to create test file: %v", err)
+	}
+	flatNews, err := NewFlatNews(filePath)
+	if err != nil {
+		t.Fatalf("Failed to create FlatNews: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			if got := string(flatNews.Bytes()); !strings.HasSuffix(got, board) {
+				t.Errorf("a reader got %d bytes that do not end with the board's %d", len(got), len(board))
+			}
+		})
+	}
+	wg.Go(func() {
+		if err := flatNews.Post([]byte("post\r")); err != nil {
+			t.Errorf("post: %v", err)
+		}
+	})
+	wg.Wait()
+}
+
+func TestFlatNews_Post(t *testing.T) {
 	tests := []struct {
 		name         string
 		initialData  string
@@ -309,7 +282,7 @@ func TestFlatNews_Write(t *testing.T) {
 				t.Fatalf("Failed to create FlatNews: %v", err)
 			}
 
-			n, err := flatNews.Write([]byte(tt.writeData))
+			err = flatNews.Post([]byte(tt.writeData))
 
 			if tt.wantErr {
 				if err == nil {
@@ -321,10 +294,6 @@ func TestFlatNews_Write(t *testing.T) {
 			if err != nil {
 				t.Errorf("Unexpected error: %v", err)
 				return
-			}
-
-			if n != len(tt.writeData) {
-				t.Errorf("Expected n %d, got %d", len(tt.writeData), n)
 			}
 
 			if string(flatNews.data) != tt.expectedData {
@@ -339,89 +308,6 @@ func TestFlatNews_Write(t *testing.T) {
 
 			if string(fileData) != tt.expectedData {
 				t.Errorf("Expected file data %q, got %q", tt.expectedData, string(fileData))
-			}
-		})
-	}
-}
-
-func TestFlatNews_Seek(t *testing.T) {
-	tests := []struct {
-		name         string
-		fileContent  string
-		offset       int64
-		whence       int
-		expectOffset int64
-		expectErr    bool
-	}{
-		{
-			name:         "seek to beginning",
-			fileContent:  "test content",
-			offset:       0,
-			whence:       0,
-			expectOffset: 0,
-			expectErr:    false,
-		},
-		{
-			name:         "seek to middle",
-			fileContent:  "test content",
-			offset:       5,
-			whence:       0,
-			expectOffset: 0,
-			expectErr:    false,
-		},
-		{
-			name:         "seek beyond end",
-			fileContent:  "test",
-			offset:       10,
-			whence:       0,
-			expectOffset: 0,
-			expectErr:    false,
-		},
-		{
-			name:         "negative offset",
-			fileContent:  "test",
-			offset:       -5,
-			whence:       0,
-			expectOffset: 0,
-			expectErr:    false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tempDir := t.TempDir()
-			filePath := filepath.Join(tempDir, "test.txt")
-
-			if err := os.WriteFile(filePath, []byte(tt.fileContent), 0644); err != nil {
-				t.Fatalf("Failed to create test file: %v", err)
-			}
-
-			flatNews, err := NewFlatNews(filePath)
-			if err != nil {
-				t.Fatalf("Failed to create FlatNews: %v", err)
-			}
-
-			offset, err := flatNews.Seek(tt.offset, tt.whence)
-
-			if tt.expectErr {
-				if err == nil {
-					t.Error("Expected error but got none")
-				}
-				return
-			}
-
-			if err != nil {
-				t.Errorf("Unexpected error: %v", err)
-				return
-			}
-
-			if offset != tt.expectOffset {
-				t.Errorf("Expected offset %d, got %d", tt.expectOffset, offset)
-			}
-
-			expectedReadOffset := int(tt.offset)
-			if flatNews.readOffset != expectedReadOffset {
-				t.Errorf("Expected readOffset %d, got %d", expectedReadOffset, flatNews.readOffset)
 			}
 		})
 	}
@@ -448,10 +334,8 @@ func TestFlatNews_ConcurrentOperations(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 
-			buf := make([]byte, 10)
-			_, err := flatNews.Read(buf)
-			if err != nil && err != io.EOF {
-				errors <- fmt.Errorf("read goroutine %d: %w", id, err)
+			if len(flatNews.Bytes()) == 0 {
+				errors <- fmt.Errorf("read goroutine %d: an empty board", id)
 			}
 		}(i)
 	}
@@ -473,7 +357,7 @@ func TestFlatNews_ConcurrentOperations(t *testing.T) {
 			defer wg.Done()
 
 			data := fmt.Sprintf("data%d", id)
-			if _, err := flatNews.Write([]byte(data)); err != nil {
+			if err := flatNews.Post([]byte(data)); err != nil {
 				errors <- fmt.Errorf("write goroutine %d: %w", id, err)
 			}
 		}(i)
@@ -485,12 +369,6 @@ func TestFlatNews_ConcurrentOperations(t *testing.T) {
 	for err := range errors {
 		t.Errorf("Concurrent operation error: %v", err)
 	}
-}
-
-type readResult struct {
-	data string
-	n    int
-	err  error
 }
 
 func containsSubstring(s, substr string) bool {

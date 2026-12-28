@@ -3,7 +3,6 @@ package mobius
 import (
 	"bytes"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -40,13 +39,9 @@ func TestHandleGetMsgs(t *testing.T) {
 					Server: &Server{
 						TextDecoder: charmap.Macintosh.NewDecoder(),
 						TextEncoder: charmap.Macintosh.NewEncoder(),
-						MessageBoard: func() *mockReadWriteSeeker {
-							m := mockReadWriteSeeker{}
-							m.On("Seek", int64(0), 0).Return(int64(0), nil)
-							m.On("Read", mock.AnythingOfType("[]uint8")).Run(func(args mock.Arguments) {
-								arg := args.Get(0).([]uint8)
-								copy(arg, "TEST")
-							}).Return(4, io.EOF)
+						MessageBoard: func() *mockMessageBoard {
+							m := mockMessageBoard{}
+							m.On("Bytes").Return([]byte("TEST"))
 							return &m
 						}(),
 					},
@@ -60,43 +55,6 @@ func TestHandleGetMsgs(t *testing.T) {
 					IsReply: true,
 					Fields: []hotline.Field{
 						hotline.NewField(hotline.FieldData, []byte("TEST")),
-					},
-				},
-			},
-		},
-		{
-			name: "when ReadAll returns an error",
-			args: args{
-				cc: &ClientConn{
-					Account: &Account{
-						Access: func() hotline.AccessBitmap {
-							var bits hotline.AccessBitmap
-							bits.Set(hotline.AccessNewsReadArt)
-							return bits
-						}(),
-					},
-					Logger: NewTestLogger(),
-					Server: &Server{
-						TextDecoder: charmap.Macintosh.NewDecoder(),
-						TextEncoder: charmap.Macintosh.NewEncoder(),
-						MessageBoard: func() *mockReadWriteSeeker {
-							m := mockReadWriteSeeker{}
-							m.On("Seek", int64(0), 0).Return(int64(0), nil)
-							m.On("Read", mock.AnythingOfType("[]uint8")).Return(0, errors.New("read error"))
-							return &m
-						}(),
-					},
-				},
-				t: NewTransaction(
-					hotline.TranGetMsgs, 1,
-				),
-			},
-			wantRes: []Transaction{
-				{
-					IsReply:   true,
-					ErrorCode: 1,
-					Fields: []hotline.Field{
-						hotline.NewField(hotline.FieldError, []byte("Error reading message board.")),
 					},
 				},
 			},
@@ -461,14 +419,9 @@ func TestHandleTranOldPostNews(t *testing.T) {
 							m.On("List").Return([]*ClientConn{})
 							return &m
 						}(),
-						MessageBoard: func() *mockReadWriteSeeker {
-							m := mockReadWriteSeeker{}
-							m.On("Seek", int64(0), 0).Return(int64(0), nil)
-							m.On("Read", mock.AnythingOfType("[]uint8")).Run(func(args mock.Arguments) {
-								arg := args.Get(0).([]uint8)
-								copy(arg, "TEST")
-							}).Return(4, io.EOF)
-							m.On("Write", mock.AnythingOfType("[]uint8")).Return(3, nil)
+						MessageBoard: func() *mockMessageBoard {
+							m := mockMessageBoard{}
+							m.On("Post", mock.AnythingOfType("[]uint8")).Return(nil)
 							return &m
 						}(),
 					},
@@ -1176,8 +1129,8 @@ func TestHandleTranOldPostNews_NotifiesOnlyReaders(t *testing.T) {
 
 	clients := &MockClientMgr{}
 	clients.On("List").Return([]*ClientConn{reader, nonReader})
-	board := &mockReadWriteSeeker{}
-	board.On("Write", mock.AnythingOfType("[]uint8")).Return(3, nil)
+	board := &mockMessageBoard{}
+	board.On("Post", mock.AnythingOfType("[]uint8")).Return(nil)
 
 	poster := &ClientConn{
 		ID:      1,

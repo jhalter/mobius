@@ -584,8 +584,7 @@ func TestE2E_MessageBoardLongerThanAField(t *testing.T) {
 	postEnd := string(s.srv.messageBoardPostEnd())
 	for i := range 80 {
 		post := fmt.Sprintf("From tester (Jan01 00:00):\r\rpost-%03d %s%s", i, strings.Repeat("x", 1000), postEnd)
-		_, err := s.srv.MessageBoard.Write([]byte(post))
-		require.NoError(t, err)
+		require.NoError(t, s.srv.MessageBoard.Post([]byte(post)))
 	}
 
 	c := connectE2E(t, s.addr, "guest", "")

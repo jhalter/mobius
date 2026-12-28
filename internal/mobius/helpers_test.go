@@ -14,26 +14,18 @@ import (
 	"github.com/stretchr/testify/mock"
 )
 
-type mockReadWriteSeeker struct {
+// mockMessageBoard is a MessageBoard whose answers a test sets.
+type mockMessageBoard struct {
 	mock.Mock
 }
 
-func (m *mockReadWriteSeeker) Read(p []byte) (int, error) {
-	args := m.Called(p)
-
-	return args.Int(0), args.Error(1)
+func (m *mockMessageBoard) Bytes() []byte {
+	board, _ := m.Called().Get(0).([]byte)
+	return board
 }
 
-func (m *mockReadWriteSeeker) Write(p []byte) (int, error) {
-	args := m.Called(p)
-
-	return args.Int(0), args.Error(1)
-}
-
-func (m *mockReadWriteSeeker) Seek(offset int64, whence int) (int64, error) {
-	args := m.Called(offset, whence)
-
-	return args.Get(0).(int64), args.Error(1)
+func (m *mockMessageBoard) Post(post []byte) error {
+	return m.Called(post).Error(0)
 }
 
 type nopReadWriteCloser struct{}

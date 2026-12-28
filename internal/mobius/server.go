@@ -83,7 +83,7 @@ type Server struct {
 	// uploads keeps a file from being changed or moved while it is still arriving.
 	uploads activeUploads
 
-	MessageBoard io.ReadWriteSeeker
+	MessageBoard MessageBoard
 
 	// Presence optionally records user session lifecycle events for an external online-user
 	// list. When nil, online presence is derived from ClientMgr.
