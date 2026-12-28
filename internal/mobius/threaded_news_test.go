@@ -662,3 +662,37 @@ func TestThreadedNewsYAML_GroupingChangesRollBackWhenWriteFails(t *testing.T) {
 		assert.Equal(t, before, after)
 	})
 }
+
+// The article a caller is given is its own: a post that links the category anew does not change
+// it under the caller.
+func TestThreadedNewsYAML_GetArticleReturnsACopy(t *testing.T) {
+	tn := newTestThreadedNews(t)
+
+	before := tn.GetArticle([]string{"General"}, 1)
+	require.NotNil(t, before)
+	links := *before
+	require.NoError(t, tn.PostArticle([]string{"General"}, 0, NewsArticle{Title: "Next"}))
+	require.NoError(t, tn.PostArticle([]string{"General"}, 1, NewsArticle{Title: "Reply"}))
+
+	assert.Equal(t, links, *before)
+	assert.NotEqual(t, links.FirstChildArt, tn.GetArticle([]string{"General"}, 1).FirstChildArt)
+}
+
+// An article that the file names and leaves empty is dropped when the file is loaded.
+func TestThreadedNewsYAML_LoadsAnEmptyArticle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ThreadedNews.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`Categories:
+  General:
+    Type: [0, 3]
+    Name: General
+    Articles:
+      1: null
+      2:
+        Title: Kept
+`), 0o644))
+
+	tn, err := NewThreadedNewsYAML(path)
+	require.NoError(t, err)
+	assert.Nil(t, tn.GetArticle([]string{"General"}, 1))
+	require.NotNil(t, tn.GetArticle([]string{"General"}, 2))
+}

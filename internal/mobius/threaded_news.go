@@ -139,7 +139,10 @@ func (n *ThreadedNewsYAML) GetArticle(newsPath []string, articleID uint32) *News
 		return nil
 	}
 
-	return art
+	// A copy: a post links the articles of its category anew, and the caller reads this one
+	// without the lock.
+	copied := *art
+	return &copied
 }
 
 func (n *ThreadedNewsYAML) GetCategories(paths []string) []NewsGrouping {
@@ -412,9 +415,12 @@ func linkArticles(articles map[uint32]*NewsArticle) {
 	setLinks(articles, threads(articles))
 }
 
-// linkGroupings links the articles of every category in groupings, bundles included.
+// linkGroupings links the articles of every category in groupings as they are loaded, bundles
+// included.
 func linkGroupings(groupings map[string]NewsGrouping) {
 	for _, g := range groupings {
+		// An article the file leaves empty is none.
+		maps.DeleteFunc(g.Articles, func(_ uint32, article *NewsArticle) bool { return article == nil })
 		if len(g.Articles) > 0 {
 			linkArticles(g.Articles)
 		}
