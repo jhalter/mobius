@@ -656,7 +656,7 @@ const (
 	defaultLoginTimeout = 30 * time.Second
 
 	// defaultTransferHeaderTimeout bounds the wait for the 16-byte header on the file transfer
-	// port. Clients send it immediately after connecting. Transfers themselves are not timed.
+	// port. Clients send it immediately after connecting.
 	defaultTransferHeaderTimeout = 10 * time.Second
 )
 
@@ -677,6 +677,17 @@ func setReadTimeout(conn any, d time.Duration) {
 		deadline = time.Now().Add(d)
 	}
 	_ = c.SetReadDeadline(deadline)
+}
+
+// idleReadWriter bounds each wait for the client without limiting the total transfer time.
+// A stalled upload would otherwise hold its destination until the session ends.
+type idleReadWriter struct {
+	io.ReadWriter
+}
+
+func (rw idleReadWriter) Read(p []byte) (int, error) {
+	setReadTimeout(rw.ReadWriter, time.Minute)
+	return rw.ReadWriter.Read(p)
 }
 
 func (s *Server) loginTimeoutOrDefault() time.Duration {
@@ -1179,9 +1190,7 @@ var errFileTransferReference = errors.New("invalid transaction ID")
 func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err error) {
 	defer dontPanic(s.Logger)
 
-	// The transfer header says which transfer the connection is for. Bound the wait for it so idle
-	// connections cannot accumulate, then clear the deadline: the transfer itself may take as long
-	// as it needs.
+	// The transfer header has its own deadline, independent of later reads.
 	setReadTimeout(rwc, s.transferHeaderTimeoutOrDefault())
 	b := make([]byte, hotline.TransferHeaderSize)
 	if _, err := io.ReadFull(rwc, b); err != nil {
@@ -1313,7 +1322,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		}
 		defer end()
 
-		err = UploadHandler(rwc, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
+		err = UploadHandler(idleReadWriter{rwc}, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
 			return fmt.Errorf("file upload: %w", err)
 		}
@@ -1324,7 +1333,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 			s.Stats.Decrement(StatDownloadsInProgress)
 		}()
 
-		err = DownloadFolderHandler(rwc, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
+		err = DownloadFolderHandler(idleReadWriter{rwc}, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
 			return fmt.Errorf("folder download: %w", err)
 		}
@@ -1347,7 +1356,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 			"FolderItemCount", fileTransfer.FolderItemCount,
 		)
 
-		err = UploadFolderHandler(rwc, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
+		err = UploadFolderHandler(idleReadWriter{rwc}, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
 			return fmt.Errorf("folder upload: %w", err)
 		}

@@ -3,12 +3,15 @@ package mobius
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jhalter/hotline"
@@ -141,6 +144,78 @@ func TestTransferHeaderDeadlineIsClearedAfterHeader(t *testing.T) {
 	assert.Equal(t, "set", rec.events[0], "the deadline is set before the header is read")
 	assert.Equal(t, "clear", rec.events[len(rec.events)-1], "and cleared once it has been read")
 	assert.NotContains(t, rec.events[1:len(rec.events)-1], "set")
+}
+
+func startTransferPipe(t *testing.T, s *Server, ft *FileTransfer) (net.Conn, <-chan error) {
+	t.Helper()
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = server.Close() }()
+		done <- s.handleFileTransfer(t.Context(), server)
+	}()
+	_, err := client.Write(transferHeader(t, ft.RefNum))
+	require.NoError(t, err)
+	return client, done
+}
+
+func TestIdleFolderUploadReleasesPath(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		folder := filepath.Join(root, "Uploads")
+		require.NoError(t, os.Mkdir(folder, 0755))
+		s, err := NewServer(WithConfig(Config{FileRoot: root}), WithLogger(NewTestLogger()))
+		require.NoError(t, err)
+		guest := newQueueTestClient(s)
+		ft := guest.NewFolderUploadTransfer(root, []byte("Uploads"), nil, nil, 1)
+		client, done := startTransferPipe(t, s, ft)
+
+		// The guest resumes an existing folder but never sends the first item.
+		action := make([]byte, 2)
+		_, err = io.ReadFull(client, action)
+		require.NoError(t, err)
+		require.Equal(t, hotline.FolderActionNextFile.Bytes(), action)
+		require.True(t, s.uploads.activeIn(root))
+
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+		case <-time.After(61 * time.Second):
+			t.Fatal("idle folder upload did not time out")
+		}
+		assert.Same(t, guest, s.ClientMgr.Get(guest.ID))
+		assert.False(t, s.uploads.activeIn(root))
+		end, ok := s.uploads.begin(filepath.Join(folder, "other.txt"))
+		require.True(t, ok)
+		end()
+	})
+}
+
+func TestUploadReadDeadlineRenewsOnProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		s, err := NewServer(WithConfig(Config{FileRoot: root}), WithLogger(NewTestLogger()))
+		require.NoError(t, err)
+		ft := newQueueTestClient(s).NewFileTransfer(FileUpload, root, []byte("slow.txt"), nil, nil)
+		client, done := startTransferPipe(t, s, ft)
+
+		// The upload takes two minutes but no read waits a minute.
+		data := []byte("abc")
+		payload := buildUploadFFO("slow.txt", data)
+		_, err = client.Write(payload[:len(payload)-len(data)])
+		require.NoError(t, err)
+		for _, b := range data {
+			time.Sleep(40 * time.Second)
+			_, err = client.Write([]byte{b})
+			require.NoError(t, err)
+		}
+		require.NoError(t, client.Close())
+		require.NoError(t, <-done)
+		got, err := os.ReadFile(filepath.Join(root, "slow.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "abc", string(got))
+	})
 }
 
 func TestLoginTimeout(t *testing.T) {
