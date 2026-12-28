@@ -222,7 +222,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 		// As on the original servers, an alias and its original have one comment: the original's.
 		commented := hlFile
-		if target, ok := aliasTarget(cc.ReadFileStore(), fullFilePath); ok && cc.CheckDropBoxChange(target) == nil {
+		if target, ok := aliasTarget(cc.heldReadFileStore(), fullFilePath); ok && cc.CheckDropBoxChange(target) == nil {
 			if original, err := NewFile(cc.Server.FS, target, 0); err == nil {
 				commented = original
 			}
@@ -325,7 +325,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if err == nil {
 		fi, err = hlFile.DataFile()
 	}
-	if err != nil && isDeadAlias(cc.ReadFileStore(), fullFilePath) {
+	if err != nil && isDeadAlias(cc.heldReadFileStore(), fullFilePath) {
 		// An alias whose item is gone can still be deleted, as on the original servers. It is
 		// deleted with the right to delete files, there being no item to say otherwise.
 		if !cc.Authorize(hotline.AccessDeleteFile) {

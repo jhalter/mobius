@@ -43,6 +43,17 @@ func (cc *ClientConn) ReadFileStore() FileStore {
 	return cc.storeForReads(cc.Server.FS, cc.FileRoot())
 }
 
+// heldReadFileStore is ReadFileStore for a caller that holds lockMoves or holdMoves already. The
+// store it returns does not hold the moves itself: the lock is not one to take twice.
+func (cc *ClientConn) heldReadFileStore() FileStore {
+	if cc.Authorize(hotline.AccessViewDropBoxes) {
+		return cc.Server.FS
+	}
+	rules := cc.dropBoxRules(cc.Server.FS, cc.FileRoot())
+	rules.moves = nil
+	return rules
+}
+
 func (cc *ClientConn) storeForReads(store FileStore, root string) FileStore {
 	if cc != nil && cc.Authorize(hotline.AccessViewDropBoxes) {
 		return store
