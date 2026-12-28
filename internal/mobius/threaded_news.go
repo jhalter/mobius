@@ -463,7 +463,7 @@ func (n *ThreadedNewsYAML) Reload() error {
 }
 
 func (n *ThreadedNewsYAML) writeFile() error {
-	out, err := yaml.Marshal(&n.ThreadedNews)
+	out, err := marshalYAML(&n.ThreadedNews)
 	if err != nil {
 		return err
 	}

@@ -21,7 +21,7 @@ type Account struct {
 // accountYAML is the layout of an account file.
 type accountYAML struct {
 	Login            string     `yaml:"Login"`
-	Name             string     `yaml:"Name"`
+	Name             yamlText   `yaml:"Name"`
 	Password         string     `yaml:"Password"`
 	Access           yamlAccess `yaml:"Access"`
 	FileRoot         string     `yaml:"FileRoot"`
@@ -32,7 +32,7 @@ type accountYAML struct {
 func (a Account) MarshalYAML() (any, error) {
 	return accountYAML{
 		Login:            a.Login,
-		Name:             a.Name,
+		Name:             yamlText(a.Name),
 		Password:         a.Password,
 		Access:           yamlAccess(a.Access),
 		FileRoot:         a.FileRoot,
@@ -48,7 +48,7 @@ func (a *Account) UnmarshalYAML(unmarshal func(any) error) error {
 	}
 	*a = Account{
 		Login:            f.Login,
-		Name:             f.Name,
+		Name:             string(f.Name),
 		Password:         f.Password,
 		Access:           hotline.AccessBitmap(f.Access),
 		FileRoot:         f.FileRoot,

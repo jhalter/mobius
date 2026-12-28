@@ -229,7 +229,7 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 // the write can only leave a .tmp file, which the account loader ignores.
 // An empty oldPath means the destination must be created exclusively.
 func writeAccountFile(account Account, oldPath, newPath string) error {
-	data, err := yaml.Marshal(account)
+	data, err := marshalYAML(account)
 	if err != nil {
 		return fmt.Errorf("marshal account to YAML: %w", err)
 	}

@@ -76,6 +76,67 @@ type NewsArticle struct {
 	Flags uint32 `yaml:"Flags,omitempty"`
 }
 
+// threadedNewsYAML, newsGroupingYAML and newsArticleYAML are the layout of ThreadedNews.yaml:
+// ThreadedNews, NewsGrouping and NewsArticle with the text that clients supply as yamlText.
+type threadedNewsYAML struct {
+	Categories map[yamlText]NewsGrouping `yaml:"Categories"`
+}
+
+type newsGroupingYAML struct {
+	Type          [2]byte                   `yaml:"Type,flow"`
+	Name          yamlText                  `yaml:"Name"`
+	Articles      map[uint32]*NewsArticle   `yaml:"Articles"`
+	SubCats       map[yamlText]NewsGrouping `yaml:"SubCats"`
+	LastArticleID uint32                    `yaml:"LastArticleID,omitempty"`
+	FeedState     *NewsFeedCategoryState    `yaml:"FeedState,omitempty"`
+}
+
+type newsArticleYAML struct {
+	Title         yamlText `yaml:"Title"`
+	Poster        yamlText `yaml:"Poster"`
+	Date          [8]byte  `yaml:"Date,flow"`
+	PrevArt       [4]byte  `yaml:"PrevArt,flow"`
+	NextArt       [4]byte  `yaml:"NextArt,flow"`
+	ParentArt     [4]byte  `yaml:"ParentArt,flow"`
+	FirstChildArt [4]byte  `yaml:"FirstChildArtArt,flow"`
+	Data          yamlText `yaml:"Data"`
+	Flavor        yamlText `yaml:"Flavor,omitempty"`
+	Flags         uint32   `yaml:"Flags,omitempty"`
+}
+
+// MarshalYAML writes the news in the layout of ThreadedNews.yaml.
+func (n ThreadedNews) MarshalYAML() (any, error) {
+	return threadedNewsYAML{Categories: yamlTextKeys(n.Categories)}, nil
+}
+
+// MarshalYAML writes the bundle or category in the layout of ThreadedNews.yaml.
+func (g NewsGrouping) MarshalYAML() (any, error) {
+	return newsGroupingYAML{
+		Type:          g.Type,
+		Name:          yamlText(g.Name),
+		Articles:      g.Articles,
+		SubCats:       yamlTextKeys(g.SubCats),
+		LastArticleID: g.LastArticleID,
+		FeedState:     g.FeedState,
+	}, nil
+}
+
+// MarshalYAML writes the article in the layout of ThreadedNews.yaml.
+func (a NewsArticle) MarshalYAML() (any, error) {
+	return newsArticleYAML{
+		Title:         yamlText(a.Title),
+		Poster:        yamlText(a.Poster),
+		Date:          a.Date,
+		PrevArt:       a.PrevArt,
+		NextArt:       a.NextArt,
+		ParentArt:     a.ParentArt,
+		FirstChildArt: a.FirstChildArt,
+		Data:          yamlText(a.Data),
+		Flavor:        yamlText(a.Flavor),
+		Flags:         a.Flags,
+	}, nil
+}
+
 // maxNewsFlavorBytes is the most Hotline Server 1.9.1 keeps of an article's flavor.
 const maxNewsFlavorBytes = 31
 

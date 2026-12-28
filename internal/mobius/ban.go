@@ -41,6 +41,16 @@ type BanFileData struct {
 	BannedNicks map[string]bool       `yaml:"bannedNicks"`
 }
 
+// MarshalYAML writes the ban file with names as yamlText, so that the file loads again whatever
+// name was banned.
+func (d BanFileData) MarshalYAML() (any, error) {
+	return struct {
+		BanList     map[yamlText]*time.Time `yaml:"banList"`
+		BannedUsers map[yamlText]bool       `yaml:"bannedUsers"`
+		BannedNicks map[yamlText]bool       `yaml:"bannedNicks"`
+	}{yamlTextKeys(d.BanList), yamlTextKeys(d.BannedUsers), yamlTextKeys(d.BannedNicks)}, nil
+}
+
 // Older ban lists can have several spellings for one login. Keep one
 // consistent spelling for display regardless of the order they are read.
 func indexBannedUsername(users map[string]string, name string) {
@@ -122,7 +132,7 @@ func (bf *BanFile) save() error {
 		data.BannedUsers[name] = true
 	}
 
-	out, err := yaml.Marshal(data)
+	out, err := marshalYAML(data)
 	if err != nil {
 		return fmt.Errorf("marshal yaml: %v", err)
 	}
