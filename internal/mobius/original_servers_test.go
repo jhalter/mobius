@@ -1075,8 +1075,9 @@ func TestDeleteArticleWithReplies(t *testing.T) {
 }
 
 func TestE2E_DeleteArticleWithReplies(t *testing.T) {
-	// Integers may be sent in 2 or 4 bytes.
-	for _, recurse := range [][]byte{{0, 1}, {0, 0, 0, 1}} {
+	// Integers may be sent in 1, 2 or 4 bytes.
+	for _, width := range []int{1, 2, 4} {
+		recurse, article := u32(1)[4-width:], u32(1)[4-width:]
 		s := startE2EServer(t)
 		c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
 		require.False(t, isError(c.roundTrip(newReq(hotline.TranNewNewsCat, hotline.NewField(hotline.FieldNewsCatName, []byte("Thread"))))))
@@ -1089,7 +1090,7 @@ func TestE2E_DeleteArticleWithReplies(t *testing.T) {
 				hotline.NewField(hotline.FieldNewsArtData, []byte("b"))))))
 		}
 		require.False(t, isError(c.roundTrip(newReq(hotline.TranDelNewsArt, path,
-			hotline.NewField(hotline.FieldNewsArtID, u32(1)),
+			hotline.NewField(hotline.FieldNewsArtID, article),
 			hotline.NewField(hotline.FieldNewsArtRecurseDel, recurse)))))
 		list, err := s.srv.ThreadedNewsMgr.ListArticles([]string{"Thread"})
 		require.NoError(t, err)

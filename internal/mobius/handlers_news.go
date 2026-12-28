@@ -360,17 +360,14 @@ func HandleDelNewsArt(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgDeleteArticleCategoryNotFound) // no path names no category
 	}
 
-	articleID, err := t.Field(hotline.FieldNewsArtID).DecodeInt()
-	if err != nil {
-		cc.Logger.Error("delete news article: decode article ID", "err", err)
-		return cc.NewErrReply(t, ErrMsgDeleteArticleInvalid)
-	}
+	// The numbers come in one, two or four bytes, as where an article is read or posted. No
+	// article has the number 0, so an ID that is missing or of another size names none.
+	articleID := fieldNumber(t.Field(hotline.FieldNewsArtID).Data)
 
 	// Without the field, only the article itself goes.
-	recurse, _ := t.Field(hotline.FieldNewsArtRecurseDel).DecodeInt()
-	deleteRecursive := recurse == 1
+	deleteRecursive := fieldNumber(t.Field(hotline.FieldNewsArtRecurseDel).Data) == 1
 
-	err = cc.Server.ThreadedNewsMgr.DeleteArticle(pathStrs, uint32(articleID), deleteRecursive)
+	err = cc.Server.ThreadedNewsMgr.DeleteArticle(pathStrs, articleID, deleteRecursive)
 	if err != nil {
 		cc.Logger.Error("error deleting news article", "err", err)
 		if errors.Is(err, errNotNewsCategory) {
