@@ -691,19 +691,10 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		return err
 	}
 
-	err = fileStore.Walk(walkRoot, func(walkPath string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(info.Name(), ".") {
-			return nil
-		}
+	return walkFolderDownload(fileStore, walkRoot, false, func(walkPath string, info fs.FileInfo) error {
 		subPath, err := filepath.Rel(walkRoot, walkPath)
 		if err != nil {
 			return fmt.Errorf("map folder download path: %w", err)
-		}
-		if subPath == "." {
-			return nil
 		}
 
 		fileHeader := hotline.FolderItemHeader{IsFolder: info.IsDir()}
@@ -797,12 +788,6 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 
 		return nil
 	})
-
-	if err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfer, fileStore FileStore, rLogger *slog.Logger, preserveForks bool) error {

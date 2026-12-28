@@ -210,29 +210,41 @@ func folderDownloadRoot(store FileStore, name string) (string, error) {
 	}
 }
 
-// CalcTotalSize recurses through a file path and adds up the sizes of the data and resource forks
-// of its files, as Hotline Server 1.9.1 does. Other hidden files, such as the ones that hold
-// comments, are not sent, so they do not count.
+// walkFolderDownload visits the items sent in a folder download. Resource forks
+// contribute to the byte total but never get their own item headers.
+func walkFolderDownload(store FileStore, root string, includeResourceForks bool, visit func(string, fs.FileInfo) error) error {
+	return store.Walk(root, func(path string, info fs.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		// A visible alias can resolve to a dot directory. Only prune below the root.
+		if path == root {
+			return nil
+		}
+		if strings.HasPrefix(info.Name(), ".") {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			if !includeResourceForks || !strings.HasPrefix(info.Name(), rsrcForkNamePrefix) {
+				return nil
+			}
+		}
+		return visit(path, info)
+	})
+}
+
+// CalcTotalSize adds up the sizes of the data and resource forks in a folder
+// download, as Hotline Server 1.9.1 does.
 func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 	var totalSize uint32
 	root, err := folderDownloadRoot(fileStore, filePath)
 	if err != nil {
 		return nil, err
 	}
-	err = fileStore.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+	err = walkFolderDownload(fileStore, root, true, func(_ string, info fs.FileInfo) error {
+		if !info.IsDir() {
+			totalSize += uint32(info.Size())
 		}
-
-		if info.IsDir() {
-			return nil
-		}
-		if strings.HasPrefix(info.Name(), ".") && !strings.HasPrefix(info.Name(), rsrcForkNamePrefix) {
-			return nil
-		}
-
-		totalSize += uint32(info.Size())
-
 		return nil
 	})
 	if err != nil {
@@ -245,7 +257,7 @@ func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
 	return bs, nil
 }
 
-// CalcItemCount recurses through a file path and counts the number of non-hidden files.
+// CalcItemCount counts the file and folder headers in a folder download.
 func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
 	var itemCount uint16
 
@@ -253,16 +265,8 @@ func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = fileStore.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// The transfer never emits a header for the root, even when it is hidden.
-		if path != root && !strings.HasPrefix(info.Name(), ".") {
-			itemCount++
-		}
-
+	err = walkFolderDownload(fileStore, root, false, func(string, fs.FileInfo) error {
+		itemCount++
 		return nil
 	})
 	if err != nil {

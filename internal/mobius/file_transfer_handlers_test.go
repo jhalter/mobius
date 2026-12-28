@@ -410,6 +410,38 @@ func TestFolderDownloadAliases(t *testing.T) {
 func TestDownloadFolderHandler(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
+	t.Run("skips dot directories and their contents", func(t *testing.T) {
+		store := NewMemFileStore()
+		require.NoError(t, store.WriteFile("share/.hidden/private.txt", []byte("secret"), 0644))
+		require.NoError(t, store.WriteFile("share/public.txt", []byte("ok"), 0644))
+		require.NoError(t, store.WriteFile(rsrcPath("share", "public.txt"), []byte("fork"), 0644))
+
+		count, err := CalcItemCount(store, "share")
+		require.NoError(t, err)
+		assert.Equal(t, uint16(1), binary.BigEndian.Uint16(count))
+		total, err := CalcTotalSize(store, "share")
+		require.NoError(t, err)
+		assert.Equal(t, uint32(6), binary.BigEndian.Uint32(total))
+
+		// Request every file offered, including the hidden one if it leaks.
+		actions := hotline.FolderActionNextFile.Bytes()
+		for range 2 {
+			actions = append(actions, hotline.FolderActionSendFile.Bytes()...)
+			actions = append(actions, hotline.FolderActionNextFile.Bytes()...)
+		}
+		var out bytes.Buffer
+		rw := readWriter{r: bytes.NewReader(actions), w: &out}
+		ft := &FileTransfer{bytesSentCounter: &WriteCounter{}}
+		require.NoError(t, DownloadFolderHandler(rw, "share", ft, store, logger, true))
+		assert.NotContains(t, out.String(), "secret")
+		name, isDir := readFolderDownloadHeader(t, &out)
+		require.Equal(t, "public.txt", name)
+		require.False(t, isDir)
+		var size uint32
+		require.NoError(t, binary.Read(&out, binary.BigEndian, &size))
+		checkDownloadForks(t, size, out.Bytes(), []byte("ok"), []byte("fork"))
+	})
+
 	t.Run("streams a folder tree including a subdir and a resource fork", func(t *testing.T) {
 		dir := t.TempDir()
 		fileStore := tempStore()
