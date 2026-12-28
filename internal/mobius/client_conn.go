@@ -88,6 +88,7 @@ type ClientConn struct {
 	closing    atomic.Bool // set before deliberately closing the underlying connection
 
 	disconnectOnce sync.Once
+	disconnected   atomic.Bool // set when the session has ended: see Disconnect
 }
 
 func (cc *ClientConn) initSendQueue() {
@@ -639,6 +640,9 @@ func (cc *ClientConn) Disconnect() {
 }
 
 func (cc *ClientConn) disconnect() {
+	// What the client sent before it was disconnected and has not been read yet is not acted on.
+	cc.disconnected.Store(true)
+
 	// Remove the client from the manager first so no new transactions are routed to it.
 	cc.Server.ClientMgr.Delete(cc.ID)
 

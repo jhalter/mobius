@@ -1120,6 +1120,12 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	log.stage = "session"
 	var flood floodCounter
 	for scanner.Scan() {
+		// A request that waited behind the one that ended the session is not acted on: the
+		// session is in no list any more, and others would be told of a user who is gone.
+		if c.disconnected.Load() {
+			log.reason = "disconnected"
+			return nil
+		}
 		// Copy the scanner bytes to a new slice to it to avoid a data race when the scanner re-uses the buffer.
 		tmpBuf := make([]byte, len(scanner.Bytes()))
 		copy(tmpBuf, scanner.Bytes())

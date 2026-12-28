@@ -245,6 +245,36 @@ func TestServer_handleNewConnection_bannedIP(t *testing.T) {
 	}
 }
 
+// What a client sent behind the request that got it disconnected is not acted on: the session is
+// gone, and others would be told of a user who has left.
+func TestServer_handleNewConnection_requestBehindADisconnect(t *testing.T) {
+	account := accountWithPassword(t, "guest", "", hotline.AccessAnyName)
+	srv := newLoginTestServer(map[string]*Account{"guest": account})
+	srv.BanList = &stubBanMgr{bannedNicknames: map[string]bool{"Banned": true}}
+
+	handled := false
+	srv.handlers = map[hotline.TranType]HandlerFunc{
+		hotline.TranSetClientUserInfo: HandleSetClientUserInfo,
+		hotline.TranKeepAlive: func(*ClientConn, *Transaction) []Transaction {
+			handled = true
+			return nil
+		},
+	}
+	conn := &scriptedConn{in: loginInput(t, "guest", "",
+		hotline.NewField(hotline.FieldUserName, []byte("Fine")),
+		hotline.NewField(hotline.FieldUserIconID, []byte{0, 128}),
+	)}
+	conn.in.Write(serializeTransaction(t, NewTransaction(hotline.TranSetClientUserInfo, hotline.ClientID(0),
+		hotline.NewField(hotline.FieldUserName, []byte("Banned")))))
+	conn.in.Write(serializeTransaction(t, NewTransaction(hotline.TranKeepAlive, hotline.ClientID(0))))
+
+	require.NoError(t, srv.handleNewConnection(context.Background(), conn, "192.0.2.1:1234"))
+	srv.connWG.Wait()
+
+	assert.Empty(t, srv.ClientMgr.List())
+	assert.False(t, handled, "the request behind the one that ended the session")
+}
+
 // assertLoginRefused checks that the server's whole answer to the login of loginInput is an error
 // reply with the given text, as in the original servers.
 func assertLoginRefused(t *testing.T, conn *scriptedConn, text string) {
