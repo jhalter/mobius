@@ -180,6 +180,11 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if partial && cc.Server.uploads.active(fullFilePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, string(fileName)))
 	}
+	// A folder keeps its name while something is uploaded into it: the upload would end at a
+	// path that is gone, and leave its file whole under a partial file's name.
+	if fileNewName != nil && fi.IsDir() && cc.Server.uploads.activeIn(fullFilePath) {
+		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, string(fileName)))
+	}
 
 	// A bad new name is refused before a comment is saved.
 	var decodedNewName, fullNewFilePath string
@@ -412,6 +417,10 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 	}
 	if _, err := cc.Server.FS.Stat(filePath); errors.Is(err, os.ErrNotExist) && cc.Server.uploads.active(filePath) {
+		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, fileName))
+	}
+	// Nor does a folder move while something is uploaded into it.
+	if fi.IsDir() && cc.Server.uploads.activeIn(filePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, fileName))
 	}
 	// As on the original servers, moving an item into the folder it is in changes nothing, and is

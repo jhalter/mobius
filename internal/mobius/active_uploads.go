@@ -71,3 +71,17 @@ func (u *activeUploads) active(path string) bool {
 	}
 	return false
 }
+
+// activeIn reports whether an upload is running to the folder at path or to anything in it.
+func (u *activeUploads) activeIn(path string) bool {
+	key := uploadKey(path)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	for running := range u.paths {
+		if within(running, key) {
+			return true
+		}
+	}
+	return false
+}

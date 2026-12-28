@@ -629,6 +629,40 @@ func TestRenamedFolderKeepsItsComment(t *testing.T) {
 	}
 }
 
+// A folder is not renamed or moved while something is uploaded into it, at any depth: the upload
+// would end at a path that is gone. Its comment can change, and so can a folder beside it.
+func TestFolderWithARunningUploadStaysWhereItIs(t *testing.T) {
+	for _, store := range []FileStore{tempStore(), NewMemFileStore()} {
+		root := t.TempDir()
+		for _, dir := range []string{"dest", "beside", "busy", filepath.Join("busy", "deep")} {
+			require.NoError(t, store.Mkdir(filepath.Join(root, dir), 0755))
+		}
+		cc := newRenameTestClient(t, root, "macintosh")
+		cc.Server.FS = store
+		cc.Account.Access.Set(hotline.AccessMoveFolder)
+		rename := hotline.NewField(hotline.FieldFileNewName, []byte("renamed"))
+		move := func(name string) *Transaction {
+			req := NewTransaction(hotline.TranMoveFile, cc.ID,
+				hotline.NewField(hotline.FieldFileName, []byte(name)),
+				hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("dest")))
+			return &HandleMoveFile(cc, &req)[0]
+		}
+
+		end, ok := cc.Server.uploads.begin(filepath.Join(root, "busy", "deep", "new.jpg"))
+		require.True(t, ok)
+		still := macText(ErrMsgStillUploadingTemplate, "busy")
+		assert.Equal(t, still, string(setInfo(cc, "busy", rename).Field(hotline.FieldError).Data))
+		assert.Equal(t, still, string(move("busy").Field(hotline.FieldError).Data))
+		assert.Zero(t, setInfo(cc, "busy", hotline.NewField(hotline.FieldFileComment, []byte("hi"))).ErrorCode)
+		assert.Zero(t, move("beside").ErrorCode)
+
+		end()
+		assert.Zero(t, move("busy").ErrorCode)
+		_, err := store.Stat(filepath.Join(root, "dest", "busy"))
+		assert.NoError(t, err)
+	}
+}
+
 func TestUnfinishedUploadCanBeRenamedAndMoved(t *testing.T) {
 	for _, store := range []FileStore{tempStore(), NewMemFileStore()} {
 		root := t.TempDir()
