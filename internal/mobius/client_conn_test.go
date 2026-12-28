@@ -765,3 +765,17 @@ func TestClientConn_sessionStateRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// A client is not too slow for what one session may send it at once: as many transactions as the
+// flood limit allows, on top of some that were waiting already.
+func TestSendQueueHoldsAFloodLimitOfTransactions(t *testing.T) {
+	cc := &ClientConn{} // nothing is written, so everything sent stays in the queue
+
+	for range 2 * defaultMaxTransactionsPerMinute {
+		cc.Send(Transaction{})
+	}
+
+	cc.sendMu.Lock()
+	defer cc.sendMu.Unlock()
+	assert.False(t, cc.sendClosed)
+}

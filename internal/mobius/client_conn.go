@@ -32,7 +32,11 @@ var clientConnSortFunc = func(a, b *ClientConn) int {
 
 // sendQueueDepth is the number of transactions that can be queued for delivery to a client before
 // the client is considered too slow and is disconnected.
-const sendQueueDepth = 64
+//
+// It is well above the flood limit: the requests one session may send in a minute, all at once if
+// it likes, each put at most one transaction in another client's queue, and that client is not
+// slow for it.
+const sendQueueDepth = 256
 
 // ClientConn represents a client connected to a Server
 type ClientConn struct {
