@@ -393,6 +393,24 @@ func TestListingShowsAliasesThatLeadOut(t *testing.T) {
 	}
 }
 
+// A client without View Drop Boxes lists a folder through an alias that leads out of the library,
+// and downloads a file through one, when it is the first that anything asks of the alias.
+func TestFirstReadThroughAnAliasThatLeadsOut(t *testing.T) {
+	l := newLibrary(t)
+	require.NoError(t, os.Symlink(l.outside, filepath.Join(l.root, "link")))
+	require.NoError(t, os.Symlink(filepath.Join(l.outside, "secret.txt"), filepath.Join(l.root, "file-link")))
+	cc := newRenameTestClient(t, l.root, "utf8")
+	require.False(t, cc.Authorize(hotline.AccessViewDropBoxes))
+
+	entries, err := cc.ReadFileStore().ReadDir(filepath.Join(l.root, "link"))
+	require.NoError(t, err)
+	assert.NotEmpty(t, entries)
+
+	cc = newRenameTestClient(t, l.root, "utf8") // a store that has followed nothing yet
+	_, err = cc.ReadFileStore().ReadFile(filepath.Join(l.root, "file-link"))
+	require.NoError(t, err)
+}
+
 func listedNames(t *testing.T, reply Transaction) []string {
 	t.Helper()
 	var names []string

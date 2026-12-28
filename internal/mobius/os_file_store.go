@@ -398,13 +398,27 @@ func (s *OSFileStore) ReadDir(name string) (entries []fs.DirEntry, err error) {
 
 // resolvePath only tells where a path leads. Nothing is read from the path it returns except
 // through the store, which holds it to the served folders like any other.
-func (*OSFileStore) resolvePath(name string) (string, error) {
+func (s *OSFileStore) resolvePath(name string) (string, error) {
 	// Compare relative library roots and absolute alias targets in the same namespace.
 	abs, err := filepath.Abs(name)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(abs)
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	// A path that an alias leads out of the served folders can be read through the store only
+	// once the store has followed that alias itself. It does so here, in case this is the first
+	// that anything asks of the path.
+	if _, _, ok := s.find(resolved); !ok {
+		if _, _, ok := s.findLinked(resolved); !ok {
+			if r, rel, ok := s.find(abs); ok {
+				_, _, _ = s.follow("stat", name, r, rel, true)
+			}
+		}
+	}
+	return resolved, nil
 }
 
 func (s *OSFileStore) ReadLink(name string) (target string, err error) {
