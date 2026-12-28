@@ -3,6 +3,7 @@ package mobius
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,12 +16,34 @@ type RedisBanMgr struct {
 	logger *slog.Logger
 }
 
-// NewRedisBanMgr creates a new Redis-based ban manager
-func NewRedisBanMgr(client *redis.Client, logger *slog.Logger) *RedisBanMgr {
-	return &RedisBanMgr{
-		client: client,
-		logger: logger,
+// NewRedisBanMgr indexes existing username bans once, before accepting logins.
+func NewRedisBanMgr(client *redis.Client, logger *slog.Logger) (*RedisBanMgr, error) {
+	ctx := context.Background()
+	names, err := client.SMembers(ctx, RedisKeyBannedUsers).Result()
+	if err != nil {
+		return nil, err
 	}
+	if len(names) > 0 {
+		// Keep the first spelling in byte order, as for duplicate YAML entries.
+		slices.Sort(names)
+		args := make([]any, 0, len(names)*2)
+		for _, name := range names {
+			args = append(args, name, loginKey(name))
+		}
+		// Only move names still present. Another server may have already
+		// migrated and unbanned one since SMEMBERS.
+		const migrate = `for i = 1, #ARGV, 2 do
+			if redis.call('SISMEMBER', KEYS[1], ARGV[i]) == 1 then
+				redis.call('HSETNX', KEYS[2], ARGV[i+1], ARGV[i])
+				redis.call('SREM', KEYS[1], ARGV[i])
+			end
+		end
+		return 1`
+		if err := client.Eval(ctx, migrate, []string{RedisKeyBannedUsers, RedisKeyBannedLogins}, args...).Err(); err != nil {
+			return nil, err
+		}
+	}
+	return &RedisBanMgr{client: client, logger: logger}, nil
 }
 
 // Add adds an IP ban (maintains compatibility with existing interface)
@@ -93,26 +116,21 @@ func (r *RedisBanMgr) UnbanIP(ip string) error {
 	return err
 }
 
-// BanUsername adds a username to the banned users set
+// BanUsername keeps the original spelling for display.
 func (r *RedisBanMgr) BanUsername(username string) error {
-	ctx := context.Background()
-	return r.client.SAdd(ctx, RedisKeyBannedUsers, username).Err()
+	return r.client.HSetNX(context.Background(), RedisKeyBannedLogins, loginKey(username), username).Err()
 }
 
-// UnbanUsername removes a username from the banned users set
 func (r *RedisBanMgr) UnbanUsername(username string) error {
-	ctx := context.Background()
-	return r.client.SRem(ctx, RedisKeyBannedUsers, username).Err()
+	return r.client.HDel(context.Background(), RedisKeyBannedLogins, loginKey(username)).Err()
 }
 
-// IsUsernameBanned checks if a username is banned
-// On Redis errors, logs the error and returns true (fail-safe: deny access)
+// IsUsernameBanned denies access if Redis cannot check the ban.
 func (r *RedisBanMgr) IsUsernameBanned(username string) bool {
-	ctx := context.Background()
-	banned, err := r.client.SIsMember(ctx, RedisKeyBannedUsers, username).Result()
+	banned, err := r.client.HExists(context.Background(), RedisKeyBannedLogins, loginKey(username)).Result()
 	if err != nil {
 		r.logger.Error("Redis error checking username ban, denying access (fail-safe)", "username", username, "err", err)
-		return true // Fail-safe: deny access on error
+		return true
 	}
 	return banned
 }
@@ -186,7 +204,7 @@ func (r *RedisBanMgr) ListBannedIPs() ([]string, error) {
 // ListBannedUsernames returns all banned usernames
 func (r *RedisBanMgr) ListBannedUsernames() ([]string, error) {
 	ctx := context.Background()
-	return r.client.SMembers(ctx, RedisKeyBannedUsers).Result()
+	return r.client.HVals(ctx, RedisKeyBannedLogins).Result()
 }
 
 // ListBannedNicknames returns all banned nicknames

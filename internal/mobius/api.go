@@ -161,9 +161,11 @@ func (srv *APIServer) BanHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Disconnect user if online
+	// Sessions opened before a case-only rename may still use the old spelling.
+	bannedLogin := loginKey(req.Username)
 	for _, c := range srv.hlServer.ClientMgr.List() {
-		if (req.Username != "" && c.GetAccount().Login == req.Username) ||
+		account := c.GetAccount()
+		if (req.Username != "" && account != nil && loginKey(account.Login) == bannedLogin) ||
 			(req.Nickname != "" && string(c.GetUserName()) == req.Nickname) ||
 			(req.IP != "" && c.IP() == req.IP) {
 			c.Disconnect()
@@ -188,13 +190,8 @@ func (srv *APIServer) UnbanHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Username != "" {
-		// Also remove a legacy ban saved under the supplied spelling.
 		login := srv.hlServer.storedLogin(req.Username)
-		if err := srv.hlServer.BanList.UnbanUsername(req.Username); err != nil {
-			http.Error(w, "failed to unban username", http.StatusInternalServerError)
-			return
-		}
-		if login != req.Username && srv.hlServer.BanList.UnbanUsername(login) != nil {
+		if err := srv.hlServer.BanList.UnbanUsername(login); err != nil {
 			http.Error(w, "failed to unban username", http.StatusInternalServerError)
 			return
 		}

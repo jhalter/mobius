@@ -12,7 +12,7 @@ import (
 
 type BanFile struct {
 	banList     map[string]*time.Time
-	bannedUsers map[string]bool
+	bannedUsers map[string]string // loginKey to original spelling
 	bannedNicks map[string]bool
 	filePath    string
 
@@ -23,7 +23,7 @@ func NewBanFile(path string) (*BanFile, error) {
 	bf := &BanFile{
 		filePath:    path,
 		banList:     make(map[string]*time.Time),
-		bannedUsers: make(map[string]bool),
+		bannedUsers: make(map[string]string),
 		bannedNicks: make(map[string]bool),
 	}
 
@@ -39,6 +39,15 @@ type BanFileData struct {
 	BanList     map[string]*time.Time `yaml:"banList"`
 	BannedUsers map[string]bool       `yaml:"bannedUsers"`
 	BannedNicks map[string]bool       `yaml:"bannedNicks"`
+}
+
+// Older ban lists can have several spellings for one login. Keep one
+// consistent spelling for display regardless of the order they are read.
+func indexBannedUsername(users map[string]string, name string) {
+	key := loginKey(name)
+	if previous, ok := users[key]; !ok || name < previous {
+		users[key] = name
+	}
 }
 
 func (bf *BanFile) Reload() error {
@@ -64,13 +73,16 @@ func (bf *BanFile) Reload() error {
 	if data.BanList == nil {
 		data.BanList = make(map[string]*time.Time)
 	}
-	if data.BannedUsers == nil {
-		data.BannedUsers = make(map[string]bool)
+	users := make(map[string]string, len(data.BannedUsers))
+	for name, banned := range data.BannedUsers {
+		if banned {
+			indexBannedUsername(users, name)
+		}
 	}
 	if data.BannedNicks == nil {
 		data.BannedNicks = make(map[string]bool)
 	}
-	bf.banList, bf.bannedUsers, bf.bannedNicks = data.BanList, data.BannedUsers, data.BannedNicks
+	bf.banList, bf.bannedUsers, bf.bannedNicks = data.BanList, users, data.BannedNicks
 	return nil
 }
 
@@ -103,8 +115,11 @@ func (bf *BanFile) Add(ip string, until *time.Time) error {
 func (bf *BanFile) save() error {
 	data := BanFileData{
 		BanList:     bf.banList,
-		BannedUsers: bf.bannedUsers,
+		BannedUsers: make(map[string]bool, len(bf.bannedUsers)),
 		BannedNicks: bf.bannedNicks,
+	}
+	for _, name := range bf.bannedUsers {
+		data.BannedUsers[name] = true
 	}
 
 	out, err := yaml.Marshal(data)
@@ -154,18 +169,15 @@ func (bf *BanFile) BanUsername(username string) error {
 	bf.Lock()
 	defer bf.Unlock()
 
-	old, existed := bf.bannedUsers[username]
-	bf.bannedUsers[username] = true
-
+	key := loginKey(username)
+	if _, exists := bf.bannedUsers[key]; exists {
+		return nil
+	}
+	bf.bannedUsers[key] = username
 	if err := bf.save(); err != nil {
-		if existed {
-			bf.bannedUsers[username] = old
-		} else {
-			delete(bf.bannedUsers, username)
-		}
+		delete(bf.bannedUsers, key)
 		return err
 	}
-
 	return nil
 }
 
@@ -174,12 +186,13 @@ func (bf *BanFile) UnbanUsername(username string) error {
 	bf.Lock()
 	defer bf.Unlock()
 
-	old, existed := bf.bannedUsers[username]
-	delete(bf.bannedUsers, username)
+	key := loginKey(username)
+	old, existed := bf.bannedUsers[key]
+	delete(bf.bannedUsers, key)
 
 	if err := bf.save(); err != nil {
 		if existed {
-			bf.bannedUsers[username] = old
+			bf.bannedUsers[key] = old
 		}
 		return err
 	}
@@ -192,7 +205,8 @@ func (bf *BanFile) IsUsernameBanned(username string) bool {
 	bf.Lock()
 	defer bf.Unlock()
 
-	return bf.bannedUsers[username]
+	_, banned := bf.bannedUsers[loginKey(username)]
+	return banned
 }
 
 // BanNickname adds a nickname to the banned nicknames set
@@ -259,7 +273,7 @@ func (bf *BanFile) ListBannedUsernames() ([]string, error) {
 	defer bf.Unlock()
 
 	var usernames []string
-	for username := range bf.bannedUsers {
+	for _, username := range bf.bannedUsers {
 		usernames = append(usernames, username)
 	}
 	return usernames, nil
@@ -286,7 +300,8 @@ const BanDuration = 30 * time.Minute
 // Redis key constants for ban management
 const (
 	RedisKeyBannedIPs       = "mobius:banned:ips"
-	RedisKeyBannedUsers     = "mobius:banned:users"
+	RedisKeyBannedUsers     = "mobius:banned:users"  // legacy set of exact spellings
+	RedisKeyBannedLogins    = "mobius:banned:logins" // hash of loginKey to original spelling
 	RedisKeyBannedNicknames = "mobius:banned:nicknames"
 	RedisKeyTempBannedIPs   = "mobius:temp_banned:ips:"
 )
@@ -298,7 +313,7 @@ type BanMgr interface {
 	// IP banning
 	UnbanIP(ip string) error
 
-	// Username banning
+	// Username bans match by loginKey, just like account lookups.
 	BanUsername(username string) error
 	UnbanUsername(username string) error
 	IsUsernameBanned(username string) bool

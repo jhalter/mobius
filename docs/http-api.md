@@ -43,6 +43,10 @@ Without `-api-key`, the API accepts every request.
 | `GET` | `/api/v1/banned/usernames` | List banned usernames |
 | `GET` | `/api/v1/banned/nicknames` | List banned nicknames |
 
+Username bans use the same case-insensitive matching as account logins. A ban on `bob`
+still applies after a rename to `Bob`. Either spelling removes the username ban. Any IP
+ban remains in effect until it expires or is removed separately.
+
 ### Server
 
 | Method | Path | Description |
@@ -132,3 +136,8 @@ With Redis enabled:
 - Online users are tracked in the `mobius:online` Redis set, which `/api/v1/online` reads.
   Mobius clears that set at startup to discard state from a previous run.
 - The server exits at startup if it cannot reach Redis.
+
+On startup, Mobius moves existing username bans from the `mobius:banned:users` set
+to the `mobius:banned:logins` hash. The upgrade requires Redis `EVAL` permission
+when the old set contains entries. Stop older servers sharing the same Redis database
+before upgrading. They cannot read bans from the new hash.

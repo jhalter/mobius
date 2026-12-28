@@ -233,12 +233,28 @@ func TestUsernameBanCoversMixedCaseLogin(t *testing.T) {
 	srv.AccountManager = emptyAccountManager(t.TempDir())
 	require.NoError(t, srv.AccountManager.Create(*accountWithPassword(t, "Bob", "password")))
 	for _, banned := range []string{"Bob", "BOB"} {
-		srv.BanList = &mockBanMgr{bannedUsernames: []string{banned}}
+		srv.BanList = newTempBanFile(t)
+		require.NoError(t, srv.BanList.BanUsername(banned))
 		conn := &scriptedConn{in: loginInput(t, "BOB", "password")}
 		require.NoError(t, srv.handleNewConnection(t.Context(), conn, "1.2.3.4:9999"))
 		srv.connWG.Wait()
 		assertLoginRefused(t, conn, "You are permanently banned on this server.")
 	}
+}
+
+func TestUsernameBanSurvivesCaseOnlyRename(t *testing.T) {
+	srv := newLoginTestServer(nil)
+	srv.AccountManager = emptyAccountManager(t.TempDir())
+	srv.BanList = newTempBanFile(t)
+	account := accountWithPassword(t, "bob", "password")
+	require.NoError(t, srv.AccountManager.Create(*account))
+	require.NoError(t, srv.BanList.BanUsername("bob"))
+	require.NoError(t, srv.AccountManager.Update(*account, "Bob"))
+
+	conn := &scriptedConn{in: loginInput(t, "Bob", "password")}
+	require.NoError(t, srv.handleNewConnection(t.Context(), conn, "1.2.3.4:9999"))
+	srv.connWG.Wait()
+	assertLoginRefused(t, conn, ErrMsgPermanentBan)
 }
 
 func TestServer_handleNewConnection_bannedIP(t *testing.T) {

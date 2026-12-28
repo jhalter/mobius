@@ -359,7 +359,11 @@ func TestOnlineHandler(t *testing.T) {
 }
 
 func TestUsernameBanUsesStoredLogin(t *testing.T) {
-	api, bans, _, _ := newTestAPIServer(t, "")
+	api, bans, clients, _ := newTestAPIServer(t, "")
+	// The session was opened before a case-only rename.
+	session := api.hlServer.NewClientConn(&scriptedConn{}, "1.2.3.4:9999")
+	session.SetAccount(&Account{Login: "bob"})
+	clients.Add(session)
 	accounts := emptyAccountManager(t.TempDir())
 	require.NoError(t, accounts.Create(Account{Login: "Bob"}))
 	api.hlServer.AccountManager = accounts
@@ -369,6 +373,7 @@ func TestUsernameBanUsesStoredLogin(t *testing.T) {
 		api.mux.ServeHTTP(rr, req)
 		require.Equal(t, http.StatusOK, rr.Code)
 	}
+	assert.Empty(t, clients.List())
 	assert.Equal(t, "Bob", bans.banUsernameArg)
 	assert.Equal(t, "Bob", bans.unbanUsernameArg)
 }

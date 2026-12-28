@@ -27,7 +27,8 @@ func TestRedisBanMgr_TemporalBans(t *testing.T) {
 
 	// Create a silent logger for tests
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	banMgr := NewRedisBanMgr(client, logger)
+	banMgr, err := NewRedisBanMgr(client, logger)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name           string
@@ -163,7 +164,8 @@ func TestRedisBanMgr_UserAndNicknameBans(t *testing.T) {
 
 	// Create a silent logger for tests
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	banMgr := NewRedisBanMgr(client, logger)
+	banMgr, err := NewRedisBanMgr(client, logger)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name         string
@@ -219,4 +221,43 @@ func TestRedisBanMgr_UserAndNicknameBans(t *testing.T) {
 			assert.False(t, tt.isBannedFunc(tt.value))
 		})
 	}
+}
+
+func TestRedisBanMgr_UsernameMatching(t *testing.T) {
+	s := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: s.Addr()})
+	defer func() { _ = client.Close() }()
+	bans, err := NewRedisBanMgr(client, NewTestLogger())
+	require.NoError(t, err)
+	testUsernameBanMatching(t, bans)
+}
+
+func TestRedisBanMgr_LegacyUsernameBans(t *testing.T) {
+	s := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: s.Addr()})
+	defer func() { _ = client.Close() }()
+	require.NoError(t, client.SAdd(t.Context(), RedisKeyBannedUsers, "bOB", "bob", "Alice").Err())
+	bans, err := NewRedisBanMgr(client, NewTestLogger())
+	require.NoError(t, err)
+	assert.True(t, bans.IsUsernameBanned("Bob"))
+	names, err := bans.ListBannedUsernames()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"bOB", "Alice"}, names)
+	require.NoError(t, bans.UnbanUsername("BOB"))
+	bans, err = NewRedisBanMgr(client, NewTestLogger())
+	require.NoError(t, err)
+	assert.False(t, bans.IsUsernameBanned("bob"))
+	assert.True(t, bans.IsUsernameBanned("ALICE"))
+}
+
+func TestRedisBanMgr_FailedMigrationKeepsUsernameBan(t *testing.T) {
+	s := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: s.Addr()})
+	defer func() { _ = client.Close() }()
+	require.NoError(t, client.SAdd(t.Context(), RedisKeyBannedUsers, "bob").Err())
+	// A conflicting Redis type prevents the hash write.
+	require.NoError(t, client.Set(t.Context(), RedisKeyBannedLogins, "conflict", 0).Err())
+	_, err := NewRedisBanMgr(client, NewTestLogger())
+	require.Error(t, err)
+	assert.True(t, client.SIsMember(t.Context(), RedisKeyBannedUsers, "bob").Val())
 }

@@ -949,16 +949,13 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	if login == "" {
 		login = hotline.GuestAccount
 	}
-	requestedLogin := login
 	login = s.storedLogin(login)
 	log.login = login
 
 	// Check if remoteAddr is present in the ban list, we do this after we have the login name
 	ipAddr, _, _ := net.SplitHostPort(remoteAddr)
 
-	// Older bans may have been saved under the spelling supplied by the client.
-	if s.BanList != nil && (s.BanList.IsUsernameBanned(login) ||
-		(requestedLogin != login && s.BanList.IsUsernameBanned(requestedLogin))) {
+	if s.BanList != nil && s.BanList.IsUsernameBanned(login) {
 		log.reason = "banned_username"
 		_ = s.BanList.Add(ipAddr, nil)
 		log.logger.Debug("Refusing banned user", "login", login)

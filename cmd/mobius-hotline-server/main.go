@@ -172,7 +172,11 @@ func main() {
 		opts = append(opts, mobius.WithPresenceTracker(presence))
 		onlineLister = presence
 
-		banList = mobius.NewRedisBanMgr(redisClient, slogger)
+		banList, err = mobius.NewRedisBanMgr(redisClient, slogger)
+		if err != nil {
+			slogger.Error("Error loading Redis bans", "err", err)
+			os.Exit(1)
+		}
 		slogger.Debug("Using Redis for ban management", "addr", *redisAddr)
 	} else {
 		banFile, err := mobius.NewBanFile(path.Join(*configDir, "Banlist.yaml"))

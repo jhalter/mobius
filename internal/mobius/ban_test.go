@@ -33,7 +33,7 @@ func TestNewBanFile(t *testing.T) {
 			want: &BanFile{
 				filePath:    path.Join(cwd, "test", "config", "Banlist.yaml"),
 				banList:     map[string]*time.Time{"192.168.86.29": &testTime},
-				bannedUsers: make(map[string]bool),
+				bannedUsers: make(map[string]string),
 				bannedNicks: make(map[string]bool),
 			},
 			wantErr: assert.NoError,
@@ -163,9 +163,40 @@ func newTempBanFile(t *testing.T) *BanFile {
 	return &BanFile{
 		filePath:    path.Join(tmpDir, "banfile.yaml"),
 		banList:     make(map[string]*time.Time),
-		bannedUsers: make(map[string]bool),
+		bannedUsers: make(map[string]string),
 		bannedNicks: make(map[string]bool),
 	}
+}
+
+func testUsernameBanMatching(t *testing.T, bans BanMgr) {
+	t.Helper()
+	require.NoError(t, bans.BanUsername("caf\x8e")) // Mac Roman é
+	assert.True(t, bans.IsUsernameBanned("CAFÉ"))
+	assert.False(t, bans.IsUsernameBanned("CAFÈ"))
+	require.NoError(t, bans.BanUsername("Café"))
+	names, err := bans.ListBannedUsernames()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"caf\x8e"}, names)
+	require.NoError(t, bans.UnbanUsername("cAfÉ"))
+	assert.False(t, bans.IsUsernameBanned("caf\x8e"))
+}
+
+func TestBanFile_UsernameMatching(t *testing.T) {
+	testUsernameBanMatching(t, newTempBanFile(t))
+}
+
+func TestBanFile_LegacyUsernameBans(t *testing.T) {
+	bf := newTempBanFile(t)
+	require.NoError(t, os.WriteFile(bf.filePath, []byte("bannedUsers:\n  bOB: true\n  bob: true\n  Bob: false\n  Alice: false\n"), 0600))
+	require.NoError(t, bf.Reload())
+	assert.True(t, bf.IsUsernameBanned("Bob"))
+	assert.False(t, bf.IsUsernameBanned("alice"))
+	names, err := bf.ListBannedUsernames()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"bOB"}, names)
+	require.NoError(t, bf.UnbanUsername("BOB"))
+	require.NoError(t, bf.Reload())
+	assert.False(t, bf.IsUsernameBanned("bob"))
 }
 
 func TestBanFile_UsernameBanning(t *testing.T) {
@@ -179,10 +210,10 @@ func TestBanFile_UsernameBanning(t *testing.T) {
 	// Persist and reload.
 	bf2 := &BanFile{filePath: bf.filePath}
 	require.NoError(t, bf2.Reload())
-	assert.True(t, bf2.IsUsernameBanned("baduser"))
+	assert.True(t, bf2.IsUsernameBanned("BadUser"))
 
 	// Unban.
-	require.NoError(t, bf2.UnbanUsername("baduser"))
+	require.NoError(t, bf2.UnbanUsername("BADUSER"))
 	assert.False(t, bf2.IsUsernameBanned("baduser"))
 
 	// Verify unban persists.
@@ -277,7 +308,7 @@ func TestBanFile_Add_rollback(t *testing.T) {
 	bf := &BanFile{
 		filePath:    "/nonexistent/dir/banfile.yaml",
 		banList:     make(map[string]*time.Time),
-		bannedUsers: make(map[string]bool),
+		bannedUsers: make(map[string]string),
 		bannedNicks: make(map[string]bool),
 	}
 
@@ -292,7 +323,7 @@ func TestBanFile_UnbanIP_rollback(t *testing.T) {
 	bf := &BanFile{
 		filePath:    "/nonexistent/dir/banfile.yaml",
 		banList:     map[string]*time.Time{"10.0.0.1": nil},
-		bannedUsers: make(map[string]bool),
+		bannedUsers: make(map[string]string),
 		bannedNicks: make(map[string]bool),
 	}
 
@@ -307,7 +338,7 @@ func TestBanFile_BanNickname_rollback(t *testing.T) {
 	bf := &BanFile{
 		filePath:    "/nonexistent/dir/banfile.yaml",
 		banList:     make(map[string]*time.Time),
-		bannedUsers: make(map[string]bool),
+		bannedUsers: make(map[string]string),
 		bannedNicks: make(map[string]bool),
 	}
 
