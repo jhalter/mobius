@@ -37,3 +37,29 @@ func TestActiveUploadsRefuseASecondUpload(t *testing.T) {
 	end()
 	assert.False(t, uploads.active(file))
 }
+
+// A folder upload saves into the folders below the one it names, so it holds those too, and a
+// file upload holds the folders above it. Folders beside them are free.
+func TestActiveUploadsHoldFoldersAboveAndBelow(t *testing.T) {
+	var uploads activeUploads
+	folder := filepath.Join("/files", "Folder")
+	sub := filepath.Join(folder, "sub")
+
+	end, ok := uploads.begin(folder)
+	require.True(t, ok)
+	assert.True(t, uploads.activeIn(folder))
+	assert.True(t, uploads.activeIn(sub), "a folder in the one being uploaded")
+	assert.True(t, uploads.activeIn(filepath.Join(sub, "deep")))
+	assert.True(t, uploads.activeIn("/files"), "the folder above")
+	assert.False(t, uploads.activeIn(folder+"2"), "a name that only begins as the folder's does")
+	assert.False(t, uploads.activeIn(filepath.Join("/files", "Other")))
+	end()
+	assert.False(t, uploads.activeIn(sub))
+
+	end, ok = uploads.begin(filepath.Join(sub, "a.txt"))
+	require.True(t, ok)
+	assert.True(t, uploads.activeIn(sub))
+	assert.True(t, uploads.activeIn(folder))
+	assert.False(t, uploads.activeIn(filepath.Join(folder, "beside")))
+	end()
+}

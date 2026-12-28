@@ -180,8 +180,9 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if partial && cc.Server.uploads.active(fullFilePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, string(fileName)))
 	}
-	// A folder keeps its name while something is uploaded into it: the upload would end at a
-	// path that is gone, and leave its file whole under a partial file's name.
+	// A folder keeps its name while something is uploaded into it, or into a folder that it is
+	// in: the upload would end at a path that is gone, and leave its file whole under a partial
+	// file's name.
 	if fileNewName != nil && fi.IsDir() && cc.Server.uploads.activeIn(fullFilePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, string(fileName)))
 	}
@@ -419,7 +420,7 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if _, err := cc.Server.FS.Stat(filePath); errors.Is(err, os.ErrNotExist) && cc.Server.uploads.active(filePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, fileName))
 	}
-	// Nor does a folder move while something is uploaded into it.
+	// Nor does a folder move while something is uploaded into it or into a folder that it is in.
 	if fi.IsDir() && cc.Server.uploads.activeIn(filePath) {
 		return cc.NewErrReply(t, cc.errText(ErrMsgStillUploadingTemplate, fileName))
 	}

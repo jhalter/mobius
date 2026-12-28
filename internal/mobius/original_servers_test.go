@@ -655,8 +655,20 @@ func TestFolderWithARunningUploadStaysWhereItIs(t *testing.T) {
 		assert.Equal(t, still, string(move("busy").Field(hotline.FieldError).Data))
 		assert.Zero(t, setInfo(cc, "busy", hotline.NewField(hotline.FieldFileComment, []byte("hi"))).ErrorCode)
 		assert.Zero(t, move("beside").ErrorCode)
-
 		end()
+
+		// Nor while the folder that it is in is being uploaded: that upload saves into it.
+		end, ok = cc.Server.uploads.begin(filepath.Join(root, "busy"))
+		require.True(t, ok)
+		still = macText(ErrMsgStillUploadingTemplate, "deep")
+		inBusy := hotline.NewField(hotline.FieldFilePath, encodeFilePath("busy"))
+		assert.Equal(t, still, string(setInfo(cc, "deep", inBusy, rename).Field(hotline.FieldError).Data))
+		moveDeep := NewTransaction(hotline.TranMoveFile, cc.ID,
+			hotline.NewField(hotline.FieldFileName, []byte("deep")), inBusy,
+			hotline.NewField(hotline.FieldFileNewPath, encodeFilePath("dest")))
+		assert.Equal(t, still, string(HandleMoveFile(cc, &moveDeep)[0].Field(hotline.FieldError).Data))
+		end()
+
 		assert.Zero(t, move("busy").ErrorCode)
 		_, err := store.Stat(filepath.Join(root, "dest", "busy"))
 		assert.NoError(t, err)

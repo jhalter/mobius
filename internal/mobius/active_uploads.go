@@ -72,14 +72,15 @@ func (u *activeUploads) active(path string) bool {
 	return false
 }
 
-// activeIn reports whether an upload is running to the folder at path or to anything in it.
+// activeIn reports whether an upload is running to the folder at path, to anything in it, or to a
+// folder that it is in: a folder upload saves into the folders below the one it names.
 func (u *activeUploads) activeIn(path string) bool {
 	key := uploadKey(path)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 
 	for running := range u.paths {
-		if within(running, key) {
+		if within(running, key) || within(key, running) {
 			return true
 		}
 	}
