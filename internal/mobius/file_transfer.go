@@ -40,6 +40,10 @@ var (
 
 	// ErrTransferCancelled is returned for a download that its client cancelled.
 	ErrTransferCancelled = errors.New("download cancelled by the client")
+
+	// ErrTransferSessionEnded is returned for a transfer that was running when the session that
+	// requested it ended.
+	ErrTransferSessionEnded = errors.New("transfer ended with the session that requested it")
 )
 
 const (
@@ -276,10 +280,11 @@ type FileTransfer struct {
 	// is nil for transfers that are not limited.
 	queue *downloadTicket
 
-	// ctx ends when the client cancels the download. Both are nil for a FileTransfer that was not
-	// made by newFileTransfer, which cannot be cancelled.
+	// ctx ends when the client cancels the download or its session ends; its cause says which.
+	// Both are nil for a FileTransfer that was not made by newFileTransfer, which cannot be
+	// cancelled.
 	ctx    context.Context
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 }
 
 // textDecoder and textEncoder convert the names of files from and to the client's text
@@ -298,7 +303,7 @@ func (ft *FileTransfer) textEncoder() *encoding.Encoder {
 	return ft.ClientConn.TextEncoder()
 }
 
-// cancelled returns a channel that is closed when the client cancels the transfer.
+// cancelled returns a channel that is closed when the transfer is cancelled.
 func (ft *FileTransfer) cancelled() <-chan struct{} {
 	if ft.ctx == nil {
 		return nil
@@ -350,7 +355,7 @@ func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot st
 		ClientConn:       cc,
 		bytesSentCounter: &WriteCounter{},
 	}
-	ft.ctx, ft.cancel = context.WithCancel(context.Background())
+	ft.ctx, ft.cancel = context.WithCancelCause(context.Background())
 	if transferType == BannerDownload {
 		ft.bannerData = cc.Banner().Data
 		ft.TransferSize = make([]byte, 4)

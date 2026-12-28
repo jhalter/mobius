@@ -494,6 +494,10 @@ func (s *Server) ServeFileTransfers(ctx context.Context, ln net.Listener) error 
 					s.Logger.Info("Download cancelled by client", "remote_addr", conn.RemoteAddr().String())
 					return
 				}
+				if errors.Is(err, ErrTransferSessionEnded) {
+					s.Logger.Info("Transfer ended with its session", "remote_addr", conn.RemoteAddr().String())
+					return
+				}
 				s.Logger.Log(ctx, level, "file transfer error",
 					"remote_addr", conn.RemoteAddr().String(),
 					"local_addr", conn.LocalAddr().String(), "err", err)
@@ -1236,7 +1240,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		}
 	}()
 
-	// Cancelling a download closes its connection, which interrupts a read or write under way.
+	// Cancelling a transfer closes its connection, which interrupts a read or write under way.
 	if fileTransfer.ctx != nil {
 		stop := context.AfterFunc(fileTransfer.ctx, func() {
 			if c, ok := rwc.(io.Closer); ok {
@@ -1246,7 +1250,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		defer func() {
 			// Report the cause rather than the I/O error it led to.
 			if !stop() {
-				err = ErrTransferCancelled
+				err = context.Cause(fileTransfer.ctx)
 			}
 		}()
 	}

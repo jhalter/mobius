@@ -561,11 +561,26 @@ func (cc *ClientConn) CancelDownload(id FileTransferID) bool {
 	}
 	// Cancel first: a connection that claims the transfer from here on sees that it is cancelled.
 	if ft.cancel != nil {
-		ft.cancel()
+		ft.cancel(ErrTransferCancelled)
 	}
 	cc.Server.withdrawTransfer(ft)
 	cc.Server.downloadQueue().Release(ft)
 	return true
+}
+
+// cancelAll stops every transfer of the client that has a connection, which is closed, and has
+// any that is claimed from here on end as soon as it is.
+func (cftm *ClientFileTransferMgr) cancelAll(cause error) {
+	cftm.mu.RLock()
+	defer cftm.mu.RUnlock()
+
+	for _, transfers := range cftm.transfers {
+		for _, ft := range transfers {
+			if ft.cancel != nil {
+				ft.cancel(cause)
+			}
+		}
+	}
 }
 
 func (cftm *ClientFileTransferMgr) Delete(ftType FileTransferType, id FileTransferID) {
@@ -686,6 +701,10 @@ func (cc *ClientConn) disconnect() {
 	if cc.Server.FileTransferMgr != nil {
 		cc.Server.FileTransferMgr.RemovePending(cc)
 	}
+	// Its transfers that are under way end too. A transfer connection is not otherwise closed
+	// until its client closes it, and an upload that has stalled would go on keeping its file and
+	// the folders above it from being renamed or moved.
+	cc.ClientFileTransferMgr.cancelAll(ErrTransferSessionEnded)
 
 	// Nobody was told of a user who never arrived, nor of a connection whose login was refused:
 	// that one was never given an ID.
