@@ -114,7 +114,7 @@ func TestFlatNews_Reload(t *testing.T) {
 			name:        "reload with mixed line endings",
 			initialData: "old",
 			newData:     "line1\nline2\r\nline3\r",
-			expectData:  "line1\rline2\r\rline3\r",
+			expectData:  "line1\rline2\rline3\r",
 			wantErr:     false,
 		},
 		{
@@ -176,6 +176,7 @@ func TestFlatNews_Reload(t *testing.T) {
 func TestFlatNews_Bytes(t *testing.T) {
 	for name, tt := range map[string]struct{ fileContent, want string }{
 		"line feeds become carriage returns": {"test content\nwith newlines", "test content\rwith newlines"},
+		"CRLF preserves blank lines":         {"one\r\ntwo\r\n\r\nthree", "one\rtwo\r\rthree"},
 		"an empty board":                     {"", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

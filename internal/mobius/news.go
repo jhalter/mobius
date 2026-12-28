@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 )
 
@@ -43,11 +42,7 @@ func (f *FlatNews) Reload() error {
 		return err
 	}
 
-	// Swap line breaks
-	agreement := strings.ReplaceAll(string(data), "\n", "\r")
-	agreement = strings.ReplaceAll(agreement, "\r\n", "\r")
-
-	f.data = []byte(agreement)
+	f.data = []byte(swapLineBreaks(string(data), "\r"))
 
 	return nil
 }
