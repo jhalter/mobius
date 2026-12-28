@@ -696,3 +696,66 @@ func TestThreadedNewsYAML_LoadsAnEmptyArticle(t *testing.T) {
 	assert.Nil(t, tn.GetArticle([]string{"General"}, 1))
 	require.NotNil(t, tn.GetArticle([]string{"General"}, 2))
 }
+
+// An article numbered 0, which only a file edited by hand holds, is kept under the next number
+// of its category. As number 0 it was its own parent, and listing the category never ended.
+func TestThreadedNewsYAML_LoadsAnArticleNumberedZero(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ThreadedNews.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`Categories:
+  General:
+    Type: [0, 3]
+    Name: General
+    Articles:
+      0:
+        Title: Zero
+      1:
+        Title: One
+      2:
+        Title: Reply to one
+        ParentArt: [0, 0, 0, 1]
+  Bundle:
+    Type: [0, 2]
+    Name: Bundle
+    SubCats:
+      Only:
+        Type: [0, 3]
+        Name: Only
+        LastArticleID: 7
+        Articles:
+          0:
+            Title: Alone
+`), 0o644))
+
+	tn, err := NewThreadedNewsYAML(path)
+	require.NoError(t, err)
+
+	titles := func(newsPath ...string) (titles []string) {
+		list, err := tn.ListArticles(newsPath)
+		require.NoError(t, err)
+		for _, art := range list.Articles {
+			require.NotZero(t, art.ID)
+			titles = append(titles, art.Title)
+		}
+		return titles
+	}
+	assert.Equal(t, []string{"One", "Reply to one", "Zero"}, titles("General"))
+	assert.Nil(t, tn.GetArticle([]string{"General"}, 0))
+	require.NotNil(t, tn.GetArticle([]string{"General"}, 3))
+	assert.Equal(t, "Zero", tn.GetArticle([]string{"General"}, 3).Title)
+	// A number that the category has given is not given again.
+	assert.Equal(t, []string{"Alone"}, titles("Bundle", "Only"))
+	require.NotNil(t, tn.GetArticle([]string{"Bundle", "Only"}, 8))
+
+	// The next post takes the number after it, and the file written holds no article 0.
+	require.NoError(t, tn.PostArticle([]string{"General"}, 3, NewsArticle{Title: "Reply to zero"}))
+	assert.Equal(t, []string{"One", "Reply to one", "Zero", "Reply to zero"}, titles("General"))
+	require.NoError(t, tn.DeleteArticle([]string{"General"}, 3, true))
+	assert.Equal(t, []string{"One", "Reply to one"}, titles("General"))
+
+	tn, err = NewThreadedNewsYAML(path)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"One", "Reply to one"}, titles("General"))
+	assert.Equal(t, []string{"Alone"}, titles("Bundle", "Only"))
+	assert.NotContains(t, tn.ThreadedNews.Categories["General"].Articles, uint32(0))
+	assert.EqualValues(t, 4, tn.ThreadedNews.Categories["General"].LastArticleID)
+}

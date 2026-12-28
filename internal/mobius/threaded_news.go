@@ -418,9 +418,20 @@ func linkArticles(articles map[uint32]*NewsArticle) {
 // linkGroupings links the articles of every category in groupings as they are loaded, bundles
 // included.
 func linkGroupings(groupings map[string]NewsGrouping) {
-	for _, g := range groupings {
+	for name, g := range groupings {
 		// An article the file leaves empty is none.
 		maps.DeleteFunc(g.Articles, func(_ uint32, article *NewsArticle) bool { return article == nil })
+		// Articles are numbered from 1: in an article's links 0 stands for none, so an article
+		// numbered 0 would be its own parent, and listing its replies would never end. No
+		// version has given an article that number, but a file edited by hand may. Such an
+		// article is kept under the category's next number.
+		if article, ok := g.Articles[0]; ok {
+			delete(g.Articles, 0)
+			if id, err := g.nextArticleID(); err == nil {
+				g.Articles[id] = article
+				groupings[name] = g // keeps the number as given
+			}
+		}
 		if len(g.Articles) > 0 {
 			linkArticles(g.Articles)
 		}
