@@ -21,8 +21,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Behaviour measured on Hotline Server 1.9.1 and 1.2.3 on 2026-12-26 with hlcheck
-// (github.com/jhalter/hotline-compatability-check). Each test names the suite and step.
+// Behaviour measured on Hotline Server 1.9.1 and 1.2.3 on 2026-12-26. Each test names the area
+// and what was measured.
 
 // login › login-admin-in-capitals: ADMIN logs in to admin.
 func TestE2E_LoginInAnyCase(t *testing.T) {
