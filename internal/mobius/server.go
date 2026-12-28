@@ -1303,7 +1303,11 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		defer func() {
 			s.Stats.Decrement(StatUploadsInProgress)
 		}()
-		defer s.uploads.begin(fullPath)()
+		end, ok := s.uploads.begin(fullPath)
+		if !ok {
+			return fmt.Errorf("file upload: %w: %s", errUploadRunning, fullPath)
+		}
+		defer end()
 
 		err = UploadHandler(rwc, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
@@ -1326,7 +1330,11 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		defer func() {
 			s.Stats.Decrement(StatUploadsInProgress)
 		}()
-		defer s.uploads.begin(fullPath)()
+		end, ok := s.uploads.begin(fullPath)
+		if !ok {
+			return fmt.Errorf("folder upload: %w: %s", errUploadRunning, fullPath)
+		}
+		defer end()
 
 		var transferSizeValue uint32
 		switch len(fileTransfer.TransferSize) {

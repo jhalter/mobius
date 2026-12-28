@@ -119,6 +119,33 @@ func TestE2E_SecondUploadOfTheSameFile(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(s.cfgDir, "Files", "twice.txt"))
 }
 
+// Two uploads of one new file can both connect before either has sent anything, when the partial
+// file's size tells neither of the other. The second is turned away while the first runs.
+func TestE2E_UploadOfAFileThatIsBeingUploaded(t *testing.T) {
+	t.Parallel() // uploads wait for the server to keep the file
+	s := startE2EServer(t)
+	c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
+	payload := buildUploadFFO("both.txt", []byte("0123456789"))
+	ref := refNum(t, requestUpload(c, "both.txt", len(payload)))
+
+	// As a first upload that has connected and sent nothing yet.
+	end, ok := s.srv.uploads.begin(filepath.Join(s.cfgDir, "Files", "both.txt"))
+	require.True(t, ok)
+
+	// The server closes the connection, so sending the payload may fail; only the file matters.
+	conn := dialTransfer(t, s.xferAddr, ref, len(payload))
+	_, _ = conn.Write(payload)
+	_, _ = conn.Read(make([]byte, 1))
+	assert.NoFileExists(t, filepath.Join(s.cfgDir, "Files", "both.txt"+IncompleteFileSuffix))
+	assert.NoFileExists(t, filepath.Join(s.cfgDir, "Files", "both.txt"))
+
+	// Once the first is done the file can be uploaded.
+	end()
+	ref = refNum(t, requestUpload(c, "both.txt", len(payload)))
+	uploadOverTransferPort(t, s.xferAddr, ref, payload)
+	assert.Equal(t, "0123456789", string(readUploadedFile(t, s, "both.txt")))
+}
+
 func TestE2E_MissingFiles(t *testing.T) {
 	s := startE2EServer(t)
 	c := connectE2E(t, s.addr, e2eAdminLogin, e2eAdminPass)
@@ -617,14 +644,14 @@ func TestUnfinishedUploadCanBeRenamedAndMoved(t *testing.T) {
 
 		// Not while it is arriving, whether alone or in a folder.
 		for _, uploading := range []string{filepath.Join(root, "part.jpg"), root} {
-			end := cc.Server.uploads.begin(uploading)
+			end, _ := cc.Server.uploads.begin(uploading)
 			assert.Equal(t, macText(ErrMsgStillUploadingTemplate, "part.jpg"),
 				string(setInfo(cc, "part.jpg", rename).Field(hotline.FieldError).Data))
 			end()
 		}
 
 		require.Zero(t, setInfo(cc, "part.jpg", rename, hotline.NewField(hotline.FieldFileComment, []byte("hi"))).ErrorCode)
-		end := cc.Server.uploads.begin(filepath.Join(root, "new.jpg"))
+		end, _ := cc.Server.uploads.begin(filepath.Join(root, "new.jpg"))
 		require.NotZero(t, HandleMoveFile(cc, &move)[0].ErrorCode)
 		end()
 		require.Zero(t, HandleMoveFile(cc, &move)[0].ErrorCode)
