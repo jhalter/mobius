@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jhalter/hotline"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -115,6 +116,43 @@ func TestRedisPresenceTracker_OnlinePreNicknameEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, users, 1)
 	assert.Equal(t, OnlineUser{Login: "alice", Nickname: "", IP: "192.168.1.1"}, users[0])
+}
+
+func TestRedisPresenceTracker_AgreedWithoutName(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		anyName   bool
+		loginName string
+		want      string
+	}{
+		{"blank nickname", true, "", "***"},
+		{"account name", false, "", "Alice"},
+		{"name supplied at login", true, "Al", "Al"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracker, _ := newTestPresenceTracker(t)
+			cc := &ClientConn{
+				Server:            newPresenceTestServer(tracker),
+				Account:           &Account{Login: "alice", Name: "Alice"},
+				UserName:          []byte(tc.loginName),
+				RemoteAddr:        "192.0.2.1:1234",
+				Logger:            NewTestLogger(),
+				awaitingAgreement: true,
+			}
+			if tc.anyName {
+				cc.Account.Access.Set(hotline.AccessAnyName)
+			}
+			tracker.UserConnected("alice", cc.IP())
+			req := NewTransaction(hotline.TranAgreed, 0)
+			HandleTranAgreed(cc, &req)
+
+			assert.True(t, cc.isPresent())
+			assert.Equal(t, tc.want, string(cc.GetUserName()))
+			users, err := tracker.Online(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []OnlineUser{{Login: "alice", Nickname: tc.want, IP: cc.IP()}}, users)
+		})
+	}
 }
 
 func TestRedisPresenceTracker_Clear(t *testing.T) {

@@ -1056,6 +1056,33 @@ func newPresenceTestServer(presence PresenceTracker) *Server {
 	}
 }
 
+func TestHandleTranAgreed_AccountChangedDuringBanCheck(t *testing.T) {
+	srv := newLoginTestServer(nil)
+	presence := &stubPresence{}
+	srv.Presence = presence
+	cc := srv.NewClientConn(nopReadWriteCloser{}, "192.0.2.1:1234")
+	cc.Logger = srv.Logger
+	cc.Account = &Account{Login: "guest", Name: "Guest"}
+	cc.Account.Access.Set(hotline.AccessAnyName)
+	cc.awaitingAgreement = true
+	srv.ClientMgr.Add(cc)
+
+	// Revoke the right to choose a name while the first lookup is in progress.
+	bans := &MockBanMgr{}
+	srv.BanList = bans
+	bans.On("IsNicknameBanned", "***").Run(func(mock.Arguments) {
+		updateAccountSessions(cc, "guest", Account{Login: "guest", Name: "Guest"})
+	}).Return(false).Once()
+	bans.On("IsNicknameBanned", "Guest").Return(false).Once()
+
+	req := NewTransaction(hotline.TranAgreed, 0)
+	HandleTranAgreed(cc, &req)
+	bans.AssertExpectations(t)
+	assert.True(t, cc.isPresent())
+	assert.Equal(t, "Guest", string(cc.GetUserName()))
+	assert.Equal(t, []string{"guest:Guest"}, presence.renamed)
+}
+
 func TestHandleTranAgreed_NotifiesPresenceTracker(t *testing.T) {
 	presence := &fakePresenceTracker{}
 	var logs bytes.Buffer

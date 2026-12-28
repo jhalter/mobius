@@ -332,6 +332,27 @@ func TestServer_handleNewConnection_refusedClientHangsUp(t *testing.T) {
 	})
 }
 
+func TestServer_handleNewConnection_bannedAgreementFallback(t *testing.T) {
+	account := accountWithPassword(t, "guest", "")
+	account.Name = "Banned"
+	srv := newLoginTestServer(map[string]*Account{"guest": account})
+	srv.handlers = map[hotline.TranType]HandlerFunc{hotline.TranAgreed: HandleTranAgreed}
+	ban := &stubBanMgr{bannedNicknames: map[string]bool{"Banned": true}}
+	srv.BanList = ban
+	presence := &stubPresence{}
+	srv.Presence = presence
+
+	conn := &scriptedConn{in: loginInput(t, "guest", "")}
+	conn.in.Write(serializeTransaction(t, NewTransaction(hotline.TranAgreed, 0)))
+	require.NoError(t, srv.handleNewConnection(t.Context(), conn, "192.0.2.1:1234"))
+	srv.connWG.Wait()
+
+	assert.Equal(t, []string{"192.0.2.1"}, ban.added)
+	assert.Contains(t, string(conn.written()), ErrMsgPermanentBan)
+	assert.Empty(t, presence.renamed)
+	assert.Equal(t, []string{"guest:Banned"}, presence.disconnected)
+}
+
 func TestServer_handleNewConnection_legacyNicknameBan(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

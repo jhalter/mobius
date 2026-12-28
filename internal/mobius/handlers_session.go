@@ -124,38 +124,11 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgUnknownTransaction)
 	}
 
-	sentName := t.Field(hotline.FieldUserName).Data
-	if sentName != nil {
+	if sentName := t.Field(hotline.FieldUserName).Data; sentName != nil {
 		cc.askName(sentName)
-		if cc.Authorize(hotline.AccessAnyName) {
-			cc.SetUserName(nickname(sentName))
-		} else {
-			cc.SetUserName(nickname([]byte(cc.GetAccount().Name)))
-		}
-	}
-
-	login := cc.GetAccount().Login
-	ip := cc.IP()
-
-	if cc.Server.Presence != nil {
-		cc.Server.Presence.UserRenamed(login, "", string(cc.GetUserName()), ip)
-	}
-
-	// Ban check for nickname
-	if cc.nicknameBanned(sentName) {
-		if cc.Server.Presence != nil {
-			cc.Server.Presence.UserDisconnected(login, string(cc.GetUserName()), ip)
-		}
-		if err := cc.Server.BanList.Add(ip, nil); err != nil {
-			cc.Logger.Error("Failed to ban IP for banned nickname", "err", err)
-		}
-		cc.dismissBanned()
-		return res // Nobody is left to reply to.
 	}
 
 	cc.SetIcon(t.Field(hotline.FieldUserIconID).Data)
-
-	cc.Logger.Info("Agreement accepted", "name", string(cc.GetUserName()))
 
 	// the options field is only passed by the client versions > 1.2.3.
 	opts := hotline.UserOptions(fieldNumber(t.Field(hotline.FieldOptions).Data))
@@ -169,7 +142,14 @@ func HandleTranAgreed(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// Check auto response
 	cc.SetAutoReply(autoReplyText(opts, t.Field(hotline.FieldAutomaticResponse).Data))
 
-	cc.arrive()
+	if !cc.arrive() {
+		if err := cc.Server.BanList.Add(cc.IP(), nil); err != nil {
+			cc.Logger.Error("Failed to ban IP for banned nickname", "err", err)
+		}
+		cc.dismissBanned()
+		return res
+	}
+	cc.Logger.Info("Agreement accepted", "name", string(cc.GetUserName()))
 
 	// As on the original servers: the reply first, then the access the client was not sent at
 	// login, and then word of the user to everyone else.

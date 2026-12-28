@@ -103,7 +103,9 @@ func updateAccountSessions(cc *ClientConn, previousLogin string, account Account
 		if oldName != string(newName) {
 			c.SetUserName(newName)
 			if cc.Server.Presence != nil {
+				c.presenceMu.Lock()
 				cc.Server.Presence.UserRenamed(previousLogin, oldName, string(newName), c.IP())
+				c.presenceMu.Unlock()
 			}
 		}
 		// And everybody is told of the user only if the access, which the flags follow from, or

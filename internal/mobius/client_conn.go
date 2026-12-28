@@ -77,6 +77,7 @@ type ClientConn struct {
 	Logger *slog.Logger
 
 	mu           sync.RWMutex // guards the mutable session state fields above
+	presenceMu   sync.Mutex   // orders the initial presence update before account-driven renames
 	banner       *BannerImage // selection and source are guarded by mu
 	bannerSource bannerSource
 
@@ -336,9 +337,8 @@ func (cc *ClientConn) SetAccount(account *Account) {
 	cc.Account = account
 }
 
-// GetAccount returns the client's account, or nil before login completes.  Every account field
-// except Access is immutable after login, so callers may read them from the returned struct;
-// Access must be read via Authorize or AccessBytes because SetAccountAccess mutates it.
+// GetAccount returns the client's current account snapshot, or nil before login
+// completes. Callers must not modify it.
 func (cc *ClientConn) GetAccount() *Account {
 	cc.mu.RLock()
 	defer cc.mu.RUnlock()
@@ -351,7 +351,9 @@ func (cc *ClientConn) SetAccountAccess(access hotline.AccessBitmap) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 
-	cc.Account.Access = access
+	updated := *cc.Account
+	updated.Access = access
+	cc.Account = &updated
 }
 
 // AccessBytes returns a copy of the account's access bitmap, suitable for use as a transaction
@@ -369,21 +371,37 @@ func (cc *ClientConn) AccessBytes() []byte {
 
 func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == other.ID }
 
-// arrive makes the user present and able to receive broadcasts. A client that gives a name
-// and an icon when it logs in, as 1.2.3 does, is present at once. Others are once they send 121
-// Agreed. The server hangs up on one that asks for anything else first. Someone who has given
-// no name by then is given one.
-func (cc *ClientConn) arrive() {
-	cc.mu.Lock()
-	defer cc.mu.Unlock()
-
-	cc.awaitingAgreement = false
-	if len(cc.UserName) == 0 {
-		var name []byte
-		if cc.Account != nil && !cc.Account.Access.IsSet(hotline.AccessAnyName) {
-			name = []byte(cc.Account.Name)
+// arrive checks the name requested at Agreed or login. A banned user stays hidden.
+func (cc *ClientConn) arrive() bool {
+	asked := cc.nameAskedFor()
+	if asked == nil {
+		asked = cc.GetUserName()
+	}
+	cc.presenceMu.Lock()
+	defer cc.presenceMu.Unlock()
+	for {
+		account := cc.GetAccount()
+		name := asked
+		if !account.Access.IsSet(hotline.AccessAnyName) {
+			name = []byte(account.Name)
 		}
-		cc.UserName = nickname(name)
+		name = nickname(name)
+		cc.SetUserName(name)
+		banned := cc.nicknameBanned(asked)
+
+		// Account edits skip users awaiting agreement. If one landed during the
+		// ban lookup, retry before making the user visible or enforcing the ban.
+		cc.mu.Lock()
+		if cc.Account != account {
+			cc.mu.Unlock()
+			continue
+		}
+		cc.awaitingAgreement = banned
+		cc.mu.Unlock()
+		if !banned && cc.Server.Presence != nil {
+			cc.Server.Presence.UserRenamed(account.Login, "", string(name), cc.IP())
+		}
+		return !banned
 	}
 }
 
