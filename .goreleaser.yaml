@@ -21,18 +21,6 @@ builds:
     ignore:
       - goos: windows
         goarch: arm
-#  - id: "mobius-hotline-client"
-#    main: ./cmd/mobius-hotline-client
-#    binary: mobius-hotline-client
-#    env:
-#      - CGO_ENABLED=0
-#    goarch:
-#      - amd64
-#      - arm64
-#    goos:
-#      - linux
-#      - windows
-#      - darwin
 
 archives:
   - id: "mobius-hotline-server"
@@ -49,20 +37,6 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
-#  - id: "mobius-hotline-client"
-#    formats: [tar.gz]
-#    # this name template makes the OS and Arch compatible with the results of `uname`.
-#    name_template: >-
-#      {{ .ProjectName }}_client_
-#      {{- title .Os }}_
-#      {{- if eq .Arch "amd64" }}x86_64
-#      {{- else if eq .Arch "386" }}i386
-#      {{- else }}{{ .Arch }}{{ end }}
-#      {{- if .Arm }}v{{ .Arm }}{{ end }}
-#    # use zip for windows archives
-#    format_overrides:
-#      - goos: windows
-#        formats: [zip]
 
 changelog:
   sort: asc

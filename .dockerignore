@@ -1,0 +1,15 @@
+# Only untracked files belong here: the build runs `git describe --dirty` for the version, so
+# .git stays and leaving out a tracked file would mark the build dirty.
+.worktrees
+.claude
+.idea
+dist
+**/.DS_Store
+*.exe
+*.test
+*.out
+coverage.html
+*log
+
+# The bind mounted config directory
+config

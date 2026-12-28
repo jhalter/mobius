@@ -12,14 +12,9 @@
 *.out
 coverage.html
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
-#
-server/config/files/*
 .idea/*
 
 **/.DS_Store
-build
 
 dist/*
 

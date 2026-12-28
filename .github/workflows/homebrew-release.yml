@@ -34,4 +34,4 @@ jobs:
             -f content="$(base64 -w 0 server.rb)" \
             -f sha="$CURRENT_SERVER_SHA"
           
-          echo "Successfully updated both Homebrew formulas to $TAG"
+          echo "Successfully updated the Homebrew formula to $TAG"
