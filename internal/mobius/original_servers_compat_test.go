@@ -95,6 +95,24 @@ func TestE2E_SentDownloadIsListedUntilItsConnectionCloses(t *testing.T) {
 	}, time.Second, 20*time.Millisecond, "well before the three seconds the server waits for a client to close")
 }
 
+// A file whose upload has not finished is renamed where only the case changes too.
+func TestRenameOfAPartialFileThatOnlyChangesCase(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "part.bin"+IncompleteFileSuffix), []byte("half"), 0o644))
+	cc := newRenameTestClient(t, root, "macintosh")
+
+	req := NewTransaction(hotline.TranSetFileInfo, cc.ID,
+		hotline.NewField(hotline.FieldFileName, []byte("part.bin")),
+		hotline.NewField(hotline.FieldFileNewName, []byte("Part.bin")))
+	replies := HandleSetFileInfo(cc, &req)
+	require.Len(t, replies, 1)
+	assert.Zero(t, replies[0].ErrorCode, string(replies[0].Field(hotline.FieldError).Data))
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "Part.bin"+IncompleteFileSuffix, entries[0].Name())
+}
+
 // filerights › rename with only the case changed: 1.9.1 renames "Read Me 2" to "READ ME 2".
 // On a filesystem that ignores case Mobius found the new name taken, by the item itself.
 func TestRenameThatOnlyChangesCase(t *testing.T) {

@@ -480,12 +480,16 @@ func sameItem(store FileStore, a, b string) bool {
 	if path.Dir(a) != path.Dir(b) || !strings.EqualFold(path.Base(a), path.Base(b)) {
 		return false
 	}
-	infoA, err := store.Stat(a)
-	if err != nil {
-		return false
+	// A file whose upload has not finished is there under its partial name only.
+	for _, suffix := range []string{"", IncompleteFileSuffix} {
+		infoA, err := store.Stat(a + suffix)
+		if err != nil {
+			continue
+		}
+		infoB, err := store.Stat(b + suffix)
+		return err == nil && os.SameFile(infoA, infoB)
 	}
-	infoB, err := store.Stat(b)
-	return err == nil && os.SameFile(infoA, infoB)
+	return false
 }
 
 // HandleNewFolder creates a new folder on the server.
