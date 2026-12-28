@@ -47,7 +47,7 @@ func (c *scriptedConn) written() []byte {
 func serializeTransaction(t *testing.T, tran Transaction) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	_, err := writeBinary(&buf, tran)
+	err := writeBinary(&buf, tran)
 	require.NoError(t, err)
 	return buf.Bytes()
 }

@@ -77,8 +77,8 @@ func newAliasSwap(t *testing.T) *aliasSwap {
 	a.store.afterResolve = func() {
 		go func() {
 			defer close(a.done)
-			a.move(t, "Pub", "Inbox", "Tmp")
-			a.move(t, "Aliases", "Inbox", "Pub")
+			a.move("Pub", "Inbox", "Tmp")
+			a.move("Aliases", "Inbox", "Pub")
 		}()
 		select {
 		case <-a.done:
@@ -88,7 +88,7 @@ func newAliasSwap(t *testing.T) *aliasSwap {
 	return a
 }
 
-func (a *aliasSwap) move(t *testing.T, from, name, to string) {
+func (a *aliasSwap) move(from, name, to string) {
 	tr := NewTransaction(hotline.TranMoveFile, a.cc.ID,
 		hotline.NewField(hotline.FieldFilePath, encodeFilePath(from)),
 		hotline.NewField(hotline.FieldFileName, []byte(name)),
@@ -158,7 +158,7 @@ func TestDropBoxReadsExcludeAliasSwaps(t *testing.T) {
 // Drop Box.
 func TestDropBoxChangesExcludeAliasSwaps(t *testing.T) {
 	a := newAliasSwap(t)
-	a.move(t, "Pub/Inbox", "secret.txt", "Tmp")
+	a.move("Pub/Inbox", "secret.txt", "Tmp")
 
 	a.swapped(t)
 	data, err := os.ReadFile(filepath.Join(a.root, "Drop Box", "secret.txt"))

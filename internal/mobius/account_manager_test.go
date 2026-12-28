@@ -10,12 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// copyTestFiles copies test config files to a temporary directory
-func copyTestFiles(t *testing.T, srcDir, dstDir string) {
+// copyTestFiles copies the test accounts to dstDir.
+func copyTestFiles(t *testing.T, dstDir string) {
 	files := []string{"admin.yaml", "guest.yaml", "user-with-old-access-format.yaml"}
 
 	for _, file := range files {
-		srcPath := path.Join(srcDir, file)
+		srcPath := path.Join("test/config/Users", file)
 		dstPath := path.Join(dstDir, file)
 
 		data, err := os.ReadFile(srcPath)
@@ -30,7 +30,7 @@ func TestNewYAMLAccountManager(t *testing.T) {
 	t.Run("loads accounts from a directory", func(t *testing.T) {
 		// Create temporary directory and copy test files
 		tempDir := t.TempDir()
-		copyTestFiles(t, "test/config/Users", tempDir)
+		copyTestFiles(t, tempDir)
 
 		// Use temp directory instead of original test directory
 		got, err := NewYAMLAccountManager(tempDir)
@@ -70,7 +70,7 @@ func TestNewYAMLAccountManager(t *testing.T) {
 
 func TestYAMLAccountManager_PreservesRelativeFileRoot(t *testing.T) {
 	tempDir := t.TempDir()
-	copyTestFiles(t, "test/config/Users", tempDir)
+	copyTestFiles(t, tempDir)
 
 	accountMgr, err := NewYAMLAccountManager(tempDir)
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestYAMLAccountManager_Delete(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				// Create temporary directory and copy test files
 				tempDir := t.TempDir()
-				copyTestFiles(t, "test/config/Users", tempDir)
+				copyTestFiles(t, tempDir)
 
 				accountMgr, err := NewYAMLAccountManager(tempDir)
 				require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestYAMLAccountManager_Delete(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				// Create temporary directory and copy test files
 				tempDir := t.TempDir()
-				copyTestFiles(t, "test/config/Users", tempDir)
+				copyTestFiles(t, tempDir)
 
 				accountMgr, err := NewYAMLAccountManager(tempDir)
 				require.NoError(t, err)
@@ -207,7 +207,7 @@ func TestYAMLAccountManager_Create(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				tempDir := t.TempDir()
-				copyTestFiles(t, "test/config/Users", tempDir)
+				copyTestFiles(t, tempDir)
 
 				accountMgr, err := NewYAMLAccountManager(tempDir)
 				require.NoError(t, err)
@@ -256,7 +256,7 @@ func TestYAMLAccountManager_Create(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				tempDir := t.TempDir()
-				copyTestFiles(t, "test/config/Users", tempDir)
+				copyTestFiles(t, tempDir)
 
 				accountMgr, err := NewYAMLAccountManager(tempDir)
 				require.NoError(t, err)
@@ -306,7 +306,7 @@ func TestYAMLAccountManager_Update(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				tempDir := t.TempDir()
-				copyTestFiles(t, "test/config/Users", tempDir)
+				copyTestFiles(t, tempDir)
 
 				accountMgr, err := NewYAMLAccountManager(tempDir)
 				require.NoError(t, err)
@@ -374,7 +374,7 @@ func TestYAMLAccountManager_Get(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tempDir := t.TempDir()
-			copyTestFiles(t, "test/config/Users", tempDir)
+			copyTestFiles(t, tempDir)
 
 			accountMgr, err := NewYAMLAccountManager(tempDir)
 			require.NoError(t, err)
@@ -400,7 +400,7 @@ func TestYAMLAccountManager_List(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tempDir := t.TempDir()
-			copyTestFiles(t, "test/config/Users", tempDir)
+			copyTestFiles(t, tempDir)
 
 			accountMgr, err := NewYAMLAccountManager(tempDir)
 			require.NoError(t, err)

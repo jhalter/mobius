@@ -331,14 +331,14 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 			if dataSize, err = f.dataLeft(fileInfo.Size()); err != nil {
 				return nil, err
 			}
-			ft, _ = fileTypeFromInfo(fileInfo)
+			ft = fileTypeFromInfo(fileInfo)
 		}
 	} else {
 		mTime = hotline.NewFileTime(fileInfo.ModTime())
 		if dataSize, err = f.dataLeft(fileInfo.Size()); err != nil {
 			return nil, err
 		}
-		ft, _ = fileTypeFromInfo(fileInfo)
+		ft = fileTypeFromInfo(fileInfo)
 	}
 
 	// Hotline Server 1.9.1 includes the MACR header even on resume and even if it is empty.

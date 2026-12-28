@@ -163,7 +163,7 @@ func TestE2E_AccountMaintenanceCannotEscalate(t *testing.T) {
 
 func TestYAMLAccountManager_RenameSafety(t *testing.T) {
 	dir := t.TempDir()
-	copyTestFiles(t, "test/config/Users", dir)
+	copyTestFiles(t, dir)
 	am, err := NewYAMLAccountManager(dir)
 	require.NoError(t, err)
 

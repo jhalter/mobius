@@ -17,7 +17,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType, err error) {
+func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType) {
 	if info.IsDir() {
 		ft.CreatorCode = "n/a "
 		ft.TypeCode = "fldr"
@@ -25,7 +25,7 @@ func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType, err error) {
 		ft = hotline.FileTypeFromFilename(info.Name())
 	}
 
-	return ft, nil
+	return ft
 }
 
 func GetFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
@@ -156,7 +156,7 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 				return nil, fmt.Errorf("NewFile: %w", err)
 			}
 			if err != nil {
-				ft, _ := fileTypeFromInfo(fileInfo)
+				ft := fileTypeFromInfo(fileInfo)
 				fnwi.Size, fnwi.Type, fnwi.Creator = uint32(fileInfo.Size()), ft.TypeCode, ft.CreatorCode
 			} else {
 				fnwi.Size = hlFile.TotalSize()

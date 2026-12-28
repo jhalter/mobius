@@ -852,7 +852,7 @@ func (s *Server) NewClientConn(conn io.ReadWriteCloser, remoteAddr string) *Clie
 // in.
 func (s *Server) refuseLogin(rwc io.ReadWriter, login *Transaction, message string) error {
 	var c ClientConn
-	if _, err := writeBinary(rwc, c.NewErrReply(login, message)[0]); err != nil {
+	if err := writeBinary(rwc, c.NewErrReply(login, message)[0]); err != nil {
 		return err
 	}
 	setReadTimeout(rwc, s.loginTimeoutOrDefault())

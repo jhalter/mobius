@@ -6,15 +6,14 @@ import (
 	"io"
 )
 
-// writeBinary encodes m and writes it to w, returning the bytes written. Its results match
-// io.Copy's, which it replaces for protocol values.
-func writeBinary(w io.Writer, m encoding.BinaryMarshaler) (int64, error) {
+// writeBinary encodes m and writes it to w.
+func writeBinary(w io.Writer, m encoding.BinaryMarshaler) error {
 	b, err := m.MarshalBinary()
 	if err != nil {
-		return 0, err
+		return err
 	}
-	n, err := w.Write(b)
-	return int64(n), err
+	_, err = w.Write(b)
+	return err
 }
 
 // beNum returns v as the original servers write a number in a field: in two bytes when it fits

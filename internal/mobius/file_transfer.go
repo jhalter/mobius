@@ -491,7 +491,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	// If file transfer options are included, that means this is a "quick preview" request.  In this case skip sending
 	// the flat file info and proceed directly to sending the file data.
 	if fileTransfer.Options == nil {
-		if _, err = writeBinary(w, hlFile.Ffo); err != nil {
+		if err = writeBinary(w, hlFile.Ffo); err != nil {
 			return fmt.Errorf("send flat file object: %v", err)
 		}
 	}
@@ -525,7 +525,7 @@ func sendFork(w io.Writer, r io.Reader, offset int64, size uint32, counter io.Wr
 // as many bytes of the resource fork as it announces.
 func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
 	header := hlFile.Ffo.ResourceHeader
-	if _, err := writeBinary(w, header); err != nil {
+	if err := writeBinary(w, header); err != nil {
 		return fmt.Errorf("send resource fork header: %w", err)
 	}
 	if header.DataSize == 0 {
@@ -707,7 +707,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		for _, name := range strings.Split(filepath.ToSlash(subPath), "/") {
 			fileHeader.Path = append(fileHeader.Path, encodeNameLossy(fileTransfer.textEncoder(), name))
 		}
-		if _, err := writeBinary(rwc, fileHeader); err != nil {
+		if err := writeBinary(rwc, fileHeader); err != nil {
 			return fmt.Errorf("error sending file header: %w", err)
 		}
 
@@ -766,7 +766,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		}
 
 		// Send ffo bytes to client
-		_, err = writeBinary(rwc, hlFile.Ffo)
+		err = writeBinary(rwc, hlFile.Ffo)
 		if err != nil {
 			return fmt.Errorf("error sending flat file object: %w", err)
 		}

@@ -47,9 +47,9 @@ func testNewsFeedConfig(url string, path ...string) NewsFeedConfig {
 	return NewsFeedConfig{CategoryPath: path, URL: url}
 }
 
-func addTestNewsCategory(t *testing.T, base *ThreadedNewsYAML, path []string, name string) {
+func addTestNewsCategory(t *testing.T, base *ThreadedNewsYAML, name string) {
 	t.Helper()
-	require.NoError(t, base.CreateGrouping(path, name, newsCategory))
+	require.NoError(t, base.CreateGrouping(nil, name, newsCategory))
 }
 
 func newTestFeedNewsManager(
@@ -83,7 +83,7 @@ func feedState(t *testing.T, base *ThreadedNewsYAML, path ...string) *NewsFeedCa
 
 func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Afterglow Releases")
+	addTestNewsCategory(t, base, "Afterglow Releases")
 	requests := 0
 	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Afterglow Releases"), roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		requests++
@@ -145,7 +145,7 @@ func TestFeedNewsManager_ImportsAfterglowAsOrdinaryNews(t *testing.T) {
 
 func TestFeedNewsManager_AutoDetectsAtomAndIgnoresUpdates(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Mobius Releases")
+	addTestNewsCategory(t, base, "Mobius Releases")
 	var requests int
 	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Mobius Releases"), roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		requests++
@@ -175,7 +175,7 @@ func TestFeedNewsManager_AutoDetectsAtomAndIgnoresUpdates(t *testing.T) {
 
 func TestFeedNewsManager_RestartUsesConditionalGETWithoutDuplicates(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	config := testNewsFeedConfig(testFeedURL, "Releases")
 	manager := newTestFeedNewsManager(t, base, config, roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return testFeedResponse(http.StatusOK, rssFixture("One", "one", "Sat, 22 Aug 2026 18:09:55 -0700"), map[string]string{
@@ -205,7 +205,7 @@ func TestFeedNewsManager_RestartUsesConditionalGETWithoutDuplicates(t *testing.T
 
 func TestFeedNewsManager_SourceURLChangesKeepSeenHistory(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	path := []string{"Releases"}
 	urlA := "https://example.com/a.xml"
 	urlB := "https://example.com/b.xml"
@@ -230,7 +230,7 @@ func TestFeedNewsManager_SourceURLChangesKeepSeenHistory(t *testing.T) {
 
 func TestFeedNewsManager_FailuresServeLocalAndEachLoadRetries(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	var requests atomic.Int32
 	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(*http.Request) (*http.Response, error) {
 		if requests.Add(1) == 1 {
@@ -250,7 +250,7 @@ func TestFeedNewsManager_FailuresServeLocalAndEachLoadRetries(t *testing.T) {
 
 func TestFeedNewsManager_CoalescesConcurrentLoads(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	var requests atomic.Int32
 	requestStarted := make(chan struct{})
 	releaseRequest := make(chan struct{})
@@ -289,7 +289,7 @@ func TestFeedNewsManager_CoalescesConcurrentLoads(t *testing.T) {
 func TestFeedNewsManager_SkipsEntriesWithoutIdentityAndRejectsJSON(t *testing.T) {
 	t.Run("missing identity", func(t *testing.T) {
 		base := newTestThreadedNews(t)
-		addTestNewsCategory(t, base, nil, "Releases")
+		addTestNewsCategory(t, base, "Releases")
 		fixture := `<?xml version="1.0"?><rss version="2.0"><channel><title>Releases</title><item><title>No identity</title><description>Notes</description></item></channel></rss>`
 		manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return testFeedResponse(http.StatusOK, fixture, map[string]string{"ETag": `"empty"`}), nil
@@ -302,7 +302,7 @@ func TestFeedNewsManager_SkipsEntriesWithoutIdentityAndRejectsJSON(t *testing.T)
 
 	t.Run("JSON", func(t *testing.T) {
 		base := newTestThreadedNews(t)
-		addTestNewsCategory(t, base, nil, "Releases")
+		addTestNewsCategory(t, base, "Releases")
 		manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return testFeedResponse(http.StatusOK, `{"version":"https://jsonfeed.org/version/1.1","items":[]}`, nil), nil
 		}), "utf8")
@@ -315,7 +315,7 @@ func TestFeedNewsManager_SkipsEntriesWithoutIdentityAndRejectsJSON(t *testing.T)
 
 func TestFeedNewsManager_EncodingIsAppliedOnceAtImport(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	title := "Café — Snowman ☃"
 	fixture := rssFixture(title, "unicode", "Sat, 22 Aug 2026 18:09:55 -0700")
 	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -349,7 +349,7 @@ func TestFeedNewsManager_EncodingIsAppliedOnceAtImport(t *testing.T) {
 
 func TestFeedNewsManager_ArticleListLimitPersistsFittingPrefixAndRetries(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	fixture := rssBatchFixture("large", 300, 255)
 	var requests atomic.Int32
 	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -392,7 +392,7 @@ func TestFeedNewsManager_ValidatesExistingOrdinaryTarget(t *testing.T) {
 
 func TestFeedNewsManager_WriteFailureRollsBackImport(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	manager := newTestFeedNewsManager(t, base, testNewsFeedConfig(testFeedURL, "Releases"), roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return testFeedResponse(http.StatusOK, rssFixture("One", "one", "Sat, 22 Aug 2026 18:09:55 -0700"), nil), nil
 	}), "utf8")
@@ -464,7 +464,7 @@ func TestEncodeFeedTextDoesNotSplitUTF8(t *testing.T) {
 
 func TestFeedNewsManager_ReloadDuringFetch(t *testing.T) {
 	base := newTestThreadedNews(t)
-	addTestNewsCategory(t, base, nil, "Releases")
+	addTestNewsCategory(t, base, "Releases")
 	const replacement = "https://example.com/new.xml"
 	started := make(chan struct{})
 	release := make(chan struct{})

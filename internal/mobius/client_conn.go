@@ -367,12 +367,11 @@ func (cc *ClientConn) isSameClient(other *ClientConn) bool { return cc.ID == oth
 // arrive makes the user present and able to receive broadcasts. A client that gives a name
 // and an icon when it logs in, as 1.2.3 does, is present at once. Others are once they send 121
 // Agreed. The server hangs up on one that asks for anything else first. Someone who has given
-// no name by then is given one. It reports whether the user arrived just now.
-func (cc *ClientConn) arrive() (arrived bool) {
+// no name by then is given one.
+func (cc *ClientConn) arrive() {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 
-	arrived = cc.awaitingAgreement
 	cc.awaitingAgreement = false
 	if len(cc.UserName) == 0 {
 		var name []byte
@@ -381,7 +380,6 @@ func (cc *ClientConn) arrive() (arrived bool) {
 		}
 		cc.UserName = nickname(name)
 	}
-	return arrived
 }
 
 // isPresent reports whether the user has arrived: see arrive.

@@ -240,7 +240,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 			cc.Logger.Error("set file info: open info fork writer", "err", err)
 			return failed(err)
 		}
-		_, err = writeBinary(w, commented.Ffo.Info)
+		err = writeBinary(w, commented.Ffo.Info)
 		// Close commits buffered writes and completes object-store uploads before any rename.
 		if err = errors.Join(err, w.Close()); err != nil {
 			cc.Logger.Error("set file info: write info fork", "err", err)
