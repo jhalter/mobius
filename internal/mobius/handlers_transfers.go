@@ -1,7 +1,6 @@
 package mobius
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -271,8 +270,9 @@ func HandleUploadFolder(cc *ClientConn, t *Transaction) (res []Transaction) {
 	}
 
 	// As in Hotline Server 1.9.1, a folder is added to only when the client asks to resume it
-	// (option 1), and can be resumed only if it is there.
-	resume := bytes.Equal(t.Field(hotline.FieldFileTransferOptions).Data, []byte{0, 1})
+	// (option 1), and can be resumed only if it is there. The option is a number of one, two or
+	// four bytes, as it is for a file upload.
+	resume := fieldNumber(t.Field(hotline.FieldFileTransferOptions).Data) == 1
 	existing, statErr := cc.Server.FS.Stat(fullFolderPath)
 	switch {
 	case statErr == nil && !resume:

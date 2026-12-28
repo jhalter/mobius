@@ -77,6 +77,11 @@ func TestUploadFolderResumeOption(t *testing.T) {
 		{"existing folder, option 2", true, []byte{0, 2}, "Cannot accept upload because there is already a folder named \xd2Stuff\xd3. Try choosing a different name."},
 		{"resume existing folder", true, []byte{0, 1}, ""},
 		{"resume missing folder", false, []byte{0, 1}, "Cannot resume upload of the folder \xd2Stuff\xd3 because it does not exist."},
+		{"resume existing folder, one byte", true, []byte{1}, ""},
+		{"resume existing folder, four bytes", true, []byte{0, 0, 0, 1}, ""},
+		{"resume missing folder, four bytes", false, []byte{0, 0, 0, 1}, "Cannot resume upload of the folder \xd2Stuff\xd3 because it does not exist."},
+		{"existing folder, option 2 in four bytes", true, []byte{0, 0, 0, 2}, "Cannot accept upload because there is already a folder named \xd2Stuff\xd3. Try choosing a different name."},
+		{"existing folder, option of three bytes", true, []byte{0, 0, 1}, "Cannot accept upload because there is already a folder named \xd2Stuff\xd3. Try choosing a different name."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := fieldValidationClient(t)
