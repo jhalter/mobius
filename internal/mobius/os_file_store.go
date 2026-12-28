@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,27 +14,29 @@ import (
 	"time"
 )
 
-// ErrOutsideFileRoot reports a path that is in none of the folders that an OSFileStore serves, or
-// an alias that leads out of all of them.
-var ErrOutsideFileRoot = errors.New("path is outside the file root and the linked folders")
+// ErrOutsideFileRoot reports a path that is in none of the folders that an OSFileStore serves,
+// nor in one that an alias in them has led to.
+var ErrOutsideFileRoot = errors.New("path is outside the file root")
 
 // OSFileStore is a FileStore backed by the local filesystem. It serves only the folders that
-// AllowRoot has named: the file roots, and the folders outside them that aliases may lead to.
+// AllowRoot has named, the file roots, and whatever the aliases in them lead to.
 //
-// Every operation runs inside one of those folders through an os.Root, which the operating system
-// holds it to: no path, and no alias swapped in while a request runs, can make the store read or
-// change anything outside them. This does not depend on the names that requests carry having been
-// checked. A store that has been told of no folder serves nothing.
+// Every operation runs inside a folder through an os.Root, which the operating system holds it
+// to: no path that the store is given can make it read or change anything outside the served
+// folders. This does not depend on the names that requests carry having been checked. A store
+// that has been told of no folder serves nothing.
 //
-// An alias may lead from one served folder into another. The store follows such an alias itself,
-// then again acts through the os.Root of the folder that the alias leads into.
+// An alias (symbolic link) on disk is followed wherever it leads, out of the served folders too:
+// what the operator links into the library is part of it. The store follows an alias that leaves
+// a folder itself, then acts through the os.Root of the folder that the alias leads into.
 type OSFileStore struct {
 	mu    sync.RWMutex
 	roots []*servedRoot
 
-	// Logger, if set, is told once of each alias that was refused.
-	Logger  *slog.Logger
-	refused sync.Map // alias targets already logged
+	// linked holds the folders outside the served ones that aliases have led to, as
+	// *servedRoot by real path. A path is looked up here only if it is in no served folder: it
+	// is one that the store resolved from an alias and was then handed back.
+	linked sync.Map
 }
 
 var _ FileStore = (*OSFileStore)(nil)
@@ -49,7 +50,7 @@ func NewOSFileStore(roots ...string) *OSFileStore {
 	return s
 }
 
-// A rootedStore serves only the folders it is told of.
+// A rootedStore serves only the folders it is told of, and what aliases in them lead to.
 type rootedStore interface {
 	AllowRoot(dir string)
 }
@@ -195,7 +196,23 @@ func (s *OSFileStore) locate(op, name string) (*servedRoot, string, error) {
 	if r, rel, ok := s.find(abs); ok {
 		return r, rel, nil
 	}
+	if r, rel, ok := s.findLinked(abs); ok {
+		return r, rel, nil
+	}
 	return nil, "", &fs.PathError{Op: op, Path: name, Err: ErrOutsideFileRoot}
+}
+
+// findLinked returns the innermost folder that an alias has led to which the absolute path name
+// is in, and the path of name inside it.
+func (s *OSFileStore) findLinked(name string) (found *servedRoot, foundRel string, ok bool) {
+	length := -1
+	s.linked.Range(func(dir, r any) bool {
+		if rel, in := relIn(dir.(string), name); in && len(dir.(string)) > length {
+			found, foundRel, length = r.(*servedRoot), rel, len(dir.(string))
+		}
+		return true
+	})
+	return found, foundRel, found != nil
 }
 
 // maxAliasHops is how many aliases one path may lead through.
@@ -206,7 +223,7 @@ const maxAliasHops = 40
 //
 // os.Root follows the aliases that stay inside its folder and refuses the others, absolute ones
 // among them. This follows every alias in the path, so that one may lead into another served
-// folder. An alias that leads anywhere else is refused.
+// folder or out of them all.
 func (s *OSFileStore) follow(op, name string, r *servedRoot, rel string, last bool) (*servedRoot, string, error) {
 	sep := string(filepath.Separator)
 	parts := strings.Split(rel, sep)
@@ -247,16 +264,18 @@ func (s *OSFileStore) follow(op, name string, r *servedRoot, rel string, last bo
 		target = filepath.Clean(target)
 		to, toRel, ok := s.find(target)
 		if !ok {
-			// The alias may reach a served folder by a path that is not the folder's own.
-			if resolved, err := filepath.EvalSymlinks(target); err == nil {
-				to, toRel, ok = s.find(resolved)
-			} else if errors.Is(err, fs.ErrNotExist) {
+			resolved, err := filepath.EvalSymlinks(target)
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil, "", &fs.PathError{Op: op, Path: name, Err: fs.ErrNotExist}
+			} else if err != nil {
+				return nil, "", namedBy(err, name)
 			}
-		}
-		if !ok {
-			s.logRefused(filepath.Join(real, next), target)
-			return nil, "", &fs.PathError{Op: op, Path: name, Err: ErrOutsideFileRoot}
+			// The alias may reach a served folder by a path that is not the folder's own.
+			if to, toRel, ok = s.find(resolved); !ok {
+				if to, toRel, err = s.linkedFolder(resolved); err != nil {
+					return nil, "", namedBy(err, name)
+				}
+			}
 		}
 		r, done = to, "."
 		parts = append(strings.Split(toRel, sep), parts[i+1:]...)
@@ -265,13 +284,21 @@ func (s *OSFileStore) follow(op, name string, r *servedRoot, rel string, last bo
 	return r, done, nil
 }
 
-// logRefused tells the operator, once for each target, of an alias that the store did not follow.
-func (s *OSFileStore) logRefused(alias, target string) {
-	if _, logged := s.refused.LoadOrStore(target, true); logged || s.Logger == nil {
-		return
+// linkedFolder returns the folder to reach target through, and the path of target inside it.
+// target is where an alias leads, outside every served folder, with no alias left in its path. A
+// folder is reached through itself, and a file through the folder that holds it.
+func (s *OSFileStore) linkedFolder(target string) (*servedRoot, string, error) {
+	info, err := os.Stat(target)
+	if err != nil {
+		return nil, "", err
 	}
-	s.Logger.Warn("Not following an alias that leads outside the file root. To allow it, add the folder it leads to, or one that holds that folder, to LinkedFolders in config.yaml.",
-		"alias", alias, "target", target)
+	dir, rel := target, "."
+	if !info.IsDir() {
+		dir, rel = filepath.Dir(target), filepath.Base(target)
+	}
+	// One servedRoot for each folder, so that a move within it is seen as one.
+	r, _ := s.linked.LoadOrStore(dir, &servedRoot{given: dir})
+	return r.(*servedRoot), rel, nil
 }
 
 // settled reports whether an error from an os.Root says what a request needs to know, so that
@@ -452,8 +479,8 @@ func (s *OSFileStore) WriteFile(name string, data []byte, perm fs.FileMode) erro
 	return s.at("open", name, true, func(root *os.Root, rel string) error { return root.WriteFile(rel, data, perm) })
 }
 
-// Rename moves an item within one served folder. A move from one served folder into another, which
-// only an alias between them can ask for, fails as a move between two disks does.
+// Rename moves an item within one folder. A move from one served folder into another, or between
+// the two sides of an alias that leaves its folder, fails as a move between two disks does.
 func (s *OSFileStore) Rename(oldpath string, newpath string) error {
 	from, fromRel, err := s.locate("rename", oldpath)
 	if err != nil {

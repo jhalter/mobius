@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -130,33 +129,6 @@ var aliasesOut = map[string]struct {
 	}, []string{"link", "outside", "secret.txt"}},
 }
 
-// An alias that leads out of the served folders is not followed, to read or to change anything.
-func TestStoreDoesNotFollowAliasesOutOfItsFolders(t *testing.T) {
-	for alias, tc := range aliasesOut {
-		for op, run := range storeOps {
-
-			t.Run(alias+"/"+op, func(t *testing.T) {
-				l := newLibrary(t)
-				tc.make(t, l)
-				name := filepath.Join(append([]string{l.root}, tc.path...)...)
-				if len(tc.path) == 1 && slices.Contains([]string{"readdir", "new file", "mkdir", "readlink", "remove", "removeall", "rename", "symlink"}, op) {
-					t.Skip("acts on the alias itself or beside it, inside the library")
-				}
-				before := snapshot(t, l.outside)
-
-				err := run(NewOSFileStore(l.root), name)
-
-				if len(tc.path) == 1 && op == "walk" {
-					require.NoError(t, err, "a walk visits an alias without following it")
-				} else {
-					assert.ErrorIs(t, err, ErrOutsideFileRoot)
-				}
-				assert.Equal(t, before, snapshot(t, l.outside))
-			})
-		}
-	}
-}
-
 // An alias itself can be read, renamed and removed like any item, wherever it leads.
 func TestAliasesOutOfTheLibraryCanBeManaged(t *testing.T) {
 	l := newLibrary(t)
@@ -175,17 +147,14 @@ func TestAliasesOutOfTheLibraryCanBeManaged(t *testing.T) {
 	assert.Equal(t, before, snapshot(t, l.outside))
 }
 
-// The same aliases work once the operator has named the folder that they lead to.
-func TestStoreFollowsAliasesIntoLinkedFolders(t *testing.T) {
+// An alias on disk is followed wherever it leads, to read and to change what is there.
+func TestStoreFollowsAliasesOutOfItsFolders(t *testing.T) {
 	for alias, tc := range aliasesOut {
 		t.Run(alias, func(t *testing.T) {
 			l := newLibrary(t)
 			tc.make(t, l)
 			name := filepath.Join(append([]string{l.root}, tc.path...)...)
-			store := NewOSFileStore(l.root, l.outside)
-			if alias == "the root's parent" {
-				store = NewOSFileStore(l.root, l.base)
-			}
+			store := NewOSFileStore(l.root)
 
 			data, err := store.ReadFile(name)
 			require.NoError(t, err)
@@ -216,29 +185,40 @@ func TestStoreFollowsAliasesIntoLinkedFolders(t *testing.T) {
 	}
 }
 
-// An alias that leads into a linked folder may lead on from there, but not out of it.
-func TestLinkedFolderIsHeldToo(t *testing.T) {
+// An alias that leads out of the library may lead on from there, and back in.
+func TestAliasesAreFollowedOnFromOutside(t *testing.T) {
 	l := newLibrary(t)
 	linked := filepath.Join(l.base, "linked")
 	require.NoError(t, os.Mkdir(linked, 0o755))
 	require.NoError(t, os.Symlink(linked, filepath.Join(l.root, "link")))
 	require.NoError(t, os.Symlink(l.outside, filepath.Join(linked, "out")))
 	require.NoError(t, os.Symlink(filepath.Join(l.root, "in.txt"), filepath.Join(linked, "back")))
-	store := NewOSFileStore(l.root, linked)
+	store := NewOSFileStore(l.root)
 
-	_, err := store.ReadFile(filepath.Join(l.root, "link", "out", "secret.txt"))
-	assert.ErrorIs(t, err, ErrOutsideFileRoot)
-	data, err := store.ReadFile(filepath.Join(l.root, "link", "back"))
+	data, err := store.ReadFile(filepath.Join(l.root, "link", "out", "secret.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "CANARY", string(data))
+	data, err = store.ReadFile(filepath.Join(l.root, "link", "back"))
 	require.NoError(t, err)
 	assert.Equal(t, "IN", string(data))
 }
 
-// A move from one served folder into another is refused as one between two disks is: the system
-// can hold a move to one folder only.
-func TestRenameBetweenServedFolders(t *testing.T) {
+// An alias whose item is gone is reported as missing, wherever it led.
+func TestAliasToNothingOutside(t *testing.T) {
+	l := newLibrary(t)
+	require.NoError(t, os.Symlink(filepath.Join(l.outside, "gone"), filepath.Join(l.root, "link")))
+
+	_, err := NewOSFileStore(l.root).Stat(filepath.Join(l.root, "link"))
+
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// A move between the library and a folder that an alias leads out to is refused as one between
+// two disks is: the system can hold a move to one folder only.
+func TestRenameAcrossAnAliasOutOfTheLibrary(t *testing.T) {
 	l := newLibrary(t)
 	require.NoError(t, os.Symlink(l.outside, filepath.Join(l.root, "link")))
-	store := NewOSFileStore(l.root, l.outside)
+	store := NewOSFileStore(l.root)
 
 	err := store.Rename(filepath.Join(l.root, "in.txt"), filepath.Join(l.root, "link", "in.txt"))
 
@@ -337,60 +317,64 @@ func aliasRequests() map[string]struct {
 		"new folder":      {HandleNewFolder, hotline.TranNewFolder, []hotline.Field{name(fileName, "made"), at(filePath, "link")}},
 		"download":        {HandleDownloadFile, hotline.TranDownloadFile, []hotline.Field{name(fileName, "secret.txt"), at(filePath, "link")}},
 		"download folder": {HandleDownloadFolder, hotline.TranDownloadFldr, []hotline.Field{name(fileName, "deep"), at(filePath, "link")}},
-		"upload":          {HandleUploadFile, hotline.TranUploadFile, []hotline.Field{name(fileName, "secret.txt"), at(filePath, "link"), name(hotline.FieldFileTransferOptions, "\x00\x01")}},
+		"upload":          {HandleUploadFile, hotline.TranUploadFile, []hotline.Field{name(fileName, "new.txt"), at(filePath, "link")}},
 	}
 }
 
-// No request reads or changes anything through an alias that leads out of the library, even from
-// an account with every privilege.
-func TestRequestsCannotFollowAliasesOutOfTheLibrary(t *testing.T) {
+// Requests act through an alias that leads out of the library as they do through any folder. Only
+// a move across the alias is refused.
+func TestRequestsFollowAliasesOutOfTheLibrary(t *testing.T) {
 	for request, tc := range aliasRequests() {
 		t.Run(request, func(t *testing.T) {
 			l := newLibrary(t)
 			require.NoError(t, os.Symlink(l.outside, filepath.Join(l.root, "link")))
-			require.NoError(t, os.WriteFile(filepath.Join(l.outside, "secret.txt.incomplete"), []byte("PART"), 0o644))
-			before := snapshot(t, l.base)
 			cc := newRenameTestClient(t, l.root, "utf8")
 			cc.Account.Access = hotline.AccessBitmap{255, 255, 255, 255, 255, 255, 255, 255}
 			cc.ClientFileTransferMgr = NewClientFileTransferMgr()
 			cc.Server.FileTransferMgr = NewMemFileTransferMgr()
+			cc.Server.Downloads = nil // this client has no session for a queue to follow
 			req := NewTransaction(tc.kind, cc.ID, tc.fields...)
 
 			replies := tc.handler(cc, &req)
 
 			require.Len(t, replies, 1)
-			if request == "upload" {
-				// The request only reserves a transfer. It must not tell of the partial file.
-				assert.Empty(t, replies[0].Field(hotline.FieldFileResumeData).Data)
-			} else {
+			if strings.HasPrefix(request, "move") {
 				assert.NotZero(t, replies[0].ErrorCode)
+				assert.FileExists(t, filepath.Join(l.outside, "secret.txt"))
+				assert.FileExists(t, filepath.Join(l.root, "in.txt"))
+				return
 			}
-			assert.Equal(t, before, snapshot(t, l.base))
+			assert.Zero(t, replies[0].ErrorCode, string(replies[0].Field(hotline.FieldError).Data))
+			switch request {
+			case "rename":
+				assert.FileExists(t, filepath.Join(l.outside, "got"))
+			case "delete":
+				assert.NoFileExists(t, filepath.Join(l.outside, "secret.txt"))
+			case "new folder":
+				assert.DirExists(t, filepath.Join(l.outside, "made"))
+			case "alias in":
+				assert.FileExists(t, filepath.Join(l.outside, "in.txt"))
+			}
 		})
 	}
 }
 
-// An upload through an alias that leads out of the library writes nothing.
-func TestUploadCannotFollowAnAliasOutOfTheLibrary(t *testing.T) {
+// An upload through an alias that leads out of the library lands where the alias leads.
+func TestUploadFollowsAnAliasOutOfTheLibrary(t *testing.T) {
 	l := newLibrary(t)
 	require.NoError(t, os.Symlink(l.outside, filepath.Join(l.root, "link")))
-	before := snapshot(t, l.base)
-	file := flatFileBytes("new.txt", []byte("evil"), nil)
-	encodedPath := rawFilePath("new.txt")
-	size := len(encodedPath) + 2
-	fileSize := u32b(len(file))
-	item := append(append(append([]byte{byte(size >> 8), byte(size), 0, 0}, encodedPath...), fileSize[:]...), file...)
+	file := flatFileBytes("new.txt", []byte("data"), nil)
 
-	fileErr := UploadHandler(readWriter{r: bytes.NewReader(file)}, filepath.Join(l.root, "link", "new.txt"), folderTransfer(1, true), NewOSFileStore(l.root), slog.New(slog.DiscardHandler), true)
-	folderErr := UploadFolderHandler(readWriter{r: bytes.NewReader(item)}, filepath.Join(l.root, "link", "folder"), folderTransfer(1, true), NewOSFileStore(l.root), slog.New(slog.DiscardHandler), true)
+	err := UploadHandler(readWriter{r: bytes.NewReader(file)}, filepath.Join(l.root, "link", "new.txt"), folderTransfer(1, true), NewOSFileStore(l.root), slog.New(slog.DiscardHandler), true)
 
-	assert.ErrorIs(t, fileErr, ErrOutsideFileRoot)
-	assert.ErrorIs(t, folderErr, ErrOutsideFileRoot)
-	assert.Equal(t, before, snapshot(t, l.base))
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(l.outside, "new.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "data", string(data))
 }
 
-// A folder with such an alias in it is still listed, without the alias.
-func TestListingLeavesOutAliasesThatLeadOut(t *testing.T) {
+// A folder lists the aliases in it that lead out of the library like any other item.
+func TestListingShowsAliasesThatLeadOut(t *testing.T) {
 	l := newLibrary(t)
 	require.NoError(t, os.Symlink(l.outside, filepath.Join(l.root, "link")))
 	require.NoError(t, os.Symlink(filepath.Join(l.outside, "secret.txt"), filepath.Join(l.root, "file-link")))
@@ -405,7 +389,7 @@ func TestListingLeavesOutAliasesThatLeadOut(t *testing.T) {
 
 		require.Len(t, replies, 1)
 		require.Zero(t, replies[0].ErrorCode)
-		assert.Equal(t, []string{"in.txt", "sub"}, listedNames(t, replies[0]))
+		assert.Equal(t, []string{"file-link", "in.txt", "link", "sub"}, listedNames(t, replies[0]))
 	}
 }
 
@@ -418,30 +402,6 @@ func listedNames(t *testing.T, reply Transaction) []string {
 		names = append(names, string(file.Name))
 	}
 	return names
-}
-
-// The folders named by LinkedFolders in the configuration are served, a relative one from where
-// the file root is, and the operator is told once of an alias that is not followed.
-func TestServerServesLinkedFolders(t *testing.T) {
-	l := newLibrary(t)
-	require.NoError(t, os.Symlink(l.outside, filepath.Join(l.root, "link")))
-	require.NoError(t, os.Symlink(filepath.Join(l.outside, "deep"), filepath.Join(l.root, "deep-link")))
-	var log bytes.Buffer
-	srv, err := NewServer(
-		WithConfig(Config{FileRoot: l.root, LinkedFolders: []string{filepath.Join("outside", "deep")}}),
-		WithAccountFileRootResolver(func(dir string) string { return filepath.Join(l.base, dir) }),
-		WithLogger(slog.New(slog.NewTextHandler(&log, nil))),
-	)
-	require.NoError(t, err)
-
-	_, linkedErr := srv.FS.ReadFile(filepath.Join(l.root, "deep-link", "secret.txt"))
-	_, err = srv.FS.ReadFile(filepath.Join(l.root, "link", "secret.txt"))
-	_, _ = srv.FS.ReadFile(filepath.Join(l.root, "link", "secret.txt"))
-
-	assert.NoError(t, linkedErr)
-	assert.ErrorIs(t, err, ErrOutsideFileRoot)
-	assert.Equal(t, 1, strings.Count(log.String(), "Not following an alias"), log.String())
-	assert.Contains(t, log.String(), l.outside)
 }
 
 // An account's own file root is served, and nothing beside it.

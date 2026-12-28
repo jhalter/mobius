@@ -338,14 +338,8 @@ func NewServer(options ...Option) (*Server, error) {
 		opt(&server)
 	}
 
-	if store, ok := server.FS.(*OSFileStore); ok && store.Logger == nil {
-		store.Logger = server.Logger
-	}
 	if store, ok := server.FS.(rootedStore); ok {
 		store.AllowRoot(server.Config.FileRoot)
-		for _, dir := range server.Config.LinkedFolders {
-			store.AllowRoot(server.resolveAccountFileRoot(dir))
-		}
 	}
 
 	server.Downloads = NewDownloadQueue(server.Config.MaxDownloads, server.Config.MaxDownloadsPerClient, server.Stats)
