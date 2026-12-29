@@ -30,7 +30,7 @@ func TestLargeDownload(t *testing.T) {
 
 	c, err := hotline.Dial(t.Context(), s.addr, hotline.Config{Username: "wide", IconID: e2eIcon, Login: e2eAdminLogin, Password: e2eAdminPass, Capabilities: hotline.LargeFiles | 1<<40})
 	require.NoError(t, err)
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	go func() { _ = c.Serve(t.Context()) }()
 	wide := &e2eClient{client: c, t: t}
 	classic := connectE2E(t, s.addr, "guest", "")

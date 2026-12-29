@@ -90,7 +90,7 @@ func partialDigest(store FileStore, name string, n int64) (hotline.PartialDigest
 	if err != nil {
 		return hotline.PartialDigest{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return hotline.UploadDigest(f, n, min(uint64(n), 65536))
 }
 
