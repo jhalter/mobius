@@ -79,7 +79,7 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	// and its type says that it is an alias.
 	typeNote := ""
 	if target, ok := aliasTarget(store, fullFilePath); ok {
-		if original, err := NewFile(store, target, 0); err == nil {
+		if original, err := NewFile(wholeStore(store), target, 0); err == nil {
 			fw, typeNote = original, " (alias)"
 		}
 	}
@@ -162,7 +162,6 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("set file info: read path", "err", err)
 		return notFound()
 	}
-	defer cc.Server.lockMoves()()
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		if fileNewName != nil && isDropBox(string(fileName)) {
 			return cc.NewErrReply(t, ErrMsgNotAllowedRenameDropBoxes)
@@ -230,7 +229,7 @@ func HandleSetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 
 		// As on the original servers, an alias and its original have one comment: the original's.
 		commented := hlFile
-		if target, ok := aliasTarget(cc.heldReadFileStore(), fullFilePath); ok && cc.CheckDropBoxChange(target) == nil {
+		if target, ok := aliasTarget(cc.Server.FS, fullFilePath); ok {
 			if original, err := NewFile(cc.Server.FS, target, 0); err == nil {
 				commented = original
 			}
@@ -323,7 +322,6 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("delete file: read path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgDeleteFileNotFoundTemplate, string(fileName)))
 	}
-	defer cc.Server.holdMoves()()
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
@@ -333,7 +331,7 @@ func HandleDeleteFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if err == nil {
 		fi, err = hlFile.DataFile()
 	}
-	if err != nil && isDeadAlias(cc.heldReadFileStore(), fullFilePath) {
+	if err != nil && isDeadAlias(cc.Server.FS, fullFilePath) {
 		// An alias whose item is gone can still be deleted, as on the original servers. It is
 		// deleted with the right to delete files, there being no item to say otherwise.
 		if !cc.Authorize(hotline.AccessDeleteFile) {
@@ -386,7 +384,6 @@ func HandleMoveFile(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("move file: read source path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgMoveNotFoundTemplate, fileName))
 	}
-	defer cc.Server.lockMoves()()
 	if err := cc.CheckDropBoxChange(filePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}
@@ -641,7 +638,6 @@ func HandleMakeAlias(cc *ClientConn, t *Transaction) (res []Transaction) {
 		cc.Logger.Error("make alias: read source path", "err", err)
 		return cc.NewErrReply(t, cc.errText(ErrMsgAliasNotFoundTemplate, string(fileName)))
 	}
-	defer cc.Server.lockMoves()()
 	if err := cc.CheckDropBoxChange(fullFilePath); err != nil {
 		return cc.NewErrReply(t, ErrMsgNotAllowedViewDropBoxes)
 	}

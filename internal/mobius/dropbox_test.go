@@ -272,48 +272,6 @@ func TestDropBoxPermissionRevokedBeforeTransfer(t *testing.T) {
 	require.Empty(t, out.Bytes())
 }
 
-func TestDropBoxAliases(t *testing.T) {
-	root := t.TempDir()
-	box := filepath.Join(root, "Drop Box")
-	require.NoError(t, os.Mkdir(box, 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(box, "doc"), []byte("secret"), 0644))
-	file := filepath.Join(root, "file-link")
-	dir := filepath.Join(root, "dir-link")
-	if err := os.Symlink("Drop Box", dir); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	require.NoError(t, os.Symlink(filepath.Join("dir-link", "doc"), file))
-
-	cc := &ClientConn{Account: &Account{}, Server: &Server{FS: tempStore()}}
-	store := cc.ReadFileStore()
-	_, err := store.ReadDir(dir)
-	require.ErrorIs(t, err, ErrDropBoxAccess)
-	_, err = store.Stat(filepath.Join(dir, "doc"))
-	require.ErrorIs(t, err, ErrDropBoxAccess)
-	_, err = store.Open(file)
-	require.ErrorIs(t, err, ErrDropBoxAccess)
-	_, err = store.ReadFile(file)
-	require.ErrorIs(t, err, ErrDropBoxAccess)
-	_, err = CalcItemCount(store, dir)
-	require.ErrorIs(t, err, ErrDropBoxAccess)
-	count, err := CalcItemCount(store, root)
-	require.NoError(t, err)
-	require.Equal(t, []byte{0, 0}, count)
-	size, err := CalcTotalSize(store, root)
-	require.NoError(t, err)
-	require.Equal(t, []byte{0, 0, 0, 0}, size)
-
-	partial := filepath.Join(root, "partial")
-	require.NoError(t, os.Symlink(file, partial+IncompleteFileSuffix))
-	_, err = NewFile(store, partial, 0)
-	require.ErrorIs(t, err, ErrDropBoxAccess)
-
-	cc.Account.Access.Set(hotline.AccessViewDropBoxes)
-	data, err := cc.ReadFileStore().ReadFile(file)
-	require.NoError(t, err)
-	require.Equal(t, "secret", string(data))
-}
-
 func TestDropBoxChecksStartAtLibraryRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Drop Box Hosting", "Files")
 	box := filepath.Join(root, "Team Drop Box")
@@ -357,6 +315,8 @@ func TestDropBoxChecksStartAtLibraryRoot(t *testing.T) {
 	}
 }
 
+// Aliases are listed by their names: one named as a Drop Box as a closed folder, wherever it
+// leads, and any other as the item it leads to, also if that is in a folder named as a Drop Box.
 func TestDropBoxAliasListing(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "Files")
@@ -382,27 +342,44 @@ func TestDropBoxAliasListing(t *testing.T) {
 	store := cc.ReadFileStore()
 	fields, err := GetFileNameList(store, root, nil, encoding.Nop.NewEncoder(), slog.Default())
 	require.NoError(t, err)
-	require.Len(t, fields, 2, "only the two directory aliases should be visible")
-	for i, name := range []string{"Drop Box", "incoming"} {
-		var item hotline.FileNameWithInfo
-		err := item.UnmarshalBinary(fields[i].Data)
-		require.NoError(t, err)
-		require.Equal(t, name, string(item.Name))
-		require.Equal(t, "fldr", string(item.Type[:]))
-		require.Zero(t, item.Size)
-		alias := filepath.Join(root, name)
-		_, err = store.ReadDir(alias)
-		require.ErrorIs(t, err, ErrDropBoxAccess)
-		_, err = CalcItemCount(store, alias)
-		require.ErrorIs(t, err, ErrDropBoxAccess)
-		_, err = CalcTotalSize(store, alias)
-		require.ErrorIs(t, err, ErrDropBoxAccess)
-
-		var out bytes.Buffer
-		rw := readWriter{r: bytes.NewReader([]byte{0, 1}), w: &out}
-		ft := &FileTransfer{ClientConn: cc, FileRoot: root, bytesSentCounter: &WriteCounter{}}
-		err = DownloadFolderHandler(rw, alias, ft, cc.Server.FS, slog.Default(), true)
-		require.ErrorIs(t, err, ErrDropBoxAccess)
-		require.Empty(t, out.Bytes())
+	require.Len(t, fields, 3)
+	items := make([]hotline.FileNameWithInfo, len(fields))
+	for i := range fields {
+		require.NoError(t, items[i].UnmarshalBinary(fields[i].Data))
 	}
+
+	require.Equal(t, "Drop Box", string(items[0].Name))
+	require.Equal(t, "fldr", string(items[0].Type[:]))
+	require.Zero(t, items[0].Size)
+	closed := filepath.Join(root, "Drop Box")
+	_, err = store.ReadDir(closed)
+	require.ErrorIs(t, err, ErrDropBoxAccess)
+	_, err = CalcItemCount(store, closed)
+	require.ErrorIs(t, err, ErrDropBoxAccess)
+	_, err = CalcTotalSize(store, closed)
+	require.ErrorIs(t, err, ErrDropBoxAccess)
+	var out bytes.Buffer
+	rw := readWriter{r: bytes.NewReader([]byte{0, 1}), w: &out}
+	ft := &FileTransfer{ClientConn: cc, FileRoot: root, bytesSentCounter: &WriteCounter{}}
+	err = DownloadFolderHandler(rw, closed, ft, cc.Server.FS, slog.Default(), true)
+	require.ErrorIs(t, err, ErrDropBoxAccess)
+	require.Empty(t, out.Bytes())
+
+	require.Equal(t, "file-link", string(items[1].Name))
+	require.Equal(t, uint32(len("private")), items[1].Size)
+	data, err := store.ReadFile(filepath.Join(root, "file-link"))
+	require.NoError(t, err)
+	require.Equal(t, "private", string(data))
+
+	require.Equal(t, "incoming", string(items[2].Name))
+	require.Equal(t, "fldr", string(items[2].Type[:]))
+	require.Equal(t, uint32(1), items[2].Size)
+	count, err := CalcItemCount(store, filepath.Join(root, "incoming"))
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 1}, count)
+	// The first two bytes ask for the first item's header, whose path has the one name "private".
+	out.Reset()
+	rw = readWriter{r: bytes.NewReader([]byte{0, 1, 0, 3}), w: &out}
+	require.NoError(t, DownloadFolderHandler(rw, filepath.Join(root, "incoming"), ft, cc.Server.FS, slog.Default(), true))
+	require.Contains(t, out.String(), "private")
 }

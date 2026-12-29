@@ -43,35 +43,31 @@ func GetFileNameList(fileStore FileStore, path string, ignoreList []string, enco
 // fileTypeAlias is the type of an alias whose item is gone. A live alias has its item's type.
 const fileTypeAlias = "alis"
 
-// isDeadAlias reports whether name is an alias whose item is gone. An alias whose item is there,
-// but in a Drop Box closed to the reader of store, is not reported.
+// isDeadAlias reports whether name is an alias whose item is gone.
 func isDeadAlias(store FileStore, name string) bool {
 	if _, err := store.ReadLink(name); err != nil {
 		return false
 	}
 	_, err := store.Stat(name)
-	return errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrDropBoxAccess)
+	return errors.Is(err, os.ErrNotExist)
 }
 
-// aliasTarget returns the item that the alias at name leads to, by the path store reads it from.
-// ok is false if name is no alias, or one that leads nowhere or where the reader of store may
-// not go.
+// aliasTarget returns the item that the alias at name leads to. ok is false if name is no alias,
+// or one that leads nowhere, or one that the reader of store may not read. The item is where the
+// alias leads, which may be where that reader could not go by another path: it is read from
+// wholeStore(store).
 func aliasTarget(store FileStore, name string) (target string, ok bool) {
 	if _, err := store.ReadLink(name); err != nil {
 		return "", false
 	}
-	info, err := store.Stat(name)
-	if err != nil {
+	if _, err := store.Stat(name); err != nil {
 		return "", false
 	}
-	switch s := store.(type) {
-	case restrictedStore:
-		target, err = s.readPath(name, info.IsDir())
-	case pathResolver:
-		target, err = s.resolvePath(name)
-	default:
+	resolver, ok := wholeStore(store).(pathResolver)
+	if !ok {
 		return "", false
 	}
+	target, err := resolver.resolvePath(name)
 	if err != nil || target == filepath.Clean(name) {
 		return "", false
 	}
@@ -96,16 +92,15 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			return fields, fmt.Errorf("error getting file info: %s: %w", file.Name(), err)
 		}
 
-		// A restricted directory alias is still an upload destination. Only
-		// expose its name and folder type, without reading the target directory.
+		// An alias to a folder that is named as a Drop Box is one, and an upload destination.
+		// Only its name and folder type are told, without reading the folder it leads to.
 		if fileInfo.Mode()&os.ModeSymlink != 0 {
 			target, err := fileStore.Stat(filepath.Join(path, file.Name()))
 			switch {
 			case errors.Is(err, errDropBoxDirectory):
 				fnwi.Type = fileTypeFLDR
 			case errors.Is(err, ErrDropBoxAccess):
-				// An alias that leads where this client may not go.
-				continue
+				continue // not for this client to see
 			case errors.Is(err, os.ErrNotExist):
 				// An alias that leads nowhere is listed as one, as the original servers list it,
 				// so that it can be seen and deleted.
@@ -121,7 +116,7 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 				// As on the original servers, an alias of a file has its original's type, creator
 				// and size.
 				if original, ok := aliasTarget(fileStore, filepath.Join(path, file.Name())); ok {
-					if hlFile, err := NewFile(fileStore, original, 0); err == nil && hlFile.infoErr == nil {
+					if hlFile, err := NewFile(wholeStore(fileStore), original, 0); err == nil && hlFile.infoErr == nil {
 						fnwi.Size = hlFile.TotalSize()
 						fnwi.Type, fnwi.Creator = hlFile.Ffo.Info.TypeSignature, hlFile.Ffo.Info.CreatorSignature
 					}
@@ -196,8 +191,10 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 	return fields, nil
 }
 
-// Resolve the whole alias chain before walking. Restricted reads must check
-// the requested name as well as the final target, just like directory listings.
+// folderDownloadRoot returns the path to walk for a download of the folder at name, which may
+// be an alias. The store's own walk does not follow an alias, so the alias chain is resolved
+// first. A restricted store walks from the path that the client asked for, whose names are what
+// its rules go by.
 func folderDownloadRoot(store FileStore, name string) (string, error) {
 	name = filepath.Clean(name)
 	switch s := store.(type) {

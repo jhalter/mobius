@@ -11,7 +11,7 @@ import (
 )
 
 // A client that can rename and move files, but not view Drop Boxes, must not be able to reveal a
-// Drop Box's contents by renaming the folder or moving files out, including through an alias.
+// Drop Box's contents by renaming the folder or moving files out.
 func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 	s := startE2EServer(t)
 	files := filepath.Join(s.cfgDir, "Files")
@@ -19,9 +19,7 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 	secret := filepath.Join(box, "secret.txt")
 	require.NoError(t, os.MkdirAll(box, 0755))
 	require.NoError(t, os.WriteFile(secret, []byte("confidential upload"), 0644))
-	// An alias to the Drop Box from an ordinary folder, as an administrator might make.
 	require.NoError(t, os.MkdirAll(filepath.Join(files, "Shortcuts"), 0755))
-	require.NoError(t, os.Symlink(box, filepath.Join(files, "Shortcuts", "box")))
 
 	var access hotline.AccessBitmap
 	for _, bit := range []hotline.Access{hotline.AccessDownloadFile, hotline.AccessRenameFolder, hotline.AccessRenameFile,
@@ -49,22 +47,6 @@ func TestE2E_DropBoxChangesCannotExposeContents(t *testing.T) {
 			hotline.NewField(hotline.FieldFilePath, encodeFilePath("Drop Box")),
 			hotline.NewField(hotline.FieldFileName, []byte("secret.txt")),
 			hotline.NewField(hotline.FieldFileNewPath, nil),
-		)))
-	})
-
-	t.Run("move a file out through an alias", func(t *testing.T) {
-		refused(t, c.roundTrip(newReq(hotline.TranMoveFile,
-			hotline.NewField(hotline.FieldFilePath, encodeFilePath("Shortcuts/box")),
-			hotline.NewField(hotline.FieldFileName, []byte("secret.txt")),
-			hotline.NewField(hotline.FieldFileNewPath, nil),
-		)))
-	})
-
-	t.Run("rename a file through an alias", func(t *testing.T) {
-		refused(t, c.roundTrip(newReq(hotline.TranSetFileInfo,
-			hotline.NewField(hotline.FieldFilePath, encodeFilePath("Shortcuts/box")),
-			hotline.NewField(hotline.FieldFileName, []byte("secret.txt")),
-			hotline.NewField(hotline.FieldFileNewName, []byte("public.txt")),
 		)))
 	})
 

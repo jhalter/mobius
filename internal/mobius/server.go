@@ -76,10 +76,6 @@ type Server struct {
 	ThreadedNewsMgr ThreadedNewsMgr
 	BanList         BanMgr
 
-	// moves keeps paths in the file library leading where they do while a request relies on it.
-	// See lockMoves.
-	moves sync.RWMutex
-
 	// uploads keeps a file from being changed or moved while it is still arriving.
 	uploads activeUploads
 

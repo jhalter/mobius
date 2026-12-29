@@ -97,6 +97,15 @@ folder whose name contains `Drop Box`, in any case, is a Drop Box.
 - Accounts with `ViewDropBoxes` still need the usual file or folder download permission to
   download from it.
 
+Only the names in the path that a user asks for count, not where an alias in it leads:
+
+- An alias to a folder is a Drop Box if its own name contains `Drop Box`, whatever the folder it
+  leads to is called.
+- An alias with any other name is an ordinary item, also if it leads to a Drop Box or to
+  something in one. Whatever it leads to can be read and changed through it with the usual
+  permissions, so place such an alias only to publish what it leads to. Accounts without
+  `ViewDropBoxes` cannot make one: they can make no alias of a Drop Box or of anything in it.
+
 ## Flood protection
 
 A client that sends more than `MaxTransactionsPerMinute` transactions in a minute is told so and
