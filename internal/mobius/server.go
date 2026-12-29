@@ -679,15 +679,51 @@ func setReadTimeout(conn any, d time.Duration) {
 	_ = c.SetReadDeadline(deadline)
 }
 
+const (
+	// transferIdleTimeout is how long a transfer waits to hear from a client that has nothing
+	// left to receive.
+	transferIdleTimeout = time.Minute
+
+	// slowestTransferRate is the rate, in bytes per second, at which a client is taken to receive
+	// what it was sent, at the least: that of a 9600 baud modem.
+	slowestTransferRate = 1 << 10
+
+	// maxTransferReceiveWait bounds the time a client is given to receive what it was sent. The
+	// system's buffers hold a few megabytes at most, whatever the size of the file.
+	maxTransferReceiveWait = time.Hour
+)
+
 // idleReadWriter bounds each wait for the client without limiting the total transfer time.
-// A stalled upload would otherwise hold its destination until the session ends.
+// A stalled upload would otherwise hold its destination for as long as its connection stays
+// open.
+//
+// A wait that follows something sent allows for it. A write returns once the system has taken
+// the data, which may be long before the client has it all: in a folder download a slow client
+// is still receiving a file when the server begins to wait for what it wants next. The wait
+// therefore grows with what was sent since the client was last heard from.
 type idleReadWriter struct {
 	io.ReadWriter
+	unanswered atomic.Int64 // bytes written since the last read that returned any
 }
 
-func (rw idleReadWriter) Read(p []byte) (int, error) {
-	setReadTimeout(rw.ReadWriter, time.Minute)
-	return rw.ReadWriter.Read(p)
+func newIdleReadWriter(rw io.ReadWriter) *idleReadWriter {
+	return &idleReadWriter{ReadWriter: rw}
+}
+
+func (rw *idleReadWriter) Read(p []byte) (int, error) {
+	receive := min(rw.unanswered.Load()/slowestTransferRate, int64(maxTransferReceiveWait/time.Second))
+	setReadTimeout(rw.ReadWriter, transferIdleTimeout+time.Duration(receive)*time.Second)
+	n, err := rw.ReadWriter.Read(p)
+	if n > 0 {
+		rw.unanswered.Store(0)
+	}
+	return n, err
+}
+
+func (rw *idleReadWriter) Write(p []byte) (int, error) {
+	n, err := rw.ReadWriter.Write(p)
+	rw.unanswered.Add(int64(n))
+	return n, err
 }
 
 func (s *Server) loginTimeoutOrDefault() time.Duration {
@@ -1319,7 +1355,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		}
 		defer end()
 
-		err = UploadHandler(idleReadWriter{rwc}, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
+		err = UploadHandler(newIdleReadWriter(rwc), fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
 			return fmt.Errorf("file upload: %w", err)
 		}
@@ -1330,7 +1366,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 			s.Stats.Decrement(StatDownloadsInProgress)
 		}()
 
-		err = DownloadFolderHandler(idleReadWriter{rwc}, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
+		err = DownloadFolderHandler(newIdleReadWriter(rwc), fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
 			return fmt.Errorf("folder download: %w", err)
 		}
@@ -1353,7 +1389,7 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 			"FolderItemCount", fileTransfer.FolderItemCount,
 		)
 
-		err = UploadFolderHandler(idleReadWriter{rwc}, fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
+		err = UploadFolderHandler(newIdleReadWriter(rwc), fullPath, fileTransfer, s.FS, rLogger, s.Config.PreserveResourceForks)
 		if err != nil {
 			return fmt.Errorf("folder upload: %w", err)
 		}

@@ -218,6 +218,85 @@ func TestUploadReadDeadlineRenewsOnProgress(t *testing.T) {
 	})
 }
 
+// receiveFolderDownloadFile asks for the item whose header the server has sent and reads the
+// file, leaving the server waiting to hear what the client wants next.
+func receiveFolderDownloadFile(t *testing.T, client net.Conn) {
+	t.Helper()
+	_, err := client.Write(hotline.FolderActionSendFile.Bytes())
+	require.NoError(t, err)
+	var transferSize [4]byte
+	_, err = io.ReadFull(client, transferSize[:])
+	require.NoError(t, err)
+	var ffo hotline.FlattenedFileObject
+	_, err = ffo.ReadFrom(client)
+	require.NoError(t, err)
+	_, err = io.CopyN(io.Discard, client, int64(ffo.DataHeader.DataSize))
+	require.NoError(t, err)
+	if ffo.ForkCount == 3 {
+		var header [16]byte
+		_, err = io.ReadFull(client, header[:])
+		require.NoError(t, err)
+		var rsrc hotline.ForkHeader
+		require.NoError(t, rsrc.UnmarshalBinary(header[:]))
+		_, err = io.CopyN(io.Discard, client, int64(rsrc.DataSize))
+		require.NoError(t, err)
+	}
+}
+
+// A write returns when the system has taken the data, so the server begins to wait for a slow
+// client's next request while the client is still receiving the file. The wait allows for that.
+func TestFolderDownloadWaitsForAFileToBeReceived(t *testing.T) {
+	startDownload := func(t *testing.T, size int) (net.Conn, <-chan error) {
+		root := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(root, "Folder"), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "Folder", "a.bin"), make([]byte, size), 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "Folder", "b.bin"), nil, 0644))
+		s, err := NewServer(WithConfig(Config{FileRoot: root}), WithLogger(NewTestLogger()))
+		require.NoError(t, err)
+		ft := newQueueTestClient(s).NewFileTransfer(FolderDownload, root, []byte("Folder"), nil, nil)
+		client, done := startTransferPipe(t, s, ft)
+		_, err = client.Write(hotline.FolderActionSendFile.Bytes())
+		require.NoError(t, err)
+		name, _ := readFolderDownloadHeader(t, client)
+		require.Equal(t, "a.bin", name)
+		receiveFolderDownloadFile(t, client)
+		return client, done
+	}
+
+	t.Run("after a large file", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// 300 KB take five minutes at the slowest rate allowed for.
+			client, done := startDownload(t, 300<<10)
+			time.Sleep(5 * time.Minute)
+			select {
+			case err := <-done:
+				t.Fatalf("the download ended while its file may still be on its way: %v", err)
+			default:
+			}
+
+			_, err := client.Write(hotline.FolderActionNextFile.Bytes())
+			require.NoError(t, err)
+			name, _ := readFolderDownloadHeader(t, client)
+			require.Equal(t, "b.bin", name)
+			_, err = client.Write(hotline.FolderActionNextFile.Bytes())
+			require.NoError(t, err)
+			require.NoError(t, <-done)
+		})
+	})
+
+	t.Run("after a small file", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, done := startDownload(t, 100)
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+			case <-time.After(61 * time.Second):
+				t.Fatal("a silent folder download did not time out")
+			}
+		})
+	})
+}
+
 func TestLoginTimeout(t *testing.T) {
 	accounts := map[string]*Account{"guest": accountWithPassword(t, "guest", "")}
 
