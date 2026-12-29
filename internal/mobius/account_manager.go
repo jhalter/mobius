@@ -226,7 +226,8 @@ func (am *YAMLAccountManager) Update(account Account, newLogin string) error {
 }
 
 // writeAccountFile stages a complete account beside its destination. A crash during
-// the write can only leave a .tmp file, which the account loader ignores.
+// the write can only leave a .tmp file, which the account loader ignores; what one can leave
+// while the staged file is put in place is described in publishAccountFile.
 // An empty oldPath means the destination must be created exclusively.
 func writeAccountFile(account Account, oldPath, newPath string) error {
 	data, err := marshalYAML(account)
@@ -263,12 +264,21 @@ func writeAccountFile(account Account, oldPath, newPath string) error {
 
 func publishAccountFile(tmp, oldPath, newPath string) error {
 	if oldPath == "" {
-		// Link publishes the finished file without overwriting an uncached account.
-		if err := os.Link(tmp, newPath); err != nil {
+		// Taking the name with an exclusive create keeps an uncached account from being
+		// overwritten, and the finished file then replaces the empty one in one step. A hard
+		// link would do both at once, but not every file system has them: exFAT and FAT do not.
+		// A crash between the two steps leaves the empty file, which the loader refuses at the
+		// next start, naming it, until it is removed.
+		placeholder, err := os.OpenFile(newPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return ErrAccountExists
 			}
 			return fmt.Errorf("create account file: %w", err)
+		}
+		_ = placeholder.Close() // nothing was written to it
+		if err := os.Rename(tmp, newPath); err != nil {
+			return errors.Join(fmt.Errorf("create account file: %w", err), os.Remove(newPath))
 		}
 		return nil
 	}

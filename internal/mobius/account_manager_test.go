@@ -576,6 +576,34 @@ func TestYAMLAccountManager_ProtectsUncachedFile(t *testing.T) {
 	assert.Len(t, entries, 2)
 }
 
+// A new account file is put in place without a hard link, which exFAT and FAT volumes lack. The
+// name is taken first, and given up again if the finished file cannot be moved to it.
+func TestPublishAccountFile_NewAccount(t *testing.T) {
+	dir := t.TempDir()
+	staged, name := path.Join(dir, ".account-staged.tmp"), path.Join(dir, "bob.yaml")
+	require.NoError(t, os.WriteFile(staged, []byte("Login: bob\n"), 0640))
+
+	stagedInfo, err := os.Stat(staged)
+	require.NoError(t, err)
+
+	require.NoError(t, publishAccountFile(staged, "", name))
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Equal(t, "Login: bob\n", string(data))
+	info, err := os.Stat(name)
+	require.NoError(t, err)
+	assert.Equal(t, stagedInfo.Mode().Perm(), info.Mode().Perm(), "the file keeps the mode it was staged with")
+	assert.NoFileExists(t, staged)
+
+	// The staged file is gone, so a second account cannot be moved into place.
+	other := path.Join(dir, "carol.yaml")
+	require.Error(t, publishAccountFile(staged, "", other))
+	assert.NoFileExists(t, other, "the name taken for the account is given up")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+}
+
 func TestYAMLAccountManager_RollsBackFailedRename(t *testing.T) {
 	dir := t.TempDir()
 	guest := Account{Login: "guest"}
