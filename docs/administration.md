@@ -130,7 +130,7 @@ Both use the same reload operation. Connected clients and active transfers stay 
 | `MaxDownloads`, `MaxDownloadsPerClient` | Increasing a limit immediately admits eligible queued downloads. Lowering it lets transfers holding a slot finish before admitting more. |
 | `MaxConnectionsPerIP` | The next connection from an address counts all those already open from it, logged in or not. |
 | `MaxTransactionsPerMinute` | Each session starts a fresh counting window on its next request if the limit changed. |
-| `IgnoreFiles` | The next directory listing uses the new regular expressions, including for folder item counts. These filters control visibility in listings, not access permissions. |
+| `IgnoreFiles` | The next directory listing or file search uses the new regular expressions, including for folder item counts. These filters control visibility only. |
 | `BannerFile`, `BannerDirectory`, `BannerURL` | New sessions get the updated [banner and link](banners.md). |
 | `Trackers`, `EnableTrackerRegistration` | Changes wake the registration loop immediately when enabled. Removed or disabled registrations expire on the tracker. |
 | `Name`, `Description` | New logins receive the server name. Enabled trackers receive both fields on the next registration, triggered immediately by a change. |
@@ -146,3 +146,6 @@ message board, file-based ban list and [TLS certificate](tls.md) reload independ
 Restart to change `FileRoot`, `Encoding`, `PreserveResourceForks`, Bonjour settings or the name
 advertised by Bonjour. Listener addresses, storage backends, TLS paths and other command-line
 options also require a restart. Reload does not reread account files.
+
+Changing `EnableFileSearch` or `FileSearchIndexRefreshInterval` requires a restart.
+Reload does not rebuild the [filename index](file-search.md#keeping-results-current).

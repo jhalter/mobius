@@ -1,5 +1,6 @@
 # Send SIGHUP or POST /api/v1/reload to apply changes without disconnecting clients.
-# FileRoot, Encoding, PreserveResourceForks and Bonjour require a restart.
+# FileRoot, Encoding, PreserveResourceForks, Bonjour and both file search settings
+# require a restart. Reloading does not rebuild the filename index.
 # A name change updates logins and trackers. Bonjour keeps its startup name.
 
 # Name of the server as it appears on the Tracker
@@ -52,8 +53,8 @@ Trackers:
 # If omitted, defaults to "macintosh".
 Encoding: macintosh
 
-# Experimental in-memory filename index for opted-in clients on OS or R2 storage.
-# Defaults to true. Changing this setting requires a restart.
+# Build an in-memory filename index at startup on local disk or R2. Only clients
+# that negotiate the File Search draft at login can search. Set false to disable both.
 EnableFileSearch: true
 
 # Set a duration such as 5m to pick up changes made outside Mobius.

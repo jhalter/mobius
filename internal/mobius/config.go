@@ -156,7 +156,7 @@ func (i RefreshInterval) MarshalText() ([]byte, error) {
 type Config struct {
 	searchFilter                   *searchFilter   // immutable, published with the corresponding IgnoreFiles settings
 	FileSearchIndexRefreshInterval RefreshInterval `yaml:"FileSearchIndexRefreshInterval"`
-	EnableFileSearch               bool            `yaml:"EnableFileSearch"` // private pilot, negotiated at login
+	EnableFileSearch               bool            `yaml:"EnableFileSearch"` // build the filename index and negotiate search at login
 
 	Name                      string           `yaml:"Name" validate:"required,max=50"`                    // Name used for Tracker registration
 	Description               string           `yaml:"Description" validate:"required,max=200"`            // Description used for Tracker registration

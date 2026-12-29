@@ -134,6 +134,9 @@ Error configuring Cloudflare R2 file store err="R2_BUCKET, R2_ACCESS_KEY_ID, and
 
 ## Notes and limitations
 
+- [File search](file-search.md#r2-requests) is enabled by default. Mobius lists the library
+  prefix at startup to build the index. Scheduled refreshes are off by default and add
+  LIST requests when enabled.
 - **Resource forks and metadata** are preserved. Each file's data fork, resource fork (`.rsrc_*`),
   and info fork (`.info_*`) are stored as separate objects alongside each other.
 - **In-progress uploads are not visible in listings** until they complete, since they live in the

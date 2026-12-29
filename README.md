@@ -25,7 +25,7 @@ Then connect a Hotline client to `localhost:5500`, either as a guest or as `admi
 ## Features
 
 - Public chat, private chat rooms, private messages, and broadcasts
-- File library with browsing, uploads and downloads
+- File library with browsing, uploads, downloads and [recursive filename search](docs/file-search.md) for compatible clients
 - [Large file uploads and downloads](https://github.com/fogWraith/Hotline/blob/8c46c7ae48b802a79366255b19fecd63dcfe6ea5/Docs/Protocol/Capabilities-Large-File.md) for clients that negotiate them at login. Files of 4 GiB or more are hidden from classic clients. The server accepts flattened and raw uploads. Resuming a negotiated file upload requires a matching digest of the partial data fork.
 - Download queueing and per-IP session limits
 - Threaded news and the classic message board, with [RSS and Atom feeds imported into news](docs/feed-backed-news.md)
@@ -111,6 +111,7 @@ Every setting in [`config.yaml`](cmd/mobius-hotline-server/mobius/config/config.
 | `MaxDownloads`, `MaxDownloadsPerClient`, `MaxConnectionsPerIP` | Download queueing and connection limits |
 | `MaxTransactionsPerMinute` | Requests a client may send in a minute before it is banned for flooding (default 120) |
 | `Encoding` | `macintosh` for classic clients (default), or `utf8` |
+| `EnableFileSearch`, `FileSearchIndexRefreshInterval` | [File search](docs/file-search.md) is on by default for disk and R2. Periodic refreshes are off. Restart after changing either setting. |
 | `EnableBonjour` | Announce the server on the local network |
 
 Use `SIGHUP` or `POST /api/v1/reload` to update [live settings](docs/administration.md#applying-changes) without disconnecting clients.
