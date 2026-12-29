@@ -531,3 +531,35 @@ func TestR2FileStore_ResumedUploadSendsWholeResourceFork(t *testing.T) {
 	_, err = f.rsrcForkWriter(4)
 	assert.Error(t, err)
 }
+
+type folderRequestCounter struct {
+	s3API
+	heads, lists int
+}
+
+func (a *folderRequestCounter) HeadObject(c context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	a.heads++
+	return a.s3API.HeadObject(c, in, opts...)
+}
+func (a *folderRequestCounter) ListObjectsV2(c context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	a.lists++
+	return a.s3API.ListObjectsV2(c, in, opts...)
+}
+
+func TestR2FileStore_WalkUsesListedForks(t *testing.T) {
+	s, f := newTestR2Store(t)
+	for i := range 100 {
+		f.put(fmt.Sprintf("test/%05d", i), []byte("hello"))
+	}
+	f.put("test/.rsrc_00000", []byte("mac"))
+	for _, store := range []FileStore{s, dropBoxRules(s, "/")} {
+		a := &folderRequestCounter{s3API: f}
+		s.api = a
+		n, count, e := folderTotals(store, "/test", true)
+		require.NoError(t, e)
+		require.Equal(t, uint64(503), n)
+		require.Equal(t, uint64(100), count)
+		require.LessOrEqual(t, a.heads, 2)
+		require.LessOrEqual(t, a.lists, 2)
+	}
+}

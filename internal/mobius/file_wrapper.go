@@ -29,6 +29,8 @@ type File struct {
 	path           string // path to file directory
 	dataPath       string // path to the file data fork
 	dataOffset     int64
+	dataSize       int64 // remaining fork sizes before encoding for this peer
+	rsrcSize       int64
 	rsrcPath       string // path to the file resource fork
 	rsrcOffset     int64
 	infoPath       string // path to the file information fork
@@ -43,6 +45,10 @@ type File struct {
 // It applies resume entries by fork type. The information fork is always sent in full, and a
 // missing entry means the client has none of that fork.
 func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData, encoder *encoding.Encoder) (*File, error) {
+	return openDownload(fs, path, resume, nil, encoder)
+}
+
+func openDownload(fs FileStore, path string, resume *hotline.FileResumeData, offset *int64, encoder *encoding.Encoder) (*File, error) {
 	var dataOffset, rsrcOffset int64
 	if resume != nil {
 		for _, entry := range resume.Forks {
@@ -52,6 +58,17 @@ func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData, 
 			case hotline.ForkTypeMACR:
 				rsrcOffset = int64(entry.Offset)
 			}
+		}
+	}
+	if offset != nil {
+		dataOffset = *offset
+	}
+	// Resolve only an alias that this session may read. Its forks live
+	// beside the target, but its public name goes in the information fork.
+	name := filepath.Base(path)
+	if _, ok := wholeStore(fs).(pathResolver); ok {
+		if original, ok := aliasTarget(fs, path); ok {
+			fs, path = wholeStore(fs), original
 		}
 	}
 	f, err := newFile(fs, path, dataOffset, rsrcOffset)
@@ -68,7 +85,7 @@ func newDownloadFile(fs FileStore, path string, resume *hotline.FileResumeData, 
 	f.markIncomplete()
 	// The information fork can carry any name that an uploader chose. Send the one that the file is
 	// listed by, which is safe for clients to save it under.
-	f.Ffo.Info.Name = []byte(encodeNameLossy(encoder, f.Name))
+	f.Ffo.Info.Name = []byte(encodeNameLossy(encoder, name))
 	return f, nil
 }
 
@@ -126,26 +143,10 @@ func newFile(fs FileStore, path string, dataOffset, rsrcOffset int64) (*File, er
 	return &f, nil
 }
 
-// TotalSize returns the number of bytes left to send of the data and resource forks, for file
-// lists and file info. Of an upload that has not finished, these are the bytes received so far. A size that does not fit in 32 bits is given as the largest that does.
+// TotalSize returns the remaining bytes of both forks in the classic field.
+// Use the same file snapshot as the 64-bit companion.
 func (f *File) TotalSize() uint32 {
-	var s int64
-
-	info, err := f.fs.Stat(f.dataPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		// An upload that has not finished keeps its data fork under another name.
-		info, err = f.fs.Stat(f.incompletePath)
-	}
-	if err == nil {
-		s += info.Size() - f.dataOffset
-	}
-
-	info, err = f.fs.Stat(f.rsrcPath)
-	if err == nil {
-		s += info.Size() - f.rsrcOffset
-	}
-
-	return uint32(min(s, math.MaxUint32))
+	return uint32(min(uint64(f.dataSize)+uint64(f.rsrcSize), math.MaxUint32))
 }
 
 // rsrcForkSize returns the size of f's resource fork, 0 if it has none.
@@ -207,13 +208,12 @@ func (f *File) InfoForkWriter() (io.WriteCloser, error) {
 	return file, nil
 }
 
-func (f *File) incFileWriter() (io.WriteCloser, error) {
-	file, err := f.fs.OpenFile(f.incompletePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		return nil, err
+func (f *File) incFileWriter(resume bool) (io.WriteCloser, error) {
+	flags := os.O_CREATE | os.O_TRUNC | os.O_WRONLY
+	if resume {
+		flags = os.O_APPEND | os.O_WRONLY
 	}
-
-	return file, nil
+	return f.fs.OpenFile(f.incompletePath, flags, 0644)
 }
 
 func (f *File) dataForkReader() (io.ReadCloser, error) {
@@ -377,6 +377,7 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		}
 	}
 
+	f.dataSize = dataSize
 	f.Ffo.DataHeader = hotline.ForkHeader{
 		ForkType: hotline.ForkTypeDATA,
 		DataSize: clamp32(dataSize),
@@ -386,10 +387,34 @@ func (f *File) flattenedFileObject() (*hotline.FlattenedFileObject, error) {
 		return nil, fmt.Errorf("%w: offset %d, resource fork %d bytes", ErrResumeOffset, f.rsrcOffset, rsrcSize)
 	}
 	f.rsrcOffset = min(f.rsrcOffset, rsrcSize) // none of a fork that the client has more of
+	f.rsrcSize = rsrcSize - f.rsrcOffset
 	f.Ffo.ResourceHeader = hotline.ForkHeader{
 		ForkType: hotline.ForkTypeMACR,
 		DataSize: clamp32(rsrcSize - f.rsrcOffset),
 	}
 
 	return f.Ffo, nil
+}
+
+// wholeSize includes bytes already held by a resuming client.
+func (f *File) wholeSize() uint64 {
+	return uint64(f.dataSize+f.dataOffset) + uint64(f.rsrcSize+f.rsrcOffset)
+}
+
+// downloadSize prepares the fork headers for the same mode that sizes the reply.
+// A preview sends just the remaining data, without headers or resource fork.
+func (f *File) downloadSize(large, preview bool) (uint64, error) {
+	if large {
+		f.Ffo.DataHeader.SetLargeSize(uint64(f.dataSize))
+		f.Ffo.ResourceHeader.SetLargeSize(uint64(f.rsrcSize))
+		if preview {
+			return uint64(f.dataSize), nil
+		}
+		return f.Ffo.LargeTransferSize()
+	}
+	size, err := f.Ffo.TransferSize()
+	if preview && err == nil {
+		size = f.Ffo.DataHeader.DataSize
+	}
+	return uint64(size), err
 }

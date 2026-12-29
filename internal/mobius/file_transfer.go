@@ -271,6 +271,10 @@ type FileTransfer struct {
 	TransferSize     []byte
 	FolderItemCount  int
 	FileResumeData   *hotline.FileResumeData
+	offset64         *int64
+	largeFiles       bool
+	partialDigest    *hotline.PartialDigest // quoted with offset64 on an upload resume
+	upload           uploadHeader           // private to the claimed transfer connection
 	Options          []byte
 	bytesSentCounter *WriteCounter
 	ClientConn       *ClientConn
@@ -340,12 +344,16 @@ func (cc *ClientConn) NewFolderUploadTransfer(fileroot string, fileName, filePat
 }
 
 func (cc *ClientConn) newFileTransfer(transferType FileTransferType, fileroot string, fileName, filePath, size []byte, itemCount int, configure ...func(*FileTransfer)) *FileTransfer {
-	// Keep known sizes in canonical 32-bit form; nil means the size is unknown.
+	// Preserve the full length through queueing. A nil size means unknown.
 	var transferSize []byte
 	if len(size) == 1 || len(size) == 2 || len(size) == 4 {
 		transferSize = binary.BigEndian.AppendUint32(nil, fieldNumber(size))
 	}
+	if len(size) == 8 && (cc.largeFiles || transferType == FolderDownload || transferType == FileDownload) {
+		transferSize = bytes.Clone(size)
+	}
 	ft := &FileTransfer{
+		largeFiles:       cc.largeFiles,
 		FileName:         fileName,
 		FileRoot:         fileroot,
 		FilePath:         filePath,
@@ -384,8 +392,16 @@ func (ft *FileTransfer) String() string {
 	return fmt.Sprintf("%-21s %.3s%% %s\n", trunc, ft.percentComplete(), ft.formattedTransferSize())
 }
 
+func (ft *FileTransfer) length() (uint64, error) {
+	if len(ft.TransferSize) == 8 {
+		return binary.BigEndian.Uint64(ft.TransferSize), nil
+	}
+	n, err := (&hotline.Field{Data: ft.TransferSize}).DecodeUint32()
+	return uint64(n), err
+}
+
 func (ft *FileTransfer) percentComplete() string {
-	size, err := (&hotline.Field{Data: ft.TransferSize}).DecodeUint32()
+	size, err := ft.length()
 	if err != nil || size == 0 {
 		return "?"
 	}
@@ -398,7 +414,7 @@ func (ft *FileTransfer) percentComplete() string {
 }
 
 func (ft *FileTransfer) formattedTransferSize() string {
-	size, err := (&hotline.Field{Data: ft.TransferSize}).DecodeUint32()
+	size, err := ft.length()
 	if err != nil {
 		return "?"
 	}
@@ -470,24 +486,19 @@ func (fu *folderUpload) FormattedPath(decoder *encoding.Decoder) (string, error)
 
 func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, fs FileStore, rLogger *slog.Logger, preserveForks bool) error {
 	fs = fileTransfer.ClientConn.storeForReads(fs, fileTransfer.FileRoot)
-	hlFile, err := newDownloadFile(fs, fullPath, fileTransfer.FileResumeData, fileTransfer.textEncoder())
+	hlFile, err := openDownload(fs, fullPath, fileTransfer.FileResumeData, fileTransfer.offset64, fileTransfer.textEncoder())
 	if err != nil {
 		return fmt.Errorf("reading file header: %w", err)
 	}
 
 	// The download reply announced the transfer size, and the download may have waited in the
 	// queue since: a file that changed meanwhile no longer matches what the client expects.
-	if len(fileTransfer.TransferSize) == 4 {
-		announced := binary.BigEndian.Uint32(fileTransfer.TransferSize)
-		size := hlFile.Ffo.DataHeader.DataSize // a preview sends the data fork alone
-		if fileTransfer.Options == nil {
-			if size, err = hlFile.Ffo.TransferSize(); err != nil {
-				return fmt.Errorf("transfer size: %w", err)
-			}
-		}
-		if size != announced {
-			return fmt.Errorf("%w: %d bytes announced, %d now", ErrFileChanged, announced, size)
-		}
+	size, err := hlFile.downloadSize(fileTransfer.largeFiles, fileTransfer.Options != nil)
+	if err != nil {
+		return fmt.Errorf("transfer size: %w", err)
+	}
+	if announced, err := fileTransfer.length(); err == nil && size != announced {
+		return fmt.Errorf("%w: %d bytes announced, %d now", ErrFileChanged, announced, size)
 	}
 
 	rLogger.Info("Download file", "filePath", fullPath)
@@ -506,7 +517,7 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 	}
 	defer func() { _ = file.Close() }() // read-only: a close error loses nothing
 
-	if err := sendFork(w, file, hlFile.dataOffset, hlFile.Ffo.DataHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
+	if err := sendFork(w, file, hlFile.dataOffset, hlFile.dataSize, fileTransfer.bytesSentCounter); err != nil {
 		return fmt.Errorf("send data fork: %w", err)
 	}
 
@@ -517,11 +528,15 @@ func DownloadHandler(w io.Writer, fullPath string, fileTransfer *FileTransfer, f
 }
 
 // sendFork skips the bytes the client already has and sends exactly the advertised remainder.
-func sendFork(w io.Writer, r io.Reader, offset int64, size uint32, counter io.Writer) error {
-	if _, err := io.CopyN(io.Discard, r, offset); err != nil {
+func sendFork(w io.Writer, r io.Reader, offset, size int64, counter io.Writer) error {
+	if seeker, ok := r.(io.Seeker); ok && offset > 0 {
+		if _, err := seeker.Seek(offset, io.SeekStart); err != nil {
+			return fmt.Errorf("seek to resume offset: %w", err)
+		}
+	} else if _, err := io.CopyN(io.Discard, r, offset); err != nil {
 		return fmt.Errorf("skip to resume offset: %w", err)
 	}
-	_, err := io.CopyN(w, io.TeeReader(r, counter), int64(size))
+	_, err := io.CopyN(w, io.TeeReader(r, counter), size)
 	return err
 }
 
@@ -532,7 +547,7 @@ func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
 	if err := writeBinary(w, header); err != nil {
 		return fmt.Errorf("send resource fork header: %w", err)
 	}
-	if header.DataSize == 0 {
+	if hlFile.rsrcSize == 0 {
 		return nil
 	}
 	rFile, err := hlFile.rsrcForkFile()
@@ -540,7 +555,7 @@ func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
 		return fmt.Errorf("open resource fork: %w", err)
 	}
 	defer func() { _ = rFile.Close() }() // read-only: a close error loses nothing
-	if err := sendFork(w, rFile, hlFile.rsrcOffset, header.DataSize, counter); err != nil {
+	if err := sendFork(w, rFile, hlFile.rsrcOffset, hlFile.rsrcSize, counter); err != nil {
 		return fmt.Errorf("send resource fork: %w", err)
 	}
 	return nil
@@ -548,11 +563,6 @@ func sendRsrcFork(w io.Writer, hlFile *File, counter io.Writer) error {
 
 func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfer, fileStore FileStore, rLogger *slog.Logger, preserveForks bool) error {
 	var file io.WriteCloser
-
-	// A file upload has two possible cases:
-	// 1) Upload a new file
-	// 2) Resume a partially transferred file
-	//  We have to infer which case applies by inspecting what is already on the filesystem
 
 	// Check for existing file.  If found, do not proceed.  This is an invalid scenario, as the file upload transaction
 	// handler should have returned an error to the client indicating there was an existing file present.
@@ -565,34 +575,50 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 		return fmt.Errorf("check file existence: %w", err)
 	}
 
-	// The client sends the file from the offset it was given when it asked to upload, or from the
-	// start if it was given none. Bytes added to a partial file of another size, such as one that a
-	// second upload of the same file has started since, would corrupt it.
-	var offset, rsrcOffset int64
-	if fileTransfer.FileResumeData != nil {
-		for _, fork := range fileTransfer.FileResumeData.Forks {
-			switch fork.Fork {
-			case hotline.ForkTypeDATA:
-				offset = int64(fork.Offset)
-			case hotline.ForkTypeMACR:
-				rsrcOffset = int64(fork.Offset)
+	// Only a verified resume block permits appending to a large file.
+	// The information and resource forks always arrive whole in that mode.
+	var rsrcOffset int64
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if fileTransfer.largeFiles {
+		if fileTransfer.upload.resume {
+			if err := fileTransfer.verifyPartial(fileStore, fullPath); err != nil {
+				return err
+			}
+			flags = os.O_WRONLY | os.O_APPEND
+		} else {
+			flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		}
+		if !fileTransfer.upload.flattened {
+			return receiveRawUpload(rwc, fullPath, fileTransfer, fileStore, flags)
+		}
+	} else {
+		// The client sends the file from the offset it was given when it asked to upload, or from the
+		// start if it was given none. Bytes added to a partial file of another size, such as one that a
+		// second upload of the same file has started since, would corrupt it.
+		var offset int64
+		if fileTransfer.FileResumeData != nil {
+			for _, fork := range fileTransfer.FileResumeData.Forks {
+				switch fork.Fork {
+				case hotline.ForkTypeDATA:
+					offset = int64(fork.Offset)
+				case hotline.ForkTypeMACR:
+					rsrcOffset = int64(fork.Offset)
+				}
 			}
 		}
+		var partialSize int64
+		if info, err := fileStore.Stat(fullPath + IncompleteFileSuffix); err == nil {
+			partialSize = info.Size()
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("check partial file: %w", err)
+		}
+		if partialSize != offset {
+			return fmt.Errorf("partial file is %d bytes, but the upload starts at %d: %s", partialSize, offset, fullPath)
+		}
 	}
-	var partialSize int64
-	if info, err := fileStore.Stat(fullPath + IncompleteFileSuffix); err == nil {
-		partialSize = info.Size()
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("check partial file: %w", err)
-	}
-	if partialSize != offset {
-		return fmt.Errorf("partial file is %d bytes, but the upload starts at %d: %s", partialSize, offset, fullPath)
-	}
-
-	// If not found, open or create a new .incomplete file
-	file, err = fileStore.OpenFile(fullPath+IncompleteFileSuffix, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	file, err = fileStore.OpenFile(fullPath+IncompleteFileSuffix, flags, 0644)
 	if err != nil {
-		return fmt.Errorf("open temp file for uploade: %w", err)
+		return fmt.Errorf("open partial upload: %w", err)
 	}
 
 	// Every writer is closed however the upload ends: one left open holds a descriptor, and on a
@@ -629,7 +655,7 @@ func UploadHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileTransfe
 		files, iForkWriter = append(files, iFork), iFork
 	}
 
-	receiveErr := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+	receiveErr := fileTransfer.receiveObject(rwc, hotline.ForkWriters{
 		Data: io.MultiWriter(file, fileTransfer.bytesSentCounter),
 		Rsrc: io.MultiWriter(rForkWriter, fileTransfer.bytesSentCounter),
 		Info: iForkWriter,
@@ -695,7 +721,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		return err
 	}
 
-	return walkFolderDownload(fileStore, walkRoot, false, func(walkPath string, info fs.FileInfo) error {
+	return walkFolderDownload(fileStore, walkRoot, fileTransfer.largeFiles, func(fileStore FileStore, walkPath string, info fs.FileInfo, _ uint64) error {
 		subPath, err := filepath.Rel(walkRoot, walkPath)
 		if err != nil {
 			return fmt.Errorf("map folder download path: %w", err)
@@ -747,7 +773,7 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 		if err != nil {
 			return err
 		}
-		transferSize, err := hlFile.Ffo.TransferSize()
+		transferSize, err := hlFile.downloadSize(fileTransfer.largeFiles, false)
 		if err != nil {
 			return err
 		}
@@ -757,8 +783,13 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			"TransferSize", fmt.Sprintf("%08x", transferSize),
 		)
 
-		// Send file size to client
-		if _, err := rwc.Write(binary.BigEndian.AppendUint32(nil, transferSize)); err != nil {
+		// This advisory length always takes four bytes. Zero means read the
+		// complete size from the fork headers.
+		var itemSize uint32
+		if transferSize <= math.MaxUint32 {
+			itemSize = uint32(transferSize)
+		}
+		if _, err := rwc.Write(be32(itemSize)); err != nil {
 			rLogger.Error("Error sending file size", "err", err)
 			return fmt.Errorf("error sending file size: %w", err)
 		}
@@ -769,11 +800,11 @@ func DownloadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *Fil
 			return fmt.Errorf("error sending flat file object: %w", err)
 		}
 
-		file, err := fileStore.Open(walkPath)
+		file, err := hlFile.dataForkReader()
 		if err != nil {
 			return fmt.Errorf("error opening file: %w", err)
 		}
-		if err := sendFork(rwc, file, hlFile.dataOffset, hlFile.Ffo.DataHeader.DataSize, fileTransfer.bytesSentCounter); err != nil {
+		if err := sendFork(rwc, file, hlFile.dataOffset, hlFile.dataSize, fileTransfer.bytesSentCounter); err != nil {
 			_ = file.Close()
 			return fmt.Errorf("error sending file: %w", err)
 		}
@@ -823,6 +854,9 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 		if _, err := io.ReadFull(rwc, fu.PathItemCount[:]); err != nil {
 			return err
 		}
+		if binary.BigEndian.Uint16(fu.DataSize[:]) < 4 {
+			return fmt.Errorf("invalid folder upload item header")
+		}
 		fu.FileNamePath = make([]byte, binary.BigEndian.Uint16(fu.DataSize[:])-4) // -4 to subtract the length of the DataSize and IsFolder fields
 		if _, err := io.ReadFull(rwc, fu.FileNamePath); err != nil {
 			return err
@@ -867,8 +901,20 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			if err == nil {
-				nextAction = hotline.FolderActionResumeFile
+			// RFLT within a folder has no 64-bit offset. Ask for a whole
+			// object if the partial cannot be represented.
+			if err == nil && nextAction != hotline.FolderActionNextFile && incompleteFile.Size() <= math.MaxUint32 {
+				// RFLT cannot distinguish a fully resumed resource fork from
+				// one that disappeared locally. If the last upload reached
+				// MACR, request the entire item again, including fresh DATA.
+				side := path.Join(path.Dir(itemPath), rsrcForkNamePrefix+path.Base(itemPath))
+				resource, err := fileStore.Stat(side)
+				switch {
+				case errors.Is(err, fs.ErrNotExist), err == nil && resource.Size() == 0:
+					nextAction = hotline.FolderActionResumeFile
+				case err != nil:
+					return err
+				}
 			}
 
 			if _, err := rwc.Write(nextAction.Bytes()); err != nil {
@@ -879,7 +925,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 			case hotline.FolderActionNextFile:
 				continue
 			case hotline.FolderActionResumeFile:
-				fileResumeData := uploadResumeData(fileStore, itemPath, incompleteFile.Size(), preserveForks)
+				fileResumeData := uploadResumeData(fileStore, itemPath, incompleteFile.Size(), false)
 				b, err := fileResumeData.MarshalBinary()
 				if err != nil {
 					return err
@@ -896,7 +942,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 					return err
 				}
 
-				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks, int64(fileResumeData.Forks[1].Offset)); err != nil {
+				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks, fileResumeData); err != nil {
 					return fmt.Errorf("resumed file: %w", err)
 				}
 
@@ -907,7 +953,7 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 
 				rLogger.Info("Starting file transfer", "path", itemPath, "fileNum", i+1, "fileSize", binary.BigEndian.Uint32(fileSize))
 
-				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks, 0); err != nil {
+				if err := receiveFolderFile(rwc, itemPath, fileTransfer, fileStore, preserveForks, nil); err != nil {
 					return err
 				}
 			}
@@ -927,15 +973,24 @@ func UploadFolderHandler(rwc io.ReadWriter, fullPath string, fileTransfer *FileT
 }
 
 // receiveFolderFile receives one file of a folder upload, whole or from where its partial file
-// ends, and gives it its final name. A resumed file comes with its information fork in full, and
-// with its resource fork from rsrcOffset, the offset the client was given for it.
-func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfer, fileStore FileStore, preserveForks bool, rsrcOffset int64) error {
+// ends, and gives it its final name. Both sidecars are always sent in full.
+func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfer, fileStore FileStore, preserveForks bool, resume *hotline.FileResumeData) error {
 	hlFile, err := NewFile(fileStore, itemPath, 0)
 	if err != nil {
 		return err
 	}
 
-	data, err := hlFile.incFileWriter()
+	if resume != nil {
+		// An intervening write invalidates the offset quoted for this item.
+		partial, err := fileStore.Stat(hlFile.incompletePath)
+		if err != nil {
+			return err
+		}
+		if partial.Size() != int64(resume.Forks[0].Offset) {
+			return errors.New("folder item changed during resume")
+		}
+	}
+	data, err := hlFile.incFileWriter(resume != nil)
 	if err != nil {
 		return err
 	}
@@ -958,14 +1013,14 @@ func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfe
 		}
 		files, info = append(files, iFork), iFork
 
-		rFork, err := hlFile.rsrcForkWriter(rsrcOffset)
+		rFork, err := hlFile.rsrcForkWriter(0)
 		if err != nil {
 			return errors.Join(err, closeAll())
 		}
 		files, rsrc = append(files, rFork), rFork
 	}
 
-	receiveErr := hotline.ReceiveFile(rwc, hotline.ForkWriters{
+	receiveErr := fileTransfer.receiveObject(rwc, hotline.ForkWriters{
 		Data: io.MultiWriter(data, fileTransfer.bytesSentCounter),
 		Rsrc: io.MultiWriter(rsrc, fileTransfer.bytesSentCounter),
 		Info: info,
@@ -978,5 +1033,11 @@ func receiveFolderFile(rwc io.Reader, itemPath string, fileTransfer *FileTransfe
 		return fmt.Errorf("close file: %w", closeErr)
 	}
 
+	// A previous attempt may have used a different preservation setting.
+	if !preserveForks && hlFile.rsrcSize > 0 {
+		if err := fileStore.Remove(hlFile.rsrcPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	return fileStore.Rename(itemPath+IncompleteFileSuffix, itemPath)
 }

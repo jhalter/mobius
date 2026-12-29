@@ -47,6 +47,7 @@ type ClientConn struct {
 	// the field at all: see oldClient.
 	Version     uint16
 	SentVersion bool
+	largeFiles  bool // negotiated once at login, before the connection is published
 
 	Server *Server
 

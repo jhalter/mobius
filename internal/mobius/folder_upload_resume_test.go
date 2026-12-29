@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jhalter/hotline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -119,4 +120,45 @@ func TestUploadFolderResumeKeepsResourceFork(t *testing.T) {
 	assert.Equal(t, "resources", string(rsrc))
 	_, err = store.Stat(file.infoPath)
 	assert.NoError(t, err)
+}
+
+func TestFolderUploadRestartsItemWithOldResourceFork(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		large, preserve bool
+		resource        []byte
+	}{
+		{"missing resource", true, true, nil},
+		{"replacement resource", true, true, []byte("new fork")},
+		{"preservation disabled", true, false, nil},
+		{"classic", false, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := NewOSFileStore(root)
+			item := filepath.Join(root, "a")
+			side := rsrcPath(root, "a")
+			require.NoError(t, store.WriteFile(item+IncompleteFileSuffix, []byte("old"), 0644))
+			require.NoError(t, store.WriteFile(side, []byte("oldfork"), 0644))
+
+			header, err := (hotline.FolderItemHeader{Path: []string{"a"}}).MarshalBinary()
+			require.NoError(t, err)
+			payload := flatFileBytes("a", []byte("new"), tc.resource)
+			wire := append(append(header, be32(uint32(len(payload)))...), payload...)
+			ft := &FileTransfer{Type: FolderUpload, largeFiles: tc.large, FolderItemCount: 1, bytesSentCounter: &WriteCounter{}}
+			var actions bytes.Buffer
+			require.NoError(t, UploadFolderHandler(readWriter{r: bytes.NewReader(wire), w: &actions}, root, ft, store, NewTestLogger(), tc.preserve))
+			require.Equal(t, append(hotline.FolderActionNextFile.Bytes(), hotline.FolderActionSendFile.Bytes()...), actions.Bytes())
+			data, err := store.ReadFile(item)
+			require.NoError(t, err)
+			require.Equal(t, "new", string(data))
+			fork, err := store.ReadFile(side)
+			if !tc.preserve {
+				require.ErrorIs(t, err, fs.ErrNotExist)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, string(tc.resource), string(fork))
+			}
+		})
+	}
 }

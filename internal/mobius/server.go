@@ -1035,6 +1035,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 
 	encodedPassword := clientLogin.Field(hotline.FieldUserPassword).Data
 	c.setVersion(clientLogin.Field(hotline.FieldVersion).Data)
+	c.largeFiles = hotline.ParseCapabilities(clientLogin.Field(hotline.FieldCapabilities).Data)&hotline.LargeFiles != 0
 
 	// If authentication fails, send an error reply
 	if !c.Authenticate(login, encodedPassword) {
@@ -1098,11 +1099,15 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 	// dereference Account, so a client must never be visible before login completes.
 	s.ClientMgr.Add(c)
 
-	c.Send(c.NewReply(&clientLogin,
+	loginFields := []hotline.Field{
 		hotline.NewField(hotline.FieldVersion, []byte{0x00, 0xbe}),
 		hotline.NewField(hotline.FieldCommunityBannerID, []byte{0, 0}),
 		hotline.NewField(hotline.FieldServerName, []byte(s.liveConfig().Name)),
-	))
+	}
+	if c.largeFiles {
+		loginFields = append(loginFields, hotline.LargeFiles.Field())
+	}
+	c.Send(c.NewReply(&clientLogin, loginFields...))
 
 	// Send user access privs so client UI knows how to behave. As on the original servers, a
 	// client that is yet to agree is sent them after the reply to its 121 Agreed.
@@ -1215,6 +1220,21 @@ const maxRequestSize = 64 << 10
 var errFileTransferRequest = errors.New("error reading file transfer")
 var errFileTransferReference = errors.New("invalid transaction ID")
 
+// HTXF has no separate upload acknowledgement. A clean EOF tells the
+// sender that the upload finished, even if its writes were buffered before
+// we rejected it. Reset TCP on failure, bypassing TLS's clean close_notify.
+func abortUpload(rwc io.ReadWriter) {
+	if conn, ok := rwc.(*tls.Conn); ok {
+		rwc = conn.NetConn()
+	}
+	if tcp, ok := rwc.(*net.TCPConn); ok {
+		_ = tcp.SetLinger(0)
+	}
+	if conn, ok := rwc.(io.Closer); ok {
+		_ = conn.Close()
+	}
+}
+
 // handleFileTransfer receives a client net.Conn from the file transfer server, performs the requested transfer type, then closes the connection
 func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err error) {
 	defer dontPanic(s.Logger)
@@ -1229,14 +1249,24 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 	if err := header.UnmarshalBinary(b); err != nil {
 		return fmt.Errorf("%w: %w", errFileTransferRequest, err)
 	}
-	setReadTimeout(rwc, 0)
+	flags := binary.BigEndian.Uint32(b[12:])
+	if flags&(hotline.TransferSize64|hotline.TransferResume) == 0 {
+		setReadTimeout(rwc, 0)
+	}
 
 	// Claiming removes the pending transfer, so a reference number works for one connection only.
 	// The number is left out of the error: a rejected number can never be used again.
 	fileTransfer, err := s.FileTransferMgr.Claim(header.RefNum)
 	if err != nil {
+		// An expired reference may belong to an upload already in flight.
+		// Preserve the clean close for a classic download (zero length).
+		if header.DataSize != 0 || flags&hotline.TransferLargeFile != 0 {
+			abortUpload(rwc)
+		}
 		return fmt.Errorf("%w: %w", errFileTransferReference, err)
 	}
+
+	upload := fileTransfer.Type == FileUpload || fileTransfer.Type == FolderUpload
 
 	// As on the original servers, a connection that says it is for a folder gets nothing of a
 	// transfer that is not one, and is closed.
@@ -1256,6 +1286,11 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		defer s.FileTransferMgr.Done(fileTransfer)
 		// Free the download slot now rather than after the close delay below.
 		s.downloadQueue().Release(fileTransfer)
+
+		if err != nil && upload {
+			abortUpload(rwc)
+			return
+		}
 
 		// Wait a few seconds before closing the connection: this is a workaround for problems
 		// observed with Windows clients where the client must initiate close of the TCP connection before
@@ -1279,7 +1314,9 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 	// Cancelling a transfer closes its connection, which interrupts a read or write under way.
 	if fileTransfer.ctx != nil {
 		stop := context.AfterFunc(fileTransfer.ctx, func() {
-			if c, ok := rwc.(io.Closer); ok {
+			if upload {
+				abortUpload(rwc)
+			} else if c, ok := rwc.(io.Closer); ok {
 				_ = c.Close()
 			}
 		})
@@ -1295,6 +1332,15 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 	// Comparing pointers also rejects a newer session that reused the client ID.
 	if s.ClientMgr.Get(fileTransfer.ClientConn.ID) != fileTransfer.ClientConn {
 		return fmt.Errorf("%w: %w", errFileTransferReference, ErrTransferOwnerGone)
+	}
+
+	// The extension follows the base header. Check the owner and negotiation
+	// first, and keep the header deadline until the last length byte arrives.
+	if err := fileTransfer.readExtensions(rwc, flags, header.DataSize); err != nil {
+		return fmt.Errorf("%w: %w", errFileTransferRequest, err)
+	}
+	if flags&(hotline.TransferSize64|hotline.TransferResume) != 0 {
+		setReadTimeout(rwc, 0)
 	}
 
 	// A queued download keeps its connection open, sending nothing, until it gets a slot. Its
@@ -1376,10 +1422,11 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 		}
 		defer end()
 
+		size, _ := fileTransfer.length()
 		rLogger.Info(
 			"Folder upload started",
 			"dstPath", fullPath,
-			"TransferSize", fieldNumber(fileTransfer.TransferSize), // 0 when the client gave none
+			"TransferSize", size, // 0 when the client gave none
 			"FolderItemCount", fileTransfer.FolderItemCount,
 		)
 

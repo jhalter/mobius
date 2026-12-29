@@ -55,7 +55,7 @@ func listItems(t *testing.T, store FileStore, dir string) map[string]hotline.Fil
 }
 
 // Clients crawl whole libraries, so a file list must not ask the store about each file what the
-// folder's own list has told it. The store is asked once for the folder, once for the names in
+// folder's own list has told it. The store is asked once for the folder, once for the children in
 // each folder in it, which are counted, and for the stored information of a file that has some.
 func TestFileListAsksTheStoreOnlyWhatItsFolderDoesNotTell(t *testing.T) {
 	root := t.TempDir()
@@ -80,8 +80,12 @@ func TestFileListAsksTheStoreOnlyWhatItsFolderDoesNotTell(t *testing.T) {
 	assert.Equal(t, uint32(1), items["Sub"].Size)
 
 	assert.Zero(t, store.stats.Load(), "nothing is asked about a file")
-	assert.Equal(t, int64(1), store.readDirs.Load(), "the folder")
-	assert.Equal(t, int64(1), store.namesRead.Load(), "the folder in it")
+	assert.Equal(t, int64(2), store.readDirs.Load(), "classic counts check the sizes in the subfolder")
+	assert.Zero(t, store.namesRead.Load())
+	_, err := listFolder(true, store, dir, []string{`^\.`}, encoding.Nop.NewEncoder(), NewTestLogger())
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), store.readDirs.Load(), "a large-file session lists just the folder")
+	assert.Equal(t, int64(1), store.namesRead.Load(), "only the names in its subfolder")
 	assert.Zero(t, store.readFiles.Load())
 
 	// Stored information is read, and only where there is some.

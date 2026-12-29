@@ -26,6 +26,7 @@ Then connect a Hotline client to `localhost:5500`, either as a guest or as `admi
 
 - Public chat, private chat rooms, private messages, and broadcasts
 - File library with browsing, uploads and downloads
+- [Large file uploads and downloads](https://github.com/fogWraith/Hotline/blob/8c46c7ae48b802a79366255b19fecd63dcfe6ea5/Docs/Protocol/Capabilities-Large-File.md) for clients that negotiate them at login. Files of 4 GiB or more are hidden from classic clients. The server accepts flattened and raw uploads. Resuming a negotiated file upload requires a matching digest of the partial data fork.
 - Download queueing and per-IP session limits
 - Threaded news and the classic message board, with [RSS and Atom feeds imported into news](docs/feed-backed-news.md)
 - [User accounts](docs/administration.md) with per-account permissions and file libraries, managed from a Hotline client

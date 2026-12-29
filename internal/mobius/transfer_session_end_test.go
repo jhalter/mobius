@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -148,7 +149,7 @@ func TestE2E_UploadEndsWhenItsUserIsDisconnected(t *testing.T) {
 	// The server closes the transfer connection, which the client had left open.
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
 	_, err := io.ReadAll(conn)
-	require.NoError(t, err, "the transfer connection was closed")
+	require.ErrorIs(t, err, syscall.ECONNRESET, "the incomplete upload must not end with a successful EOF")
 	dir := filepath.Join(s.cfgDir, "Files", "Uploads")
 	require.Eventually(t, func() bool { return !s.srv.uploads.activeIn(dir) },
 		5*time.Second, time.Millisecond, "the upload has ended")

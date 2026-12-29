@@ -29,10 +29,14 @@ func fileTypeFromInfo(info fs.FileInfo) (ft hotline.FileType) {
 }
 
 func GetFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
+	return getFileNameList(false, fileStore, path, ignoreList, encoder, logger)
+}
+
+func getFileNameList(large bool, fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	// A file can be gone by the time it is looked at, most often because its upload finished and it
 	// got its final name. Clients ask for a list just then, so read the folder again.
 	for range 3 {
-		fields, err = readFileNameList(fileStore, path, ignoreList, encoder, logger)
+		fields, err = listFolder(large, fileStore, path, ignoreList, encoder, logger)
 		if !errors.Is(err, os.ErrNotExist) {
 			break
 		}
@@ -93,6 +97,56 @@ func itemNames(store FileStore, name string) ([]string, error) {
 	return names, err
 }
 
+// listedItemCount counts immediate children, unlike the recursive transfer
+// count. Only a classic peer needs sizes here to exclude oversized files.
+func listedItemCount(store FileStore, dir string, ignore []string, large bool) (uint64, error) {
+	var count uint64
+	if large {
+		names, err := itemNames(store, dir)
+		if err != nil {
+			return 0, err
+		}
+		for _, name := range names {
+			if !ignoreFile(name, ignore) {
+				count++
+			}
+		}
+		return count, nil
+	}
+	entries, err := store.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	listed := newListedFolder(store, dir, entries)
+	for _, entry := range entries {
+		if ignoreFile(entry.Name(), ignore) {
+			continue
+		}
+		if !entry.IsDir() {
+			path := filepath.Join(dir, entry.Name())
+			if info, err := listed.Stat(path); err == nil && !info.IsDir() && itemSize(listed, path, info, store, entry.Type()&fs.ModeSymlink != 0) > math.MaxUint32 {
+				continue
+			}
+		}
+		count++
+	}
+	return count, nil
+}
+
+// itemSize includes the resource fork but excludes its stored Finder information.
+func itemSize(store FileStore, path string, info fs.FileInfo, access FileStore, alias bool) uint64 {
+	if alias {
+		if original, ok := aliasTarget(access, path); ok {
+			store, path = wholeStore(access), original
+		}
+	}
+	size := uint64(info.Size())
+	if side, err := store.Stat(filepath.Join(filepath.Dir(path), rsrcForkNamePrefix+filepath.Base(path))); err == nil {
+		size += uint64(side.Size())
+	}
+	return size
+}
+
 // listedFolder is a store for describing the files of one folder, whose list it has. What the
 // list tells is not asked of the store again: whether a file has a partial upload, a resource
 // fork or stored information beside it, and how large each is. A file list would otherwise ask
@@ -150,6 +204,10 @@ func (l *listedFolder) Stat(name string) (fs.FileInfo, error) {
 }
 
 func readFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
+	return listFolder(false, fileStore, path, ignoreList, encoder, logger)
+}
+
+func listFolder(large bool, fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	files, err := fileStore.ReadDir(path)
 	if err != nil {
 		return fields, fmt.Errorf("error reading path: %s: %w", path, err)
@@ -158,6 +216,7 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 
 	for _, file := range files {
 		var fnwi hotline.FileNameWithInfo
+		var size uint64
 
 		if ignoreFile(file.Name(), ignoreList) {
 			continue
@@ -189,38 +248,27 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			case target.IsDir():
 				fileInfo = target
 			default:
-				fnwi.Size = uint32(target.Size())
+				size = uint64(target.Size())
 				ft := hotline.FileTypeFromFilename(target.Name())
 				fnwi.Type, fnwi.Creator = ft.TypeCode, ft.CreatorCode
 				// As on the original servers, an alias of a file has its original's type, creator
 				// and size.
 				if original, ok := aliasTarget(fileStore, filepath.Join(path, file.Name())); ok {
 					if hlFile, err := NewFile(wholeStore(fileStore), original, 0); err == nil && hlFile.infoErr == nil {
-						fnwi.Size = hlFile.TotalSize()
+						size = hlFile.wholeSize()
 						fnwi.Type, fnwi.Creator = hlFile.Ffo.Info.TypeSignature, hlFile.Ffo.Info.CreatorSignature
 					}
 				}
 			}
 		}
 		if fileInfo.IsDir() {
-			names, err := itemNames(fileStore, filepath.Join(path, file.Name()))
-			// Keep upload destinations visible without disclosing their contents.
+			size, err = listedItemCount(fileStore, filepath.Join(path, file.Name()), ignoreList, large)
 			if err != nil && !errors.Is(err, ErrDropBoxAccess) {
-				return fields, fmt.Errorf("readDir: %w", err)
+				return nil, fmt.Errorf("readDir: %w", err)
 			}
-
-			var c uint32
-			for _, name := range names {
-				if !ignoreFile(name, ignoreList) {
-					c += 1
-				}
-			}
-
-			fnwi.Size = c
 			fnwi.Type = fileTypeFLDR // and no creator
 		} else if fileInfo.Mode()&os.ModeSymlink == 0 {
-			// the Hotline protocol does not support file sizes > 4GiB due to the 4 byte field size, so skip them
-			if fileInfo.Size() > math.MaxUint32 {
+			if !large && fileInfo.Size() > math.MaxUint32 {
 				continue
 			}
 
@@ -231,9 +279,9 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			}
 			if err != nil {
 				ft := fileTypeFromInfo(fileInfo)
-				fnwi.Size, fnwi.Type, fnwi.Creator = uint32(fileInfo.Size()), ft.TypeCode, ft.CreatorCode
+				size, fnwi.Type, fnwi.Creator = uint64(fileInfo.Size()), ft.TypeCode, ft.CreatorCode
 			} else {
-				fnwi.Size = hlFile.TotalSize()
+				size = hlFile.wholeSize()
 				fnwi.Type = hlFile.Ffo.Info.TypeSignature
 				fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
 				err = hlFile.infoErr
@@ -258,6 +306,10 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			continue
 		}
 
+		if !large && size > math.MaxUint32 {
+			continue
+		}
+		fnwi.Size = uint32(min(size, math.MaxUint32))
 		fnwi.Name = []byte(encodedName)
 
 		b, err := fnwi.MarshalBinary()
@@ -265,6 +317,9 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			return nil, fmt.Errorf("error io.ReadAll: %w", err)
 		}
 		fields = append(fields, hotline.NewField(hotline.FieldFileNameWithInfo, b))
+		if large {
+			fields = append(fields, hotline.NewSizeField(hotline.FieldFileSize64, size))
+		}
 	}
 
 	return fields, nil
@@ -286,10 +341,24 @@ func folderDownloadRoot(store FileStore, name string) (string, error) {
 	}
 }
 
+// folderIndex holds the entries of one R2 walk. Only metadata is cached.
+type folderIndex struct {
+	FileStore
+	paths []string
+	infos map[string]fs.FileInfo
+}
+
+func (s *folderIndex) Stat(name string) (fs.FileInfo, error) {
+	if info, ok := s.infos[name]; ok {
+		return info, nil
+	}
+	return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+}
+
 // walkFolderDownload visits the items sent in a folder download. Resource forks
 // contribute to the byte total but never get their own item headers.
-func walkFolderDownload(store FileStore, root string, includeResourceForks bool, visit func(string, fs.FileInfo) error) error {
-	return store.Walk(root, func(path string, info fs.FileInfo, err error) error {
+func walkFolderDownload(store FileStore, root string, large bool, visit func(FileStore, string, fs.FileInfo, uint64) error) error {
+	visitItem := func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -301,58 +370,85 @@ func walkFolderDownload(store FileStore, root string, includeResourceForks bool,
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
-			if !includeResourceForks || !strings.HasPrefix(info.Name(), rsrcForkNamePrefix) {
+			return nil
+		}
+		var size uint64
+		if !info.IsDir() {
+			alias := info.Mode()&fs.ModeSymlink != 0
+			if alias {
+				if target, err := store.Stat(path); err == nil && !target.IsDir() {
+					info = target
+				}
+			}
+			size = itemSize(store, path, info, store, alias)
+			if !large && size > math.MaxUint32 {
 				return nil
 			}
 		}
-		return visit(path, info)
-	})
-}
-
-// CalcTotalSize adds up the sizes of the data and resource forks in a folder
-// download, as Hotline Server 1.9.1 does.
-func CalcTotalSize(fileStore FileStore, filePath string) ([]byte, error) {
-	var totalSize uint32
-	root, err := folderDownloadRoot(fileStore, filePath)
-	if err != nil {
-		return nil, err
+		return visit(store, path, info, size)
 	}
-	err = walkFolderDownload(fileStore, root, true, func(_ string, info fs.FileInfo) error {
-		if !info.IsDir() {
-			totalSize += uint32(info.Size())
+	walk := store.Walk
+	if _, ok := wholeStore(store).(*R2FileStore); ok {
+		// R2 has already listed every visible object, including sidecars.
+		// Keep that snapshot only for this walk, never across queue waits.
+		index := &folderIndex{FileStore: store, infos: make(map[string]fs.FileInfo)}
+		if err := walk(root, func(p string, fi fs.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if p != root && fi.IsDir() && strings.HasPrefix(fi.Name(), ".") {
+				return filepath.SkipDir
+			}
+			index.infos[p] = fi
+			index.paths = append(index.paths, p)
+			return nil
+		}); err != nil {
+			return err
+		}
+		store = index
+		for _, p := range index.paths {
+			if err := visitItem(p, index.infos[p], nil); err != nil {
+				return err
+			}
 		}
 		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-
-	bs := make([]byte, 4)
-	binary.BigEndian.PutUint32(bs, totalSize)
-
-	return bs, nil
+	return walk(root, visitItem)
 }
 
-// CalcItemCount counts the file and folder headers in a folder download.
-func CalcItemCount(fileStore FileStore, filePath string) ([]byte, error) {
-	var itemCount uint16
-
-	root, err := folderDownloadRoot(fileStore, filePath)
+// folderTotals uses the same walk and visibility rules as the data connection.
+func folderTotals(store FileStore, path string, large bool) (size, count uint64, err error) {
+	root, err := folderDownloadRoot(store, path)
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
-	err = walkFolderDownload(fileStore, root, false, func(string, fs.FileInfo) error {
-		itemCount++
+	err = walkFolderDownload(store, root, large, func(_ FileStore, _ string, _ fs.FileInfo, bytes uint64) error {
+		if bytes > math.MaxInt64-size {
+			return errors.New("folder exceeds transfer limit")
+		}
+		size += bytes
+		count++
 		return nil
 	})
+	return
+}
+
+// CalcTotalSize returns the classic, four-byte total for a folder download.
+func CalcTotalSize(store FileStore, path string) ([]byte, error) {
+	n, _, err := folderTotals(store, path, false)
 	if err != nil {
 		return nil, err
 	}
+	return be32(uint32(min(n, math.MaxUint32))), nil
+}
 
-	bs := make([]byte, 2)
-	binary.BigEndian.PutUint16(bs, itemCount)
-
-	return bs, nil
+// CalcItemCount returns the classic two-byte count for a folder download.
+func CalcItemCount(store FileStore, path string) ([]byte, error) {
+	_, n, err := folderTotals(store, path, false)
+	if err != nil {
+		return nil, err
+	}
+	return binary.BigEndian.AppendUint16(nil, uint16(min(n, math.MaxUint16))), nil
 }
 
 func ignoreFile(fileName string, ignoreList []string) bool {

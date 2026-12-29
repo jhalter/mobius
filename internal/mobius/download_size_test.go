@@ -2,6 +2,7 @@ package mobius
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io/fs"
 	"log/slog"
 	"math"
@@ -219,11 +220,16 @@ func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	assert.NotZero(t, res[0].ErrorCode)
 	assert.Equal(t, ErrMsgDownloadFile, string(res[0].Field(hotline.FieldError).Data))
 
-	// A file list shows the file, with the largest size that fits rather than a wrapped one.
+	// Classic peers cannot fetch this file. Only a negotiated listing includes it.
 	fields, err := GetFileNameList(store, root, []string{`^\.`}, // the default, which hides the fork sidecars
 		charmap.Macintosh.NewEncoder(), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
-	require.Len(t, fields, 1)
+	require.Empty(t, fields)
+	fields, err = getFileNameList(true, store, root, []string{`^\.`}, charmap.Macintosh.NewEncoder(), NewTestLogger())
+	require.NoError(t, err)
+	require.Len(t, fields, 2)
+	assert.Equal(t, hotline.FieldFileSize64, fields[1].Type)
+	assert.Greater(t, binary.BigEndian.Uint64(fields[1].Data), uint64(math.MaxUint32))
 	var fnwi hotline.FileNameWithInfo
 	require.NoError(t, fnwi.UnmarshalBinary(fields[0].Data))
 	assert.Equal(t, uint32(math.MaxUint32), fnwi.Size)

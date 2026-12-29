@@ -101,6 +101,9 @@ func HandleGetFileInfo(cc *ClientConn, t *Transaction) (res []Transaction) {
 	if fw.Ffo.Info.TypeSignature != fileTypeFLDR {
 		// Only a file has a size: in two bytes when it fits in them.
 		fields = append(append([]hotline.Field{fileType}, names...), hotline.NewField(hotline.FieldFileSize, beNum(fw.TotalSize())))
+		if cc.largeFiles {
+			fields = append(fields, hotline.NewSizeField(hotline.FieldFileSize64, fw.wholeSize()))
+		}
 	} else {
 		fields = append(names, fileType)
 	}
@@ -587,7 +590,7 @@ func HandleGetFileNameList(cc *ClientConn, t *Transaction) (res []Transaction) {
 		return cc.NewErrReply(t, ErrMsgFileListNotFound)
 	}
 
-	fileNames, err := GetFileNameList(cc.ReadFileStore(), fullPath, cc.Server.liveConfig().IgnoreFiles, cc.TextEncoder(), cc.Logger)
+	fileNames, err := getFileNameList(cc.largeFiles, cc.ReadFileStore(), fullPath, cc.Server.liveConfig().IgnoreFiles, cc.TextEncoder(), cc.Logger)
 	if errors.Is(err, ErrDropBoxAccess) {
 		// As in the original servers, a Drop Box looks empty to those who may not see inside, so
 		// that they can open it and upload to it without being shown an error.
