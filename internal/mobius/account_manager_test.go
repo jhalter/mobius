@@ -516,6 +516,31 @@ func TestNewYAMLAccountManager_RejectsMissingLogin(t *testing.T) {
 	}
 }
 
+// On exFAT and FAT volumes macOS keeps a "._" file beside each account file. The loader passes
+// over it, and still loads an account whose login begins with "._".
+func TestNewYAMLAccountManager_SkipsAppleDoubleFiles(t *testing.T) {
+	dir := t.TempDir()
+	am := emptyAccountManager(dir)
+	require.NoError(t, am.Create(Account{Login: "bob", Name: "Bob"}))
+	require.NoError(t, am.Create(Account{Login: "._dotted", Name: "Dotted"}))
+	require.FileExists(t, path.Join(dir, "._dotted.yaml"))
+	sideFile := append([]byte{0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00}, "Mac OS X        "...)
+	require.NoError(t, os.WriteFile(path.Join(dir, "._bob.yaml"), sideFile, 0600))
+
+	loaded, err := NewYAMLAccountManager(dir)
+	require.NoError(t, err)
+	var logins []string
+	for _, account := range loaded.List() {
+		logins = append(logins, account.Login)
+	}
+	assert.Equal(t, []string{"._dotted", "bob"}, logins)
+
+	// Only a "._" file is passed over: the same contents under another name are a broken account.
+	require.NoError(t, os.WriteFile(path.Join(dir, "carol.yaml"), sideFile, 0600))
+	_, err = NewYAMLAccountManager(dir)
+	assert.ErrorContains(t, err, "carol.yaml")
+}
+
 func TestYAMLAccountManager_ReplacesAccountFile(t *testing.T) {
 	for _, login := range []string{"guest", "renamed", "Guest"} {
 		t.Run(login, func(t *testing.T) {

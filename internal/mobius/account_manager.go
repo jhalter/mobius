@@ -1,6 +1,7 @@
 package mobius
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -87,6 +88,9 @@ func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read account: %w", err)
 		}
+		if isAppleDouble(entry.Name(), fileContents) {
+			continue
+		}
 
 		if err := yaml.Unmarshal(fileContents, &account); err != nil {
 			return nil, fmt.Errorf("unmarshal %s: %w", filePath, err)
@@ -119,6 +123,17 @@ func NewYAMLAccountManager(accountDir string) (*YAMLAccountManager, error) {
 		}
 	}
 	return am, nil
+}
+
+// appleDoubleMagic begins an AppleDouble file.
+var appleDoubleMagic = []byte{0x00, 0x05, 0x16, 0x07}
+
+// isAppleDouble reports whether a file is one that macOS keeps beside another to hold what the
+// volume cannot: on exFAT and FAT every account file gets one, named "._" and the name of the
+// account file. It is no account. An account whose login begins with "._" has a file of such a
+// name too, so the contents are checked as well.
+func isAppleDouble(name string, contents []byte) bool {
+	return strings.HasPrefix(name, "._") && bytes.HasPrefix(contents, appleDoubleMagic)
 }
 
 // Original clients send Mac Roman. Decode non-UTF-8 logins for comparison and
