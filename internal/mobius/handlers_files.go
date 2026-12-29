@@ -3,8 +3,10 @@ package mobius
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -484,8 +486,8 @@ func checkFileDestination(store FileStore, directory, name string) error {
 	return nil
 }
 
-// sameItem reports whether two paths that differ only in the case of their last name lead to one
-// and the same item, as they do on a filesystem that ignores case.
+// sameItem reports whether two paths that differ only in the case of their last name are one and
+// the same item, as they are on a filesystem that ignores case.
 func sameItem(store FileStore, a, b string) bool {
 	if path.Dir(a) != path.Dir(b) || !strings.EqualFold(path.Base(a), path.Base(b)) {
 		return false
@@ -497,9 +499,26 @@ func sameItem(store FileStore, a, b string) bool {
 			continue
 		}
 		infoB, err := store.Stat(b + suffix)
-		return err == nil && os.SameFile(infoA, infoB)
+		return err == nil && os.SameFile(infoA, infoB) && !listedApart(store, a, b)
 	}
 	return false
+}
+
+// listedApart reports whether the folder of a and b lists an item under each of the two names,
+// which it does only where the filesystem tells case apart. The two are then two items even when
+// both lead to one file, as an alias and its original do: renaming one to the name of the other
+// would replace it.
+func listedApart(store FileStore, a, b string) bool {
+	entries, err := store.ReadDir(path.Dir(a))
+	if err != nil {
+		return true // nothing shows that the new name is free
+	}
+	listed := func(name string) bool {
+		return slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+			return entry.Name() == name || entry.Name() == name+IncompleteFileSuffix
+		})
+	}
+	return listed(path.Base(a)) && listed(path.Base(b))
 }
 
 // HandleNewFolder creates a new folder on the server.

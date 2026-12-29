@@ -113,6 +113,100 @@ func TestRenameOfAPartialFileThatOnlyChangesCase(t *testing.T) {
 	assert.Equal(t, "Part.bin"+IncompleteFileSuffix, entries[0].Name())
 }
 
+// caseSensitiveRoot returns a folder for a test that needs two names differing only in case side
+// by side, and skips the test where the filesystem ignores case.
+func caseSensitiveRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "probe"), nil, 0o644))
+	if _, err := os.Lstat(filepath.Join(root, "PROBE")); err == nil {
+		t.Skip("this filesystem ignores case")
+	}
+	require.NoError(t, os.Remove(filepath.Join(root, "probe")))
+	return root
+}
+
+// Where the filesystem tells case apart, an alias can lie beside its original under a name that
+// differs only in case. Both lead to the same file, and yet they are two items: renaming one to
+// the name of the other is refused, as for any name that is taken. It used to replace the other,
+// which for the original lost the file and left an alias to itself.
+func TestRenameOfAnAliasToTheNameOfItsOriginal(t *testing.T) {
+	for name, tt := range map[string]struct{ from, to string }{
+		"the alias to the name of its original": {from: "ABC", to: "abc"},
+		"the original to the name of its alias": {from: "abc", to: "ABC"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := caseSensitiveRoot(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "abc"), []byte("precious"), 0o644))
+			require.NoError(t, os.Symlink(filepath.Join(root, "abc"), filepath.Join(root, "ABC")))
+			cc := newRenameTestClient(t, root, "macintosh")
+
+			replies := HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "", tt.from,
+				hotline.NewField(hotline.FieldFileNewName, []byte(tt.to))))
+
+			require.Len(t, replies, 1)
+			assert.NotZero(t, replies[0].ErrorCode, "the rename was accepted")
+			data, err := os.ReadFile(filepath.Join(root, "abc"))
+			require.NoError(t, err)
+			assert.Equal(t, "precious", string(data))
+			target, err := os.Readlink(filepath.Join(root, "ABC"))
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(root, "abc"), target)
+		})
+	}
+}
+
+// The same goes for two aliases of one item, and for a file that is there under its partial name.
+func TestRenameToANameThatDiffersOnlyInCaseAndIsTaken(t *testing.T) {
+	root := caseSensitiveRoot(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "original"), []byte("precious"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(root, "original"), filepath.Join(root, "link")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "original"), filepath.Join(root, "LINK")))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "part.bin"+IncompleteFileSuffix), []byte("half"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(root, "part.bin"+IncompleteFileSuffix), filepath.Join(root, "PART.bin"+IncompleteFileSuffix)))
+	cc := newRenameTestClient(t, root, "macintosh")
+	names := func() (names []string) {
+		entries, err := os.ReadDir(root)
+		require.NoError(t, err)
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	before := names()
+
+	for from, to := range map[string]string{"link": "LINK", "LINK": "link", "part.bin": "PART.bin", "PART.bin": "part.bin"} {
+		replies := HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "", from,
+			hotline.NewField(hotline.FieldFileNewName, []byte(to))))
+		require.Len(t, replies, 1)
+		assert.NotZero(t, replies[0].ErrorCode, "the rename of %q to %q was accepted", from, to)
+	}
+
+	assert.Equal(t, before, names())
+	data, err := os.ReadFile(filepath.Join(root, "part.bin"+IncompleteFileSuffix))
+	require.NoError(t, err)
+	assert.Equal(t, "half", string(data))
+}
+
+// Where the filesystem ignores case, an item asked for in another case than it has can still be
+// given the name it has: there is one item, and nothing is in the way.
+func TestRenameToTheCaseTheItemAlreadyHas(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Read Me"), []byte("text"), 0o644))
+	if _, err := os.Lstat(filepath.Join(root, "READ ME")); err != nil {
+		t.Skip("this filesystem tells case apart")
+	}
+	cc := newRenameTestClient(t, root, "macintosh")
+
+	one(t, HandleSetFileInfo(cc, fileReq(cc, hotline.TranSetFileInfo, "", "READ ME",
+		hotline.NewField(hotline.FieldFileNewName, []byte("Read Me")))))
+
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "Read Me", entries[0].Name())
+}
+
 // filerights › rename with only the case changed: 1.9.1 renames "Read Me 2" to "READ ME 2".
 // On a filesystem that ignores case Mobius found the new name taken, by the item itself.
 func TestRenameThatOnlyChangesCase(t *testing.T) {
