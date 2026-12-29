@@ -369,7 +369,7 @@ func (s *OSFileStore) indexFiles(ctx context.Context, root string, b *indexBuild
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	return b.readDirectory(ctx, dir, &b.tree, 0)
 }
 
@@ -381,7 +381,7 @@ func (b *indexBuilder) readDirectory(ctx context.Context, dir *os.Root, f *index
 	if err != nil {
 		return err
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -421,7 +421,7 @@ func (b *indexBuilder) readDirectory(ctx context.Context, dir *os.Root, f *index
 			sub, err := dir.OpenRoot(d.Name())
 			if err == nil {
 				err = b.readDirectory(ctx, sub, child, depth+1)
-				sub.Close()
+				_ = sub.Close()
 			}
 			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 				delete(f.byName, d.Name())

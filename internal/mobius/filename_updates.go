@@ -117,7 +117,7 @@ func (b *indexBuilder) update(ctx context.Context, root string, old *indexFolder
 		if err != nil {
 			return nil, err
 		}
-		defer disk.Close()
+		defer func() { _ = disk.Close() }()
 	}
 	return b.patchFolder(ctx, root, disk, old, changes, 0, incomplete)
 }
@@ -345,7 +345,7 @@ func (b *indexBuilder) patchEntry(ctx context.Context, dir string, disk *os.Root
 		if err != nil {
 			return nil, err
 		}
-		defer child.Close()
+		defer func() { _ = child.Close() }()
 	}
 	e.folder, err = b.patchFolder(ctx, path, child, e.folder, children, depth+1, incomplete)
 	if err != nil {

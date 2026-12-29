@@ -373,7 +373,7 @@ func (e *indexEntry) fileType(ctx context.Context, store FileStore, dir string) 
 	if err != nil {
 		return hotline.FileTypeFromFilename(e.name)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	// The filename and comment each have a 16-bit length.
 	data, err := io.ReadAll(io.LimitReader(r, 74+2*math.MaxUint16))
 	if err != nil {
