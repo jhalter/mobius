@@ -160,6 +160,27 @@ func (s bigRsrcStore) Stat(name string) (fs.FileInfo, error) {
 	return info, err
 }
 
+// ReadDir describes the resource fork as Stat does.
+func (s bigRsrcStore) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := s.FileStore.ReadDir(name)
+	for i, entry := range entries {
+		if filepath.Join(name, entry.Name()) == s.rsrc {
+			entries[i] = sizedEntry{entry, 1<<32 + 7}
+		}
+	}
+	return entries, err
+}
+
+type sizedEntry struct {
+	fs.DirEntry
+	size int64
+}
+
+func (e sizedEntry) Info() (fs.FileInfo, error) {
+	info, err := e.DirEntry.Info()
+	return sizedInfo{info, e.size}, err
+}
+
 // A resource fork too large for its 32-bit size is refused, not announced with its size wrapped.
 func TestDownloadRefusesAResourceForkOver4GiB(t *testing.T) {
 	root := t.TempDir()

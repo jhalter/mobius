@@ -395,6 +395,21 @@ func (s *OSFileStore) ReadDir(name string) (entries []fs.DirEntry, err error) {
 	return entries, err
 }
 
+// readNames returns the names of the items in the folder at name, in no order. Unlike ReadDir it
+// does not look at the items themselves, which a count of them has no use for.
+func (s *OSFileStore) readNames(name string) (names []string, err error) {
+	err = s.at("open", name, true, func(root *os.Root, rel string) error {
+		dir, err := root.Open(rel)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = dir.Close() }()
+		names, err = dir.Readdirnames(-1)
+		return err
+	})
+	return names, err
+}
+
 // resolvePath only tells where a path leads. Nothing is read from the path it returns except
 // through the store, which holds it to the served folders like any other.
 func (s *OSFileStore) resolvePath(name string) (string, error) {

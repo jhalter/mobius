@@ -763,8 +763,10 @@ func TestListingWhileAnUploadFinishes(t *testing.T) {
 	require.Len(t, fields, 1)
 	var file hotline.FileNameWithInfo
 	require.NoError(t, file.UnmarshalBinary(fields[0].Data))
+	// The file is listed as it was when the folder was read: an upload of four bytes so far.
 	assert.Equal(t, "new.txt", string(file.Name))
-	assert.EqualValues(t, "TEXT", file.Type)
+	assert.EqualValues(t, "HTft", file.Type)
+	assert.EqualValues(t, 4, file.Size)
 
 	_, err = GetFileNameList(store, filepath.Join(root, "missing"), nil, charmap.Macintosh.NewEncoder(), NewTestLogger())
 	require.ErrorIs(t, err, os.ErrNotExist)

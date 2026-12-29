@@ -219,6 +219,14 @@ func (s restrictedStore) ReadDir(name string) ([]fs.DirEntry, error) {
 	return s.FileStore.ReadDir(name)
 }
 
+func (s restrictedStore) readNames(name string) ([]string, error) {
+	name, err := s.readPath(name, true)
+	if err != nil {
+		return nil, err
+	}
+	return itemNames(s.FileStore, name)
+}
+
 // Walk visits what the client may read under root, in the order of filepath.Walk and without
 // following aliases below root. Root itself may be an alias to a folder. The same tree gives a
 // folder download its size, its item count and its stream.

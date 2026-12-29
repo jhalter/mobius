@@ -74,11 +74,87 @@ func aliasTarget(store FileStore, name string) (target string, ok bool) {
 	return target, true
 }
 
+// A nameLister is a store that can tell the names of the items in a folder without looking at
+// each item, as ReadDir may.
+type nameLister interface {
+	readNames(name string) ([]string, error)
+}
+
+// itemNames returns the names of the items in the folder at name, in no order.
+func itemNames(store FileStore, name string) ([]string, error) {
+	if lister, ok := store.(nameLister); ok {
+		return lister.readNames(name)
+	}
+	entries, err := store.ReadDir(name)
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	return names, err
+}
+
+// listedFolder is a store for describing the files of one folder, whose list it has. What the
+// list tells is not asked of the store again: whether a file has a partial upload, a resource
+// fork or stored information beside it, and how large each is. A file list would otherwise ask
+// the store several times about every file, each time by a path from the file root.
+type listedFolder struct {
+	FileStore
+	dir     string
+	entries map[string]fs.DirEntry
+	folded  map[string]struct{} // every name in entries as foldName gives it
+	infos   map[string]fs.FileInfo
+}
+
+func newListedFolder(store FileStore, dir string, entries []fs.DirEntry) *listedFolder {
+	l := &listedFolder{
+		FileStore: store,
+		dir:       filepath.Clean(dir),
+		entries:   make(map[string]fs.DirEntry, len(entries)),
+		folded:    make(map[string]struct{}, len(entries)),
+		infos:     make(map[string]fs.FileInfo),
+	}
+	for _, entry := range entries {
+		l.entries[entry.Name()] = entry
+		l.folded[foldName(entry.Name())] = struct{}{}
+	}
+	return l
+}
+
+// Stat answers from the folder's list for an item of the folder that is no alias, and asks the
+// store about any other.
+func (l *listedFolder) Stat(name string) (fs.FileInfo, error) {
+	if filepath.Dir(name) != l.dir {
+		return l.FileStore.Stat(name)
+	}
+	base := filepath.Base(name)
+	if info, ok := l.infos[base]; ok {
+		return info, nil
+	}
+	entry, ok := l.entries[base]
+	if !ok {
+		if _, ok := l.folded[foldName(base)]; ok {
+			// The folder has a name that the filesystem may take for this one.
+			return l.FileStore.Stat(name)
+		}
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+	}
+	if entry.Type()&fs.ModeSymlink != 0 {
+		return l.FileStore.Stat(name)
+	}
+	info, err := entry.Info()
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+		return l.FileStore.Stat(name)
+	}
+	l.infos[base] = info
+	return info, nil
+}
+
 func readFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	files, err := fileStore.ReadDir(path)
 	if err != nil {
 		return fields, fmt.Errorf("error reading path: %s: %w", path, err)
 	}
+	listed := newListedFolder(fileStore, path, files)
 
 	for _, file := range files {
 		var fnwi hotline.FileNameWithInfo
@@ -90,6 +166,9 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 		fileInfo, err := file.Info()
 		if err != nil {
 			return fields, fmt.Errorf("error getting file info: %s: %w", file.Name(), err)
+		}
+		if fileInfo.Mode()&os.ModeSymlink == 0 {
+			listed.infos[file.Name()] = fileInfo
 		}
 
 		// An alias to a folder that is named as a Drop Box is one, and an upload destination.
@@ -124,15 +203,15 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			}
 		}
 		if fileInfo.IsDir() {
-			dir, err := fileStore.ReadDir(filepath.Join(path, file.Name()))
+			names, err := itemNames(fileStore, filepath.Join(path, file.Name()))
 			// Keep upload destinations visible without disclosing their contents.
 			if err != nil && !errors.Is(err, ErrDropBoxAccess) {
 				return fields, fmt.Errorf("readDir: %w", err)
 			}
 
 			var c uint32
-			for _, f := range dir {
-				if !ignoreFile(f.Name(), ignoreList) {
+			for _, name := range names {
+				if !ignoreFile(name, ignoreList) {
 					c += 1
 				}
 			}
@@ -146,7 +225,7 @@ func readFileNameList(fileStore FileStore, path string, ignoreList []string, enc
 			}
 
 			// One bad file must not hide the others, so list what is known about it.
-			hlFile, err := NewFile(fileStore, path+"/"+file.Name(), 0)
+			hlFile, err := NewFile(listed, filepath.Join(path, file.Name()), 0)
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDropBoxAccess) {
 				return nil, fmt.Errorf("NewFile: %w", err)
 			}
