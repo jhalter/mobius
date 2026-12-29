@@ -1247,10 +1247,8 @@ func (s *Server) handleFileTransfer(ctx context.Context, rwc io.ReadWriter) (err
 	}
 
 	// Hotline Server 1.9.1 sends the banner only to a connection that says it is for a banner.
-	if fileTransfer.Type == BannerDownload && header.Type != hotline.TransferTypeBanner {
-		s.FileTransferMgr.Done(fileTransfer)
-		return fmt.Errorf("%w: a banner asked for as a transfer of type %d", errFileTransferRequest, header.Type)
-	}
+	// Here one that says it is for a file gets it too: some clients, such as Hotline for macOS,
+	// leave the type 0 for every transfer, and the reference number says what the transfer is.
 
 	defer func() {
 		// The transfer stays in the user's info until its connection closes, as on the original

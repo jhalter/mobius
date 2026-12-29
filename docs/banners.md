@@ -7,7 +7,9 @@ Banners must be JPEG or GIF, at most 262,140 bytes, and the standard size is 468
 Images are served as provided, without conversion or image-content validation.
 
 As Hotline Server 1.9.1 does, Mobius tells only a client that logged in with version 151 or later
-of its banner, and sends the image only to a transfer connection that asks for a banner.
+of its banner. Unlike that server, which sends the image only to a transfer connection that says
+it is for a banner, Mobius also sends it to one that says it is for a file, as some clients, such
+as Hotline for macOS, say of every transfer.
 
 ## A single banner
 
