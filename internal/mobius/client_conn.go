@@ -87,6 +87,7 @@ type ClientConn struct {
 	sendMu     sync.Mutex // guards sendClosed and close(sendCh)
 	sendClosed bool
 	closing    atomic.Bool // set before deliberately closing the underlying connection
+	dismissed  atomic.Bool // set once the server has decided to end the session
 
 	disconnectOnce sync.Once
 	disconnected   atomic.Bool // set when the session has ended: see Disconnect
@@ -569,12 +570,16 @@ func (cc *ClientConn) CancelDownload(id FileTransferID) bool {
 }
 
 // cancelAll stops every transfer of the client that has a connection, which is closed, and has
-// any that is claimed from here on end as soon as it is.
-func (cftm *ClientFileTransferMgr) cancelAll(cause error) {
+// any that is claimed from here on end as soon as it is. With uploads false, uploads are left to
+// run.
+func (cftm *ClientFileTransferMgr) cancelAll(cause error, uploads bool) {
 	cftm.mu.RLock()
 	defer cftm.mu.RUnlock()
 
-	for _, transfers := range cftm.transfers {
+	for ftType, transfers := range cftm.transfers {
+		if !uploads && (ftType == FileUpload || ftType == FolderUpload) {
+			continue
+		}
 		for _, ft := range transfers {
 			if ft.cancel != nil {
 				ft.cancel(cause)
@@ -671,13 +676,27 @@ func (cc *ClientConn) Authorize(access hotline.Access) bool {
 }
 
 // Disconnect notifies other clients that a client has disconnected and closes the connection.
-// Only the first call has an effect: closing the connection also ends the session, which calls
-// Disconnect again.
+// Only the first of the calls to it and to sessionEnded has an effect: closing the connection
+// also ends the session, which calls sessionEnded.
 func (cc *ClientConn) Disconnect() {
-	cc.disconnectOnce.Do(cc.disconnect)
+	cc.disconnectOnce.Do(func() { cc.disconnect(true) })
 }
 
-func (cc *ClientConn) disconnect() {
+// sessionEnded is Disconnect for a session whose connection has closed. Unless the server was
+// ending the session, its uploads that are under way are left to finish. A client may close its
+// session as soon as it has sent the last of a file, which the server may not have read yet:
+// ending the upload then would leave a partial file with nothing to tell the client so.
+func (cc *ClientConn) sessionEnded() {
+	cc.disconnectOnce.Do(func() { cc.disconnect(cc.dismissed.Load()) })
+}
+
+// dismiss notes that the server is ending the session, for a caller that takes a moment to do
+// so: the session's uploads then end with it even if the client closes its connection first.
+func (cc *ClientConn) dismiss() {
+	cc.dismissed.Store(true)
+}
+
+func (cc *ClientConn) disconnect(endUploads bool) {
 	// What the client sent before it was disconnected and has not been read yet is not acted on.
 	cc.disconnected.Store(true)
 
@@ -701,10 +720,12 @@ func (cc *ClientConn) disconnect() {
 	if cc.Server.FileTransferMgr != nil {
 		cc.Server.FileTransferMgr.RemovePending(cc)
 	}
-	// Its transfers that are under way end too. A transfer connection is not otherwise closed
-	// until its client closes it, and an upload that has stalled would go on keeping its file and
-	// the folders above it from being renamed or moved.
-	cc.ClientFileTransferMgr.cancelAll(ErrTransferSessionEnded)
+	// Its transfers that are under way end too: a transfer connection is not otherwise closed
+	// until its client closes it. The uploads of a user who was not disconnected but left are
+	// the exception. They go on for as long as data arrives. One that has stalled ends when its
+	// read times out, and until then keeps its file and the folders above it from being renamed
+	// or moved.
+	cc.ClientFileTransferMgr.cancelAll(ErrTransferSessionEnded, endUploads)
 
 	// Nobody was told of a user who never arrived, nor of a connection whose login was refused:
 	// that one was never given an ID.
@@ -724,6 +745,7 @@ func (cc *ClientConn) disconnect() {
 // dismissBanned tells the client that it is permanently banned and ends its session. It runs in the
 // session's own goroutine, so nothing more is read from the client meanwhile.
 func (cc *ClientConn) dismissBanned() {
+	cc.dismiss()
 	cc.Send(NewTransaction(hotline.TranServerMsg, cc.ID, hotline.NewField(hotline.FieldData, []byte(ErrMsgPermanentBan))))
 	time.Sleep(time.Second) // for the message to be written
 	cc.Disconnect()
@@ -733,6 +755,7 @@ func (cc *ClientConn) dismissBanned() {
 // been written, as the original servers do: at once, where a fixed wait would leave the session
 // in use meanwhile. Whatever else is sent to the client after this is dropped.
 func (cc *ClientConn) hangUpAfter(last ...Transaction) {
+	cc.dismiss()
 	for _, t := range last {
 		cc.Send(t)
 	}

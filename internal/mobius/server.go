@@ -1034,7 +1034,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		if admitted && s.Presence != nil {
 			s.Presence.UserDisconnected(login, string(c.GetUserName()), ipAddr)
 		}
-		c.Disconnect()
+		c.sessionEnded()
 	}()
 
 	encodedPassword := clientLogin.Field(hotline.FieldUserPassword).Data

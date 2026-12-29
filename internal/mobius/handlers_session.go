@@ -238,6 +238,7 @@ func HandleDisconnectUser(cc *ClientConn, t *Transaction) (res []Transaction) {
 		}
 	}
 
+	clientConn.dismiss()
 	go func() {
 		time.Sleep(1 * time.Second)
 		clientConn.Disconnect()

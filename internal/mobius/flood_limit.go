@@ -46,6 +46,7 @@ func (f *floodCounter) exceeded(now time.Time) bool {
 // banForFlooding temporarily bans cc's address. The caller then ends the session. As in the original
 // server, the user is told of the ban only at the next login.
 func (s *Server) banForFlooding(cc *ClientConn, limit int) {
+	cc.dismiss()
 	cc.Logger.Warn("Banning client for flooding", "name", string(cc.GetUserName()),
 		"limit_per_minute", limit, "ban_duration", BanDuration)
 
