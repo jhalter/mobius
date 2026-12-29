@@ -24,6 +24,8 @@ func TestCopyDir(t *testing.T) {
 
 	cfg, err := mobius.LoadConfig(filepath.Join(dstDir, "config.yaml"))
 	require.NoError(t, err)
+	assert.True(t, cfg.EnableFileSearch)
+	assert.Zero(t, cfg.FileSearchIndexRefreshInterval)
 
 	// Check the banner referenced by the generated server configuration.
 	expectedFiles := []string{

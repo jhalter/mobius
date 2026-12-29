@@ -46,6 +46,11 @@ func startE2EServer(t *testing.T) *e2eServer {
 // startE2EServerWith is startE2EServer with a hook that adjusts the loaded config first.
 func startE2EServerWith(t *testing.T, configure func(*Config)) *e2eServer {
 	t.Helper()
+	return startE2EServerWithStore(t, configure, NewOSFileStore())
+}
+
+func startE2EServerWithStore(t *testing.T, configure func(*Config), store FileStore) *e2eServer {
+	t.Helper()
 
 	cfgDir := t.TempDir()
 	copyDirRecursiveTest(t, "test/config", cfgDir)
@@ -92,6 +97,7 @@ func startE2EServerWith(t *testing.T, configure func(*Config)) *e2eServer {
 			WithInterface("127.0.0.1"),
 			WithPort(port),
 			WithConfig(*cfg),
+			WithFileStore(store),
 			WithLogger(NewTestLogger()),
 			// Disable per-IP connection throttling so multi-client tests don't pay 2s per connection.
 			WithConnectionRateLimit(rate.Inf, 1),

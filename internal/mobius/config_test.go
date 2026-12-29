@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -223,6 +224,35 @@ func writeTestConfig(t *testing.T, extra string) string {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("Name: Test\nDescription: Test\nFileRoot: files\n"+extra), 0644))
 	return path
+}
+
+func TestLoadConfig_FileSearchIndexRefreshInterval(t *testing.T) {
+	for extra, want := range map[string]time.Duration{
+		"":                                     0,
+		"FileSearchIndexRefreshInterval: 0\n":  0,
+		"FileSearchIndexRefreshInterval: 5m\n": 5 * time.Minute,
+		"FileSearchIndexRefreshInterval: 1h30m\n": 90 * time.Minute,
+	} {
+		cfg, err := LoadConfig(writeTestConfig(t, extra))
+		require.NoError(t, err)
+		assert.Equal(t, want, time.Duration(cfg.FileSearchIndexRefreshInterval), "config %q", extra)
+	}
+	for _, value := range []string{"-1m", "5", "bad"} {
+		_, err := LoadConfig(writeTestConfig(t, "FileSearchIndexRefreshInterval: "+value+"\n"))
+		require.ErrorContains(t, err, "FileSearchIndexRefreshInterval")
+	}
+}
+
+func TestLoadConfig_EnableFileSearch(t *testing.T) {
+	for extra, want := range map[string]bool{
+		"":                          true,
+		"EnableFileSearch: true\n":  true,
+		"EnableFileSearch: false\n": false,
+	} {
+		config, err := LoadConfig(writeTestConfig(t, extra))
+		require.NoError(t, err)
+		assert.Equal(t, want, config.EnableFileSearch, "config %q", extra)
+	}
 }
 
 func TestLoadConfig_MaxTransactionsPerMinute(t *testing.T) {

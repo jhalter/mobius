@@ -30,6 +30,7 @@ var ErrOutsideFileRoot = errors.New("path is outside the file root")
 // what the operator links into the library is part of it. The store follows an alias that leaves
 // a folder itself, then acts through the os.Root of the folder that the alias leads into.
 type OSFileStore struct {
+	libraryChanges
 	mu    sync.RWMutex
 	roots []*servedRoot
 
@@ -348,7 +349,11 @@ func namedBy(err error, name string) error {
 }
 
 func (s *OSFileStore) Mkdir(name string, perm fs.FileMode) error {
-	return s.at("mkdir", name, false, func(root *os.Root, rel string) error { return root.Mkdir(rel, perm) })
+	err := s.at("mkdir", name, false, func(root *os.Root, rel string) error { return root.Mkdir(rel, perm) })
+	if err == nil {
+		s.changed(name, indexMkdir)
+	}
+	return err
 }
 
 func (s *OSFileStore) Stat(name string) (info fs.FileInfo, err error) {
@@ -494,11 +499,19 @@ func (s *OSFileStore) Symlink(oldname, newname string) error {
 }
 
 func (s *OSFileStore) RemoveAll(name string) error {
-	return s.at("removeall", name, false, func(root *os.Root, rel string) error { return root.RemoveAll(rel) })
+	err := s.at("removeall", name, false, func(root *os.Root, rel string) error { return root.RemoveAll(rel) })
+	if err == nil {
+		s.changed(name, indexRemove)
+	}
+	return err
 }
 
 func (s *OSFileStore) Remove(name string) error {
-	return s.at("remove", name, false, func(root *os.Root, rel string) error { return root.Remove(rel) })
+	err := s.at("remove", name, false, func(root *os.Root, rel string) error { return root.Remove(rel) })
+	if err == nil {
+		s.changed(name, indexRemove)
+	}
+	return err
 }
 
 func (s *OSFileStore) Create(name string) (io.WriteCloser, error) {
@@ -506,12 +519,21 @@ func (s *OSFileStore) Create(name string) (io.WriteCloser, error) {
 }
 
 func (s *OSFileStore) WriteFile(name string, data []byte, perm fs.FileMode) error {
-	return s.at("open", name, true, func(root *os.Root, rel string) error { return root.WriteFile(rel, data, perm) })
+	err := s.at("open", name, true, func(root *os.Root, rel string) error { return root.WriteFile(rel, data, perm) })
+	if err == nil {
+		s.changed(name, indexWrite)
+	}
+	return err
 }
 
 // Rename moves an item within one folder. A move from one served folder into another, or between
 // the two sides of an alias that leaves its folder, fails as a move between two disks does.
-func (s *OSFileStore) Rename(oldpath string, newpath string) error {
+func (s *OSFileStore) Rename(oldpath string, newpath string) (result error) {
+	defer func() {
+		if result == nil {
+			s.moved(oldpath, newpath)
+		}
+	}()
 	from, fromRel, err := s.locate("rename", oldpath)
 	if err != nil {
 		return err
@@ -571,5 +593,8 @@ func (s *OSFileStore) OpenFile(name string, flag int, perm fs.FileMode) (io.Writ
 	if err != nil {
 		return nil, err
 	}
-	return file, nil
+	if s.index.Load() == nil || isIncomplete(name) {
+		return file, nil
+	}
+	return &libraryWriter{File: file, changes: &s.libraryChanges, path: name}, nil
 }

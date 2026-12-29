@@ -122,15 +122,22 @@ func listedItemCount(store FileStore, dir string, ignore []string, large bool) (
 		if ignoreFile(entry.Name(), ignore) {
 			continue
 		}
-		if !entry.IsDir() {
-			path := filepath.Join(dir, entry.Name())
-			if info, err := listed.Stat(path); err == nil && !info.IsDir() && itemSize(listed, path, info, store, entry.Type()&fs.ModeSymlink != 0) > math.MaxUint32 {
-				continue
-			}
+		if listed.oversized(entry) {
+			continue
 		}
 		count++
 	}
 	return count, nil
+}
+
+// oversized determines whether a child must be left out of a classic count.
+func (listed *listedFolder) oversized(entry fs.DirEntry) bool {
+	if entry.IsDir() {
+		return false
+	}
+	path := filepath.Join(listed.dir, entry.Name())
+	info, err := listed.Stat(path)
+	return err == nil && !info.IsDir() && itemSize(listed, path, info, listed.FileStore, entry.Type()&fs.ModeSymlink != 0) > math.MaxUint32
 }
 
 // itemSize includes the resource fork but excludes its stored Finder information.
@@ -203,6 +210,30 @@ func (l *listedFolder) Stat(name string) (fs.FileInfo, error) {
 	return info, nil
 }
 
+// describeFile shares the type, creator and whole fork size between
+// directory listings and searches, before clamping the 32-bit listing size.
+func (listed *listedFolder) describeFile(fnwi *hotline.FileNameWithInfo, fileInfo fs.FileInfo, logger *slog.Logger) (uint64, error) {
+	var size uint64
+	// One bad file must not hide the others, so list what is known about it.
+	hlFile, err := NewFile(listed, filepath.Join(listed.dir, fileInfo.Name()), 0)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDropBoxAccess) {
+		return 0, fmt.Errorf("NewFile: %w", err)
+	}
+	if err != nil {
+		ft := fileTypeFromInfo(fileInfo)
+		size, fnwi.Type, fnwi.Creator = uint64(fileInfo.Size()), ft.TypeCode, ft.CreatorCode
+	} else {
+		size = hlFile.wholeSize()
+		fnwi.Type = hlFile.Ffo.Info.TypeSignature
+		fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
+		err = hlFile.infoErr
+	}
+	if err != nil {
+		logger.Warn("listing file without its stored details", "path", listed.dir, "name", fileInfo.Name(), "err", err)
+	}
+	return size, nil
+}
+
 func readFileNameList(fileStore FileStore, path string, ignoreList []string, encoder *encoding.Encoder, logger *slog.Logger) (fields []hotline.Field, err error) {
 	return listFolder(false, fileStore, path, ignoreList, encoder, logger)
 }
@@ -272,22 +303,9 @@ func listFolder(large bool, fileStore FileStore, path string, ignoreList []strin
 				continue
 			}
 
-			// One bad file must not hide the others, so list what is known about it.
-			hlFile, err := NewFile(listed, filepath.Join(path, file.Name()), 0)
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDropBoxAccess) {
-				return nil, fmt.Errorf("NewFile: %w", err)
-			}
+			size, err = listed.describeFile(&fnwi, fileInfo, logger)
 			if err != nil {
-				ft := fileTypeFromInfo(fileInfo)
-				size, fnwi.Type, fnwi.Creator = uint64(fileInfo.Size()), ft.TypeCode, ft.CreatorCode
-			} else {
-				size = hlFile.wholeSize()
-				fnwi.Type = hlFile.Ffo.Info.TypeSignature
-				fnwi.Creator = hlFile.Ffo.Info.CreatorSignature
-				err = hlFile.infoErr
-			}
-			if err != nil {
-				logger.Warn("listing file without its stored details", "path", path, "name", file.Name(), "err", err)
+				return nil, err
 			}
 		}
 

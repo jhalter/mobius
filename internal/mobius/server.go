@@ -53,7 +53,9 @@ type Server struct {
 
 	Stats Counter
 
-	FS FileStore // Storage backend to use for File storage
+	searchSlots chan struct{}
+	filenames   *filenameIndex
+	FS          FileStore // Storage backend to use for File storage
 
 	// accountFileRootResolver maps per-account file-library roots into the namespace expected by
 	// FS. It is immutable after server construction.
@@ -317,6 +319,7 @@ type ServerConfig struct {
 
 func NewServer(options ...Option) (*Server, error) {
 	server := Server{
+		searchSlots:      make(chan struct{}, 4),
 		handlers:         make(map[hotline.TranType]HandlerFunc),
 		rateLimiters:     make(map[string]*rateLimiterEntry),
 		FS:               NewOSFileStore(),
@@ -348,6 +351,15 @@ func NewServer(options ...Option) (*Server, error) {
 	default:
 		server.TextDecoder = charmap.Macintosh.NewDecoder()
 		server.TextEncoder = charmap.Macintosh.NewEncoder()
+	}
+
+	if store, ok := server.FS.(indexStore); ok && server.Config.EnableFileSearch {
+		server.Config.searchFilter = newSearchFilter(server.Config.IgnoreFiles)
+		server.filenames = &filenameIndex{
+			server: &server, store: store, ctx: context.Background(),
+			roots: make(map[string]*indexBuild),
+		}
+		store.enableIndex(server.filenames)
 	}
 
 	// generate a new random passID for tracker registration
@@ -390,6 +402,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		}
 	}()
 
+	if s.filenames != nil {
+		s.filenames.start(ctx)
+	}
 	go s.registerWithTrackers(ctx)
 	go s.keepaliveHandler(ctx)
 
@@ -1035,7 +1050,9 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 
 	encodedPassword := clientLogin.Field(hotline.FieldUserPassword).Data
 	c.setVersion(clientLogin.Field(hotline.FieldVersion).Data)
-	c.largeFiles = hotline.ParseCapabilities(clientLogin.Field(hotline.FieldCapabilities).Data)&hotline.LargeFiles != 0
+	caps := s.negotiatedCapabilities(&clientLogin)
+	c.largeFiles = caps.Has(hotline.LargeFiles)
+	c.fileSearch = caps.Has(hotline.CapabilityFileSearch)
 
 	// If authentication fails, send an error reply
 	if !c.Authenticate(login, encodedPassword) {
@@ -1104,8 +1121,8 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		hotline.NewField(hotline.FieldCommunityBannerID, []byte{0, 0}),
 		hotline.NewField(hotline.FieldServerName, []byte(s.liveConfig().Name)),
 	}
-	if c.largeFiles {
-		loginFields = append(loginFields, hotline.LargeFiles.Field())
+	if caps != 0 {
+		loginFields = append(loginFields, caps.Field())
 	}
 	c.Send(c.NewReply(&clientLogin, loginFields...))
 
@@ -1180,7 +1197,7 @@ func (s *Server) handleNewConnection(ctx context.Context, rwc io.ReadWriteCloser
 		copy(tmpBuf, scanner.Bytes())
 
 		var t Transaction
-		if err := t.UnmarshalBinary(tmpBuf); err != nil {
+		if err := c.decodeRequest(&t, tmpBuf); err != nil {
 			return fmt.Errorf("decode request: %w: %w", errInvalidTransaction, err)
 		}
 

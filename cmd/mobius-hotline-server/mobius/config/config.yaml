@@ -52,6 +52,15 @@ Trackers:
 # If omitted, defaults to "macintosh".
 Encoding: macintosh
 
+# Experimental in-memory filename index for opted-in clients on OS or R2 storage.
+# Defaults to true. Changing this setting requires a restart.
+EnableFileSearch: true
+
+# Set a duration such as 5m to pick up changes made outside Mobius.
+# Zero (default) disables timed refreshes. Mobius writes still update the index.
+# Periodic refreshes incur R2 LIST requests. Restart after changing this setting.
+FileSearchIndexRefreshInterval: 0
+
 # Preserve resource forks and file type/creator codes for files uploaded by Macintosh clients.
 # This comes with trade-offs.  For more details, see:
 # https://github.com/jhalter/mobius/wiki/Resource-fork-support-in-Mobius

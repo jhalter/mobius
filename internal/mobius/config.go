@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
@@ -22,7 +23,10 @@ var ConfigSearchOrder = []string{
 
 func LoadConfig(path string) (*Config, error) {
 	// Settings whose default is not the zero value; the file overrides them.
-	config := Config{MaxTransactionsPerMinute: defaultMaxTransactionsPerMinute}
+	config := Config{
+		EnableFileSearch:         true,
+		MaxTransactionsPerMinute: defaultMaxTransactionsPerMinute,
+	}
 
 	yamlFile, err := os.ReadFile(path)
 	if err != nil {
@@ -132,7 +136,28 @@ func (c *NewsFeedConfig) UnmarshalYAML(value *yaml.Node) error {
 	return value.Decode((*plainNewsFeedConfig)(c))
 }
 
+// RefreshInterval accepts a duration such as 5m or a bare YAML zero.
+// yaml.v3 rejects unquoted integers when decoding directly into time.Duration.
+type RefreshInterval time.Duration
+
+func (i *RefreshInterval) UnmarshalText(text []byte) error {
+	d, err := time.ParseDuration(string(text))
+	if err != nil || d < 0 {
+		return fmt.Errorf("FileSearchIndexRefreshInterval must be 0 or a positive duration such as 5m, got %q", text)
+	}
+	*i = RefreshInterval(d)
+	return nil
+}
+
+func (i RefreshInterval) MarshalText() ([]byte, error) {
+	return []byte(time.Duration(i).String()), nil
+}
+
 type Config struct {
+	searchFilter                   *searchFilter   // immutable, published with the corresponding IgnoreFiles settings
+	FileSearchIndexRefreshInterval RefreshInterval `yaml:"FileSearchIndexRefreshInterval"`
+	EnableFileSearch               bool            `yaml:"EnableFileSearch"` // private pilot, negotiated at login
+
 	Name                      string           `yaml:"Name" validate:"required,max=50"`                    // Name used for Tracker registration
 	Description               string           `yaml:"Description" validate:"required,max=200"`            // Description used for Tracker registration
 	BannerFile                string           `yaml:"BannerFile"`                                         // Path to Banner jpg or gif
@@ -176,6 +201,10 @@ func (s *Server) ApplyLiveConfig(cfg *Config) {
 	next.MaxTransactionsPerMinute = cfg.MaxTransactionsPerMinute
 	next.MaxDownloads, next.MaxDownloadsPerClient = cfg.MaxDownloads, cfg.MaxDownloadsPerClient
 	next.IgnoreFiles = slices.Clone(cfg.IgnoreFiles)
+	next.searchFilter = prev.searchFilter
+	if s.filenames != nil && !slices.Equal(prev.IgnoreFiles, next.IgnoreFiles) {
+		next.searchFilter = newSearchFilter(next.IgnoreFiles)
+	}
 	next.NewsDateFormat, next.NewsDelimiter = cfg.NewsDateFormat, cfg.NewsDelimiter
 	s.live.Store(&next)
 	if s.Downloads != nil {

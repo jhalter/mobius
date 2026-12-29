@@ -34,6 +34,7 @@ import (
 // finished object to R2 on the terminal Rename(x.incomplete -> x) that commits an upload. All other
 // paths — data forks and their .rsrc_/.info_ sidecars, directories — live in R2.
 type R2FileStore struct {
+	libraryChanges
 	api      s3API
 	uploader s3Uploader
 	bucket   string
@@ -107,10 +108,14 @@ func dirPrefix(key string) string {
 // --- Reads -----------------------------------------------------------------------------------
 
 func (s *R2FileStore) Open(name string) (io.ReadCloser, error) {
+	return s.open(context.Background(), name)
+}
+
+func (s *R2FileStore) open(ctx context.Context, name string) (io.ReadCloser, error) {
 	if isIncomplete(name) {
 		return s.staging.Open(name)
 	}
-	out, err := s.api.GetObject(context.Background(), &s3.GetObjectInput{
+	out, err := s.api.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(s.key(name)),
 	})
@@ -301,7 +306,7 @@ func (s *R2FileStore) OpenFile(name string, flag int, perm fs.FileMode) (io.Writ
 	}
 	// Non-incomplete writes (data forks written via Create, .rsrc_/.info_ sidecars) stream straight
 	// to R2. There is no append use of R2 keys — only the staged .incomplete path uses O_APPEND.
-	return s.newUploadWriter(s.key(name)), nil
+	return s.newUploadWriter(name), nil
 }
 
 // rewritesForks marks the store as a forkRewriter: OpenFile starts every resource fork anew.
@@ -324,6 +329,9 @@ func (s *R2FileStore) WriteFile(name string, data []byte, perm fs.FileMode) erro
 		Key:    aws.String(s.key(name)),
 		Body:   bytes.NewReader(data),
 	})
+	if err == nil {
+		s.stored("", name, int64(len(data)))
+	}
 	return err
 }
 
@@ -339,6 +347,9 @@ func (s *R2FileStore) Mkdir(name string, perm fs.FileMode) error {
 		Key:    aws.String(key + "/"),
 		Body:   bytes.NewReader(nil),
 	})
+	if err == nil {
+		s.changed(name, indexMkdir)
+	}
 	return err
 }
 
@@ -371,6 +382,9 @@ func (s *R2FileStore) Remove(name string) error {
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(s.key(name)),
 	})
+	if err == nil {
+		s.changed(name, indexRemove)
+	}
 	return err
 }
 
@@ -387,7 +401,9 @@ func (s *R2FileStore) RemoveAll(name string) error {
 	for _, o := range children {
 		keys = append(keys, o.key)
 	}
-	return s.deleteKeys(keys)
+	err = s.deleteKeys(keys)
+	s.changed(name, indexRemove)
+	return err
 }
 
 func (s *R2FileStore) Symlink(oldname, newname string) error {
@@ -413,6 +429,12 @@ func (s *R2FileStore) promote(oldName, newName string) error {
 	}); err != nil {
 		return fmt.Errorf("promote %q to R2: %w", oldName, err)
 	}
+	// The staged file includes any bytes present before a resumed upload.
+	if info, err := f.Stat(); err == nil {
+		s.stored("", newName, info.Size())
+	} else {
+		s.changed(newName, indexWrite)
+	}
 	_ = f.Close()
 	return os.Remove(full)
 }
@@ -423,7 +445,7 @@ func (s *R2FileStore) promote(oldName, newName string) error {
 func (s *R2FileStore) renameR2(oldName, newName string) error {
 	oldKey, newKey := s.key(oldName), s.key(newName)
 
-	if _, err := s.headInfo(oldKey); err == nil {
+	if src, err := s.headInfo(oldKey); err == nil {
 		if err := s.copyObject(oldKey, newKey); err != nil {
 			return err
 		}
@@ -431,6 +453,11 @@ func (s *R2FileStore) renameR2(oldName, newName string) error {
 			Bucket: aws.String(s.bucket),
 			Key:    aws.String(oldKey),
 		})
+		if err == nil {
+			s.stored(oldName, newName, src.Size())
+		} else {
+			s.stored("", newName, src.Size())
+		}
 		return err
 	} else if !isNotFound(err) {
 		return &fs.PathError{Op: "rename", Path: oldName, Err: err}
@@ -450,7 +477,9 @@ func (s *R2FileStore) renameR2(oldName, newName string) error {
 		}
 		oldKeys = append(oldKeys, o.key)
 	}
-	return s.deleteKeys(oldKeys)
+	err = s.deleteKeys(oldKeys)
+	s.moved(oldName, newName)
+	return err
 }
 
 func (s *R2FileStore) copyObject(srcKey, dstKey string) error {
@@ -471,7 +500,11 @@ func copySource(bucket, key string) string {
 // --- S3 helpers ------------------------------------------------------------------------------
 
 func (s *R2FileStore) headInfo(key string) (fs.FileInfo, error) {
-	out, err := s.api.HeadObject(context.Background(), &s3.HeadObjectInput{
+	return s.headInfoContext(context.Background(), key)
+}
+
+func (s *R2FileStore) headInfoContext(ctx context.Context, key string) (fs.FileInfo, error) {
+	out, err := s.api.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 	})
@@ -507,28 +540,45 @@ type r2Object struct {
 
 func (s *R2FileStore) listAll(prefix string) ([]r2Object, error) {
 	var out []r2Object
+	err := s.visitObjects(context.Background(), prefix, func(o r2Object) error {
+		out = append(out, o)
+		return nil
+	})
+	return out, err
+}
+
+// visitObjects streams a recursive listing without a separate request per folder.
+func (s *R2FileStore) visitObjects(ctx context.Context, prefix string, visit func(r2Object) error) error {
 	var token *string
 	for {
-		resp, err := s.api.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		resp, err := s.api.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 			Bucket:            aws.String(s.bucket),
 			Prefix:            aws.String(prefix),
 			ContinuationToken: token,
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, o := range resp.Contents {
-			out = append(out, r2Object{
+			if err := visit(r2Object{
 				key:     aws.ToString(o.Key),
 				size:    aws.ToInt64(o.Size),
 				modTime: aws.ToTime(o.LastModified),
-			})
+			}); err != nil {
+				return err
+			}
 		}
-		if aws.ToBool(resp.IsTruncated) {
-			token = resp.NextContinuationToken
-			continue
+		if !aws.ToBool(resp.IsTruncated) {
+			return nil
 		}
-		return out, nil
+		next := resp.NextContinuationToken
+		if aws.ToString(next) == "" || aws.ToString(next) == aws.ToString(token) {
+			return errors.New("invalid R2 listing continuation token")
+		}
+		token = next
 	}
 }
 
@@ -553,18 +603,35 @@ func (s *R2FileStore) deleteKeys(keys []string) error {
 	return nil
 }
 
+// Count bytes consumed from the pipe without retaining the upload in memory.
+type uploadReader struct {
+	io.Reader
+	size int64
+}
+
+func (r *uploadReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.size += int64(n)
+	return n, err
+}
+
 // newUploadWriter returns an io.WriteCloser that streams to R2 via a multipart upload running in a
 // background goroutine. Memory use is bounded to the uploader's part size × concurrency rather than
 // the whole object. Close flushes and returns the upload's result.
-func (s *R2FileStore) newUploadWriter(key string) io.WriteCloser {
+func (s *R2FileStore) newUploadWriter(name string) io.WriteCloser {
+	key := s.key(name)
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
+		body := &uploadReader{Reader: pr}
 		_, err := s.uploader.Upload(context.Background(), &s3.PutObjectInput{
 			Bucket: aws.String(s.bucket),
 			Key:    aws.String(key),
-			Body:   pr,
+			Body:   body,
 		})
+		if err == nil {
+			s.stored("", name, body.size)
+		}
 		// Unblock any pending Write if the upload aborted early.
 		_ = pr.CloseWithError(err)
 		done <- err
