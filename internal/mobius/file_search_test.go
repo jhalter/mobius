@@ -97,12 +97,20 @@ func TestFileSearchSession(t *testing.T) {
 		require.ErrorContains(t, err, searchNotFound)
 		requireSearchCode(t, err, hotline.SearchFolderUnavailable)
 	}
-	_, err = c.Do(ctx, newReq(hotline.TranSearchFiles))
+	failure, err := c.Do(ctx, newReq(hotline.TranSearchFiles))
 	require.ErrorContains(t, err, searchBadQuery)
+	_, err = hotline.ParseFileSearchResults(failure)
 	requireSearchCode(t, err, hotline.SearchInvalidRequest)
-	for i := 0; i <= searchMaxHits; i++ {
+	for i := 0; i < searchMaxHits; i++ {
 		require.NoError(t, s.srv.FS.WriteFile(filepath.Join(root, fmt.Sprintf("limit%03d", i)), nil, 0644))
 	}
+	for _, name := range []string{"Ignorelimit", "Drop Box/limit"} {
+		require.NoError(t, s.srv.FS.WriteFile(filepath.Join(root, name), nil, 0644))
+	}
+	r = find("limit")
+	require.False(t, r.Incomplete)
+	require.Len(t, r.Hits, searchMaxHits)
+	require.NoError(t, s.srv.FS.WriteFile(filepath.Join(root, "limit-extra"), nil, 0644))
 	r = find("limit")
 	require.True(t, r.Incomplete)
 	require.Len(t, r.Hits, searchMaxHits)
@@ -125,12 +133,32 @@ func TestSearchBudgets(t *testing.T) {
 	require.True(t, q.stopped())
 	cc.Server.TextDecoder = charmap.Macintosh.NewDecoder()
 	req := &Transaction{ID: 42, Type: hotline.TranSearchFiles, Fields: []hotline.Field{hotline.NewField(hotline.FieldFileName, []byte("abc"))}}
-	cc.searching.Store(true)
-	require.Equal(t, searchBusy, string(HandleSearchFiles(cc, req)[0].Fields[0].Data))
-	cc.searching.Store(false)
 	cc.Server.searchSlots <- struct{}{}
-	require.Equal(t, searchBusy, string(HandleSearchFiles(cc, req)[0].Fields[0].Data))
-	require.False(t, cc.searching.Load())
+	busy := HandleSearchFiles(cc, req)[0]
+	require.Equal(t, searchBusy, string(busy.Fields[0].Data))
+	requireSearchFailure(t, busy, hotline.SearchBusy)
+	require.Nil(t, cc.searchCancel)
+}
+
+func TestFileSearchReplacesWaitingRequest(t *testing.T) {
+	// Simulate an active search blocked in a filesystem call and a waiting refinement.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cc := &ClientConn{
+		Server: &Server{TextDecoder: charmap.Macintosh.NewDecoder()}, fileSearch: true,
+		searchCancel: cancel, nextSearch: &searchRequest{t: &Transaction{ID: 2}},
+	}
+	req := &Transaction{ID: 3, Type: hotline.TranSearchFiles, Fields: []hotline.Field{hotline.NewField(hotline.FieldFileName, []byte("new"))}}
+	replies := HandleSearchFiles(cc, req)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Same(t, req, cc.nextSearch.t)
+	require.Len(t, replies, 1)
+	require.Equal(t, uint32(2), replies[0].ID)
+	wire := replies[0].wire()
+	result, err := hotline.ParseFileSearchResults(&wire)
+	require.NoError(t, err)
+	require.True(t, result.Incomplete)
+	require.Empty(t, result.Hits)
 }
 
 func TestFileSearchAccountRoot(t *testing.T) {
@@ -146,7 +174,7 @@ func TestFileSearchAccountRoot(t *testing.T) {
 	cc := &ClientConn{Server: srv, Account: &Account{FileRoot: private}, Logger: NewTestLogger()}
 	find := func() []hotline.FileSearchHit {
 		t.Helper()
-		reply := cc.runFileSearch(&Transaction{}, nil, "CAFE\u0301")
+		reply := cc.runFileSearch(t.Context(), &Transaction{}, nil, "CAFE\u0301")
 		wire := reply.wire()
 		results, err := hotline.ParseFileSearchResults(&wire)
 		require.NoError(t, err)
@@ -165,30 +193,68 @@ func TestFileSearchAccountRoot(t *testing.T) {
 }
 
 func TestFileSearchDoesNotBlockSession(t *testing.T) {
-	s := startE2EServer(t)
+	// Hold the shared index build while the client refines its search.
+	f := &blockingSearchBucket{fakeS3: newFakeS3(), started: make(chan struct{}), release: make(chan struct{})}
+	f.put("site/Files/ReadMe.txt", nil)
+	store := newR2FileStore(f, f, "bucket", "site", t.TempDir())
+	s := startE2EServerWithStore(t, func(c *Config) { c.FileRoot = "Files" }, store)
 	c := searchClient(t, s)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	// Hold filesystem access while the same connection makes another request.
-	disk := s.srv.FS.(*OSFileStore)
-	disk.mu.Lock()
-	defer disk.mu.Unlock()
-	search := hotline.FileSearch{Query: []byte("txt")}
-	req, err := search.Transaction()
+	replies := make(chan *hotline.Transaction, 2)
+	c.HandleFunc(hotline.TranSearchFiles, func(_ context.Context, _ *hotline.Client, reply *hotline.Transaction) ([]hotline.Transaction, error) {
+		replies <- reply
+		return nil, nil
+	})
+	send := func(query string) uint32 {
+		t.Helper()
+		req, err := (hotline.FileSearch{Query: []byte(query)}).Transaction()
+		require.NoError(t, err)
+		req.ID = c.NextID()
+		require.NoError(t, c.Send(ctx, req))
+		return req.ID
+	}
+	receive := func(id uint32) hotline.FileSearchResults {
+		t.Helper()
+		select {
+		case reply := <-replies:
+			require.Equal(t, id, reply.ID)
+			results, err := hotline.ParseFileSearchResults(reply)
+			require.NoError(t, err)
+			return results
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return hotline.FileSearchResults{}
+		}
+	}
+	first := send("txt")
+	_, err := c.Do(ctx, hotline.NewTransaction(hotline.TranGetUserNameList))
 	require.NoError(t, err)
-	require.NoError(t, c.Send(ctx, req))
-	_, err = c.Do(ctx, hotline.NewTransaction(hotline.TranGetUserNameList))
-	require.NoError(t, err)
-	_, err = c.SearchFiles(ctx, search)
-	require.ErrorContains(t, err, searchBusy)
-	requireSearchCode(t, err, hotline.SearchBusy)
+	second := send("readme")
+	partial := receive(first)
+	require.True(t, partial.Incomplete)
+	require.Empty(t, partial.Hits)
+	close(f.release)
+	result := receive(second)
+	require.False(t, result.Incomplete)
+	require.Len(t, result.Hits, 1)
+	require.Equal(t, "ReadMe.txt", string(result.Hits[0].Item.Name))
+	require.EqualValues(t, 1, f.calls.Load())
 }
 
-func requireSearchCode(t *testing.T, err error, code uint32) {
+func requireSearchFailure(t *testing.T, reply Transaction, reason uint16) {
 	t.Helper()
-	var reply *hotline.ReplyError
-	require.ErrorAs(t, err, &reply)
-	require.Equal(t, code, reply.Code)
+	wire := reply.wire()
+	_, err := hotline.ParseFileSearchResults(&wire)
+	requireSearchCode(t, err, reason)
+}
+
+func requireSearchCode(t *testing.T, err error, reason uint16) {
+	t.Helper()
+	var failure *hotline.FileSearchError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, uint32(1), failure.Code)
+	require.Equal(t, reason, failure.Reason)
 }
 
 func TestFileSearchLargeFiles(t *testing.T) {
@@ -265,9 +331,10 @@ func TestFileSearchMatchingAndPaths(t *testing.T) {
 		{hotline.NewField(hotline.FieldFileName, []byte{0xff})},
 	} {
 		errReply, err := c.Do(ctx, hotline.NewTransaction(hotline.TranSearchFiles, fields...))
+		require.ErrorContains(t, err, searchBadQuery)
+		_, err = hotline.ParseFileSearchResults(errReply)
 		requireSearchCode(t, err, hotline.SearchInvalidRequest)
-		require.Len(t, errReply.Fields, 1)
-		require.Equal(t, hotline.FieldError, errReply.Fields[0].Type)
+		require.Len(t, errReply.Fields, 2)
 	}
 }
 
@@ -333,9 +400,10 @@ func TestFileSearchMalformedFrames(t *testing.T) {
 	} {
 		req.ID = uint32(i)
 		reply := exchange(req, change)
-		require.Equal(t, hotline.SearchInvalidRequest, reply.ErrorCode)
-		require.Len(t, reply.Fields, 1)
+		require.Equal(t, uint32(1), reply.ErrorCode)
+		require.Len(t, reply.Fields, 2)
 		require.Equal(t, hotline.FieldError, reply.Fields[0].Type)
+		require.Equal(t, hotline.NewField(0x0431, []byte{0, 2}), reply.Fields[1])
 	}
 	req.ID = 42
 	require.Zero(t, exchange(req, nil).ErrorCode)

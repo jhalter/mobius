@@ -37,10 +37,9 @@ func (s *Server) negotiatedCapabilities(login *Transaction) hotline.Capabilities
 	return hotline.ParseCapabilities(login.Field(hotline.FieldCapabilities).Data) & supported
 }
 
-// These codes have meaning only for negotiated Search Files requests.
-func (cc *ClientConn) searchError(t *Transaction, code uint32) []Transaction {
+func (cc *ClientConn) searchError(t *Transaction, reason uint16) []Transaction {
 	message := searchFailed
-	switch code {
+	switch reason {
 	case hotline.SearchInvalidRequest:
 		message = searchBadQuery
 	case hotline.SearchFolderUnavailable:
@@ -51,7 +50,7 @@ func (cc *ClientConn) searchError(t *Transaction, code uint32) []Transaction {
 		message = "Search declined."
 	}
 	reply := cc.NewErrReply(t, message)
-	reply[0].ErrorCode = code
+	reply[0].Fields = append(reply[0].Fields, hotline.SearchErrorField(reason))
 	return reply
 }
 
@@ -107,34 +106,66 @@ func HandleSearchFiles(cc *ClientConn, t *Transaction) []Transaction {
 			return cc.searchError(t, hotline.SearchInvalidRequest)
 		}
 	}
-	if !cc.searching.CompareAndSwap(false, true) {
-		return cc.searchError(t, hotline.SearchBusy)
+	job := &searchRequest{t: t, scope: req.Path, query: query}
+	cc.searchMu.Lock()
+	defer cc.searchMu.Unlock()
+	if cc.disconnected.Load() {
+		return nil
 	}
-	s := cc.Server
+	if cc.searchCancel != nil {
+		// Keep one worker and only the newest refinement, even if a filesystem
+		// call cannot be interrupted. A displaced waiting search has no hits.
+		cc.searchCancel()
+		waiting := cc.nextSearch
+		cc.nextSearch = job
+		if waiting != nil {
+			return []Transaction{cc.NewReply(waiting.t, hotline.SearchStatus(true))}
+		}
+		return nil
+	}
 	select {
-	case s.searchSlots <- struct{}{}:
+	case cc.Server.searchSlots <- struct{}{}:
+		cc.startSearch(job)
+		return nil
 	default:
-		cc.searching.Store(false)
 		return cc.searchError(t, hotline.SearchBusy)
 	}
-	s.connWG.Add(1)
-	go func() {
-		defer s.connWG.Done()
+}
+
+type searchRequest struct {
+	t     *Transaction
+	scope hotline.FilePath
+	query string
+}
+
+// Caller holds searchMu and a server slot. A replacement inherits the slot
+// after the previous search has stopped using the index.
+func (cc *ClientConn) startSearch(job *searchRequest) {
+	ctx, cancel := context.WithTimeout(context.Background(), searchTimeout)
+	cc.searchCancel = cancel
+	cc.Server.connWG.Go(func() {
 		var reply Transaction
 		defer func() {
+			cancel()
 			if r := recover(); r != nil {
 				cc.Logger.Error("Search failed", "err", r)
-				reply = cc.searchError(t, hotline.SearchFailed)[0]
+				reply = cc.searchError(job.t, hotline.SearchFailed)[0]
 			}
-			<-s.searchSlots
-			cc.searching.Store(false)
+			cc.searchMu.Lock()
+			if next := cc.nextSearch; next != nil && !cc.disconnected.Load() {
+				cc.nextSearch = nil
+				cc.startSearch(next)
+			} else {
+				cc.searchCancel = nil
+				<-cc.Server.searchSlots
+			}
+			cc.searchMu.Unlock()
 			if !cc.disconnected.Load() {
 				cc.Send(reply)
 			}
 		}()
-		reply = cc.runFileSearch(t, req.Path, query)
-	}()
-	return nil
+		reply = cc.runFileSearch(ctx, job.t, job.scope, job.query)
+	})
 }
 
 type fileSearch struct {
@@ -156,9 +187,7 @@ func searchText(s string) string {
 var errSearchLimit = errors.New("search limit reached")
 var errSearchScope = errors.New("search scope unavailable")
 
-func (cc *ClientConn) runFileSearch(t *Transaction, scope hotline.FilePath, query string) Transaction {
-	ctx, cancel := context.WithTimeout(context.Background(), searchTimeout)
-	defer cancel()
+func (cc *ClientConn) runFileSearch(ctx context.Context, t *Transaction, scope hotline.FilePath, query string) Transaction {
 	account := cc.GetAccount()
 	root := cc.FileRoot()
 	q := fileSearch{
@@ -172,20 +201,23 @@ func (cc *ClientConn) runFileSearch(t *Transaction, scope hotline.FilePath, quer
 		q.incomplete = build.incomplete
 		err = q.walk(build.tree, root, nil, scope)
 		if !idx.current(root, build) {
-			return cc.searchError(t, hotline.SearchBusy)[0]
+			err = errIndexBusy // Discard matches from an outdated snapshot.
 		}
 	}
 	if account == nil || cc.GetAccount() != account || cc.Server.liveConfig() != q.config {
 		return cc.searchError(t, hotline.SearchFailed)[0]
 	}
 	switch {
+	case errors.Is(err, errIndexBusy) && errors.Is(ctx.Err(), context.Canceled):
+		// Superseded without a usable snapshot.
+		return cc.NewReply(t, hotline.SearchStatus(true))
 	case errors.Is(err, errIndexBusy):
 		return cc.searchError(t, hotline.SearchBusy)[0]
 	case errors.Is(err, errSearchScope), errors.Is(err, fs.ErrPermission), errors.Is(err, fs.ErrNotExist):
 		return cc.searchError(t, hotline.SearchFolderUnavailable)[0]
 	case err != nil && !errors.Is(err, errSearchLimit):
 		return cc.searchError(t, hotline.SearchFailed)[0]
-	case err != nil || build.incomplete:
+	case err != nil || build.incomplete || ctx.Err() != nil:
 		q.fields[0] = hotline.SearchStatus(true)
 	}
 	return cc.NewReply(t, q.fields...)
@@ -261,6 +293,19 @@ func (q *fileSearch) walk(folder *indexFolder, dir string, parent, scope hotline
 		// A truncated tree cannot supply reliable folder counts. Still
 		// search the indexed files beneath those folders.
 		if (!q.incomplete || e.folder == nil) && strings.Contains(e.folded, q.query) {
+			// A late resource-fork lookup can still exclude a classic client's match.
+			// Check eligibility before the limit, and fetch other metadata only for returned hits.
+			var size uint64
+			if e.folder == nil {
+				var ok bool
+				size, ok = q.fileSize(dir, e)
+				if !ok {
+					return errSearchLimit
+				}
+				if !q.cc.largeFiles && size > math.MaxUint32 {
+					continue
+				}
+			}
 			if len(q.fields)-1 >= searchMaxHits {
 				return errSearchLimit
 			}
@@ -278,13 +323,6 @@ func (q *fileSearch) walk(folder *indexFolder, dir string, parent, scope hotline
 					}
 				}
 			} else {
-				size, ok := q.fileSize(dir, e)
-				if !ok {
-					return errSearchLimit
-				}
-				if !q.cc.largeFiles && size > math.MaxUint32 {
-					continue
-				}
 				ft := e.fileType(q.ctx, q.cc.Server.FS, dir)
 				if q.stopped() {
 					return errSearchLimit

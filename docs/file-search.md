@@ -6,8 +6,7 @@ file information in one reply. For example, a search for `readme` can find both
 `Docs/ReadMe.txt` and `Software/ReadMe.txt` without downloading every folder listing.
 
 Mobius implements the [File Search draft](https://github.com/fogWraith/Hotline/pull/11).
-The identifiers are provisional. Search is available only when both sides confirm
-support at login. Other clients can browse as usual.
+Search is available only when both sides confirm support at login. Other clients can browse as usual.
 
 ## Server configuration
 
@@ -101,19 +100,25 @@ partial and omit folder matches because child counts may be inaccurate. Narrowin
 query cannot recover entries missing from the index. On R2, checking resource fork
 sizes beyond the cutoff can add up to 200 HEAD requests per search.
 
-Mobius allows one active search per connection and four per server. A search can wait
-up to five seconds for an index before receiving Busy (4). Try again later. A shared
-build can continue for up to two minutes. Blocking filesystem calls can extend these
-deadlines. The server may continue a search after the client presses **Esc**.
+Mobius allows one active search per connection and four per server. When a client
+refines a search, Mobius stops the earlier search and returns the matches found so
+far under its original transaction ID, with the incomplete flag set. Only the newest
+request waits for the slot. A superseded request that never started gets an empty
+incomplete reply. Pressing **Esc** alone stops the client waiting for results.
+
+A full server or a wait of more than five seconds for the index can yield Busy (4).
+A shared index build can continue for up to two minutes. Blocking filesystem calls
+can extend these deadlines.
 
 ## Allocation and discovery
 
 | Purpose | Decimal | Wire value | Status |
 | --- | ---: | --- | --- |
 | Login field DATA_CAPABILITIES | 496 | 01f0 | Existing community convention |
-| File search capability, zero-based bit 21 | 2097152 | 00200000 | Provisional |
-| Search Files request type | 1030 | 0406 | Provisional |
-| Binary result field DATA_FILE_SEARCH_RESULT | 1072 | 0430 | Provisional |
+| File search capability, zero-based bit 21 | 2097152 | 00200000 | Reserved for File Search |
+| Search Files request type | 1030 | 0406 | Reserved for File Search |
+| Binary result field DATA_FILE_SEARCH_RESULT | 1072 | 0430 | Reserved for File Search |
+| Failure reason DATA_FILE_SEARCH_ERROR | 1073 | 0431 | Reserved for File Search |
 | Large Files capability, bit 0 | 1 | 0001 | Existing community convention |
 | File size companion DATA_FILESIZE64 | 497 | 01f1 | Existing community convention |
 
@@ -132,13 +137,23 @@ Each connection negotiates again. If a peer repeats the capabilities field, Mobi
 | Request 1030 | 202 FilePath | 0 or 1 | Account-relative scope. Omit or use `00 00` for the root. An empty payload is malformed. |
 | Success | 113 Options | 1 | Bit 0 marks an incomplete reply, even if there are no hits. |
 | Success | 1072 FileSearchResult | 0 or more | A binary field list per hit, with its own count. |
+| Failure | 100 Error | 1 | Display text in the session encoding. |
+| Failure | 1073 FileSearchError | 1 | Unsigned 16-bit reason, big-endian. |
 | Inside 1072 | 202 FilePath | 1 | Full account-relative parent. |
 | Inside 1072 | 200 FileNameWithInfo | 1 | Directory entry with a 32-bit file size or folder child count. |
 | Inside 1072 | 497 FileSize64 | 0 or 1 | Required immediately after field 200 for every file in Large File mode, absent otherwise and for folders. |
 
 Use the listed name and parent bytes for later file requests. Keep components separate. Each name and path component occupies 1–255 encoded bytes. The filename comparison uses NFC, Unicode full default case folding and NFC again on the name as listed to the client. Leading and trailing spaces are significant. Mac Roman is the default. For UTF-8 libraries, configure [text encoding](text-encoding.md) on both ends.
 
-With Large Files, field 200 holds the size clamped to `0xffffffff`. Field 497 carries the exact unsigned 64-bit size including the resource fork. Without it, files above that limit are excluded from both hits and folder counts. A busy server may answer with error code 4. Only display the error text from field 100. Use `hotline.ReplyError.Code` to distinguish general failure (1), invalid request (2), unavailable folder (3), busy (4) and policy refusal (5).
+File sizes match Get File Name List (200), including the resource fork. With Large Files,
+field 200 holds the size clamped to `0xffffffff` and field 497 carries the full size.
+Otherwise files above that limit are excluded from both hits and folder counts.
+Mobius sends a zero creator for folders. Clients recognise them by type `fldr` alone.
+
+A nonzero header error code means failure. Mobius sends 1. The Go client's
+`hotline.FileSearchError.Reason` distinguishes general failure (1), invalid request (2),
+unavailable folder (3), busy (4) and policy refusal (5). A missing or unknown reason
+means general failure. Only Busy suggests a retry.
 
 The [Go wire examples](https://github.com/jhalter/hotline/blob/master/testdata/file-search.json) contain all six draft packets, including the 4 GiB and Busy replies. `TestSearchVectors` checks their exact bytes. The protocol allows up to 65,535 payload bytes per result and 65,534 results alongside Options. Mobius applies [smaller limits](#limits-and-partial-results).
 

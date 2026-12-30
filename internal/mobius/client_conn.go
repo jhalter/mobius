@@ -50,7 +50,10 @@ type ClientConn struct {
 	// Negotiated once at login, before the connection is published.
 	largeFiles bool
 	fileSearch bool
-	searching  atomic.Bool
+
+	searchMu     sync.Mutex
+	searchCancel context.CancelFunc // non-nil while this connection holds a search slot
+	nextSearch   *searchRequest
 
 	Server *Server
 
@@ -703,6 +706,12 @@ func (cc *ClientConn) dismiss() {
 func (cc *ClientConn) disconnect(endUploads bool) {
 	// What the client sent before it was disconnected and has not been read yet is not acted on.
 	cc.disconnected.Store(true)
+	cc.searchMu.Lock()
+	if cc.searchCancel != nil {
+		cc.searchCancel()
+	}
+	cc.nextSearch = nil
+	cc.searchMu.Unlock()
 
 	// Remove the client from the manager first so no new transactions are routed to it.
 	cc.Server.ClientMgr.Delete(cc.ID)

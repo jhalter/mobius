@@ -209,7 +209,7 @@ func TestFileSearchIndexChanges(t *testing.T) {
 			cc := &ClientConn{Server: s, Account: &Account{}}
 			find := func(query string, count int) []hotline.FileSearchHit {
 				t.Helper()
-				tx := cc.runFileSearch(&Transaction{}, nil, query)
+				tx := cc.runFileSearch(t.Context(), &Transaction{}, nil, query)
 				require.Zero(t, tx.ErrorCode)
 				wire := tx.wire()
 				result, err := hotline.ParseFileSearchResults(&wire)
@@ -269,7 +269,7 @@ func TestFileSearchR2FailedRefreshAndAccountRoots(t *testing.T) {
 	require.NotContains(t, s.filenames.roots, "private0")
 	f.put("site/Files/public", nil)
 	cc := &ClientConn{Server: s, Account: &Account{FileRoot: "private1"}}
-	reply := cc.runFileSearch(&Transaction{}, nil, "public")
+	reply := cc.runFileSearch(t.Context(), &Transaction{}, nil, "public")
 	require.Zero(t, reply.ErrorCode)
 	require.Len(t, reply.Fields, 1)
 	require.NoError(t, store.WriteFile("private1/second", nil, 0644))
@@ -277,15 +277,15 @@ func TestFileSearchR2FailedRefreshAndAccountRoots(t *testing.T) {
 	// Simulate a completed upload whose size was unavailable.
 	store.changed("private1/second", indexWrite)
 	f.failOp["HeadObject"] = errors.New("offline")
-	require.Equal(t, hotline.SearchFailed, cc.runFileSearch(&Transaction{}, nil, "hello").ErrorCode)
-	reply = cc.runFileSearch(&Transaction{}, nil, "second")
+	requireSearchFailure(t, cc.runFileSearch(t.Context(), &Transaction{}, nil, "hello"), hotline.SearchFailed)
+	reply = cc.runFileSearch(t.Context(), &Transaction{}, nil, "second")
 	require.Zero(t, reply.ErrorCode)
 	require.Len(t, reply.Fields, 2)
 	require.Equal(t, lists, f.lists.Load(), "metadata retry should not list the root")
 	f.failOp["ListObjectsV2"] = errors.New("offline")
 	_, err = s.filenames.load(t.Context(), "private1", true)
 	require.ErrorContains(t, err, "offline")
-	reply = cc.runFileSearch(&Transaction{}, nil, "second")
+	reply = cc.runFileSearch(t.Context(), &Transaction{}, nil, "second")
 	require.Zero(t, reply.ErrorCode)
 	require.Len(t, reply.Fields, 2)
 }
@@ -381,7 +381,7 @@ func TestFileSearchTruncatedIndex(t *testing.T) {
 			s.filenames.roots[root] = &indexBuild{tree: &b.tree, ready: ready, started: time.Now(), incomplete: true}
 			for _, large := range []bool{false, true} {
 				cc := &ClientConn{Server: s, Account: &Account{}, largeFiles: large}
-				tx := cc.runFileSearch(&Transaction{}, nil, "big")
+				tx := cc.runFileSearch(t.Context(), &Transaction{}, nil, "big")
 				require.Zero(t, tx.ErrorCode)
 				wire := tx.wire()
 				caps := hotline.CapabilityFileSearch
@@ -480,7 +480,7 @@ func TestFileSearchIndexUploadTouchesOnlyChangedPaths(t *testing.T) {
 			require.Same(t, moved.tree.items[0], renamed.tree.items[0])
 			require.True(t, renamed.tree.items[1].dropBox)
 			cc := &ClientConn{Server: s, Account: &Account{}}
-			reply := cc.runFileSearch(&Transaction{}, nil, "moved")
+			reply := cc.runFileSearch(t.Context(), &Transaction{}, nil, "moved")
 			require.Zero(t, reply.ErrorCode)
 			require.Len(t, reply.Fields, 1)
 			require.NoError(t, store.RemoveAll(filepath.Join(root, "Drop Box")))
@@ -497,7 +497,7 @@ func TestFileSearchR2BatchMetadata(t *testing.T) {
 	cc := &ClientConn{Server: s, Account: &Account{}}
 	search := func(query string) []hotline.FileSearchHit {
 		t.Helper()
-		reply := cc.runFileSearch(&Transaction{}, nil, query)
+		reply := cc.runFileSearch(t.Context(), &Transaction{}, nil, query)
 		require.Zero(t, reply.ErrorCode)
 		tx := reply.wire()
 		r, err := hotline.ParseFileSearchResults(&tx)
@@ -595,7 +595,7 @@ func TestFileSearchIgnoreCacheReload(t *testing.T) {
 	cc := &ClientConn{Server: s, Account: &Account{}}
 	search := func(q string) []hotline.FileSearchHit {
 		t.Helper()
-		tx := cc.runFileSearch(&Transaction{}, nil, q)
+		tx := cc.runFileSearch(t.Context(), &Transaction{}, nil, q)
 		require.Zero(t, tx.ErrorCode)
 		wire := tx.wire()
 		r, err := hotline.ParseFileSearchResults(&wire)
@@ -625,7 +625,7 @@ func TestFileSearchIgnoreCacheReload(t *testing.T) {
 	cfg.IgnoreFiles = []string{"^Docs$"}
 	s.ApplyLiveConfig(&cfg)
 	require.Empty(t, search("secret"))
-	require.Equal(t, hotline.SearchFolderUnavailable, cc.runFileSearch(&Transaction{}, hotline.FilePath{"Docs"}, "secret").ErrorCode)
+	requireSearchFailure(t, cc.runFileSearch(t.Context(), &Transaction{}, hotline.FilePath{"Docs"}, "secret"), hotline.SearchFolderUnavailable)
 	cfg.IgnoreFiles = nil
 	s.ApplyLiveConfig(&cfg)
 	require.Len(t, search("public"), 2)
@@ -667,7 +667,7 @@ func BenchmarkFileSearchWarmIndex(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				tx := cc.runFileSearch(&Transaction{}, tc.scope, tc.query)
+				tx := cc.runFileSearch(b.Context(), &Transaction{}, tc.scope, tc.query)
 				if tx.ErrorCode != 0 || len(tx.Fields) != tc.want+1 {
 					b.Fatalf("error %d, fields %d", tx.ErrorCode, len(tx.Fields))
 				}
