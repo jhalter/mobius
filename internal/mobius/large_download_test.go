@@ -161,11 +161,13 @@ func TestDownloadExtensionValidation(t *testing.T) {
 	require.Error(t, ft.readExtensions(extra, 3, 0))
 	require.Equal(t, 8, extra.Len())
 	ft.largeFiles = true
-	for _, flags := range []uint32{0, 1, 2, 5, 9, 17} {
+	for _, flags := range []uint32{0, 2, 5, 9, 17} {
 		require.Error(t, ft.readExtensions(extra, flags, 0))
 		require.Equal(t, 8, extra.Len())
 	}
-	require.Error(t, ft.readExtensions(bytes.NewReader(make([]byte, 8)), 3, 0))
+	require.Error(t, ft.readExtensions(extra, 1, 7))
+	require.Equal(t, 8, extra.Len())
+	require.Error(t, ft.readExtensions(bytes.NewReader(binary.BigEndian.AppendUint64(nil, 1<<32+1)), 3, 0))
 	require.NoError(t, ft.readExtensions(extra, 3, 0))
 	require.Equal(t, 0, extra.Len())
 	require.ErrorIs(t, ft.readExtensions(extra, 3, 0), io.EOF)

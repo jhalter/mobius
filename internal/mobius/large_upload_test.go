@@ -253,3 +253,99 @@ func TestRejectedUploadResetsConnection(t *testing.T) {
 		})
 	}
 }
+
+// The Large File extension lets a client choose how it fills in the classic
+// parts of the handshake. Released clients differ, so each form is accepted.
+func TestLargeHandshakeForms(t *testing.T) {
+	const big = 1<<32 + 17
+	wide := func(n uint64) []byte { return binary.BigEndian.AppendUint64(nil, n) }
+	for _, tc := range []struct {
+		name      string
+		kind      FileTransferType
+		agreed    uint64 // the size from the control connection
+		word, low uint32
+		extension []byte
+		wantErr   string
+		wantSize  int64 // of an upload
+	}{
+		// With an extended size, the legacy length is zero or the same size.
+		{name: "upload, both lengths", kind: FileUpload, word: 3, low: 500, extension: wide(500), wantSize: 500},
+		{name: "upload, extended length only", kind: FileUpload, word: 3, extension: wide(big), wantSize: big},
+		{name: "upload, legacy length only", kind: FileUpload, word: 9, low: 500, wantSize: 500},
+		{name: "file download, both lengths", kind: FileDownload, agreed: 900, word: 3, low: 900, extension: wide(900)},
+		{name: "file download, wrong extended length", kind: FileDownload, agreed: 900, word: 3, low: 900, extension: wide(901), wantErr: "inconsistent transfer length 901"},
+
+		// The transfer type in the high half is not a flag.
+		{name: "folder download, type 1", kind: FolderDownload, agreed: 900, word: 0x10001, low: 900},
+		{name: "folder download, type 0", kind: FolderDownload, agreed: 900, word: 1, low: 900},
+		{name: "folder upload, type 1", kind: FolderUpload, agreed: 900, word: 0x10001, low: 900},
+		{name: "large folder download, type 1", kind: FolderDownload, agreed: big, word: 0x10003, extension: wide(big)},
+		{name: "folder download, type 1, upload flag", kind: FolderDownload, agreed: 900, word: 0x10009, low: 900, wantErr: "invalid large transfer flags 0x10009"},
+		{name: "folder upload, type 1, resume flag", kind: FolderUpload, agreed: 900, word: 0x10005, low: 900, wantErr: "invalid large transfer flags 0x10005"},
+		{name: "folder download, type 1, unknown flag", kind: FolderDownload, agreed: 900, word: 0x10011, low: 900, wantErr: "invalid large transfer flags 0x10011"},
+		{name: "folder download, type 1, no flags", kind: FolderDownload, agreed: 900, word: 0x10000, wantErr: "invalid large transfer flags 0x10000"},
+
+		// Only a file upload needs a length.
+		{name: "folder download, no length", kind: FolderDownload, agreed: 900, word: 1},
+		{name: "folder upload, no length", kind: FolderUpload, agreed: 900, word: 1},
+		{name: "large folder download, type 1, no length", kind: FolderDownload, agreed: big, word: 0x10001},
+		{name: "folder download, extended length of zero", kind: FolderDownload, agreed: 900, word: 3, extension: wide(0)},
+		{name: "file download, no length", kind: FileDownload, agreed: 900, word: 1},
+		{name: "large file download, no length", kind: FileDownload, agreed: big, word: 1},
+		{name: "folder download, wrong length", kind: FolderDownload, agreed: 900, word: 0x10001, low: 901, wantErr: "inconsistent transfer length 901"},
+		{name: "folder upload, wrong length", kind: FolderUpload, agreed: 900, word: 1, low: 899, wantErr: "inconsistent transfer length 899"},
+		{name: "file download, wrong length", kind: FileDownload, agreed: 900, word: 1, low: 901, wantErr: "inconsistent transfer length 901"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ft := &FileTransfer{Type: tc.kind, largeFiles: true, TransferSize: transferLength(tc.agreed)}
+			r := bytes.NewReader(tc.extension)
+			err := ft.readExtensions(r, tc.word, tc.low)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Zero(t, r.Len(), "the extension is consumed")
+			require.Equal(t, tc.wantSize, ft.upload.size)
+		})
+	}
+}
+
+// A client that fills in the handshake as in the classic protocol, with the
+// transfer type and no length, and only adds the large file flag.
+func TestLargeDownloadWithClassicHandshake(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		request hotline.TranType
+		target  string
+		word    uint32
+		script  []byte // what the client sends after the handshake
+	}{
+		{name: "file", request: hotline.TranDownloadFile, target: "a.txt", word: 1},
+		{name: "folder", request: hotline.TranDownloadFldr, target: "dir", word: 0x10001, script: []byte{0, 3, 0, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := fieldValidationClient(t)
+			cc.largeFiles = true
+			dir := filepath.Join(cc.FileRoot(), "dir")
+			require.NoError(t, os.Mkdir(dir, 0755))
+			for _, name := range []string{filepath.Join(cc.FileRoot(), "a.txt"), filepath.Join(dir, "a.txt")} {
+				require.NoError(t, os.WriteFile(name, []byte("contents"), 0644))
+			}
+			handler := HandleDownloadFile
+			if tc.request == hotline.TranDownloadFldr {
+				handler = HandleDownloadFolder
+			}
+			reply := one(t, handler(cc, fileReq(cc, tc.request, "", tc.target)))
+			require.NotZero(t, binary.BigEndian.Uint64(reply.Field(hotline.FieldTransferSize64).Data))
+
+			handshake := append([]byte(hotline.HTXF), reply.Field(hotline.FieldRefNum).Data...)
+			handshake = binary.BigEndian.AppendUint32(handshake, 0)
+			handshake = binary.BigEndian.AppendUint32(handshake, tc.word)
+			var sent bytes.Buffer
+			err := cc.Server.handleFileTransfer(t.Context(), readWriter{r: bytes.NewReader(append(handshake, tc.script...)), w: &sent})
+			require.NoError(t, err)
+			require.Contains(t, sent.String(), "contents")
+		})
+	}
+}

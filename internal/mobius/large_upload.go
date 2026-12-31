@@ -36,11 +36,13 @@ func uploadTransferSize(cc *ClientConn, t *Transaction) ([]byte, bool) {
 }
 
 // Check authorization, direction and flags before consuming any extensions.
-// The high half of a classic flags word identifies the transfer type.
-func (ft *FileTransfer) readExtensions(r io.Reader, flags, low uint32) error {
+// The high half of the flags word is the classic transfer type, which a client
+// may send or leave zero in either mode. It is not checked as flags.
+func (ft *FileTransfer) readExtensions(r io.Reader, word, low uint32) error {
+	flags := word & 0xffff
 	if !ft.largeFiles || ft.Type == BannerDownload {
-		if flags&0xffff != 0 {
-			return fmt.Errorf("unexpected transfer flags %#x", flags)
+		if flags != 0 {
+			return fmt.Errorf("unexpected transfer flags %#x", word)
 		}
 		return nil
 	}
@@ -52,13 +54,12 @@ func (ft *FileTransfer) readExtensions(r io.Reader, flags, low uint32) error {
 		}
 	}
 	if flags&hotline.TransferLargeFile == 0 || flags&^allowed != 0 {
-		return fmt.Errorf("invalid large transfer flags %#x", flags)
+		return fmt.Errorf("invalid large transfer flags %#x", word)
 	}
+	// With an extended size the legacy length is zero or a copy of it, and
+	// only the extended one counts.
 	n := uint64(low)
 	if flags&hotline.TransferSize64 != 0 {
-		if low != 0 {
-			return errors.New("nonzero legacy length with extended size")
-		}
 		if err := binary.Read(r, binary.BigEndian, &n); err != nil {
 			return fmt.Errorf("transfer length: %w", err)
 		}
@@ -67,6 +68,11 @@ func (ft *FileTransfer) readExtensions(r io.Reader, flags, low uint32) error {
 		}
 	}
 	if ft.Type != FileUpload {
+		// Only a file upload needs a length. For a download or a folder the
+		// client may send zero, as in the classic protocol.
+		if n == 0 {
+			return nil
+		}
 		if expected, err := ft.length(); err == nil && n != expected {
 			return fmt.Errorf("inconsistent transfer length %d, expected %d", n, expected)
 		}
